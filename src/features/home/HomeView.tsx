@@ -135,11 +135,13 @@ function ActivityRow({
               </span>
             ) : (
               <span className="text-muted">
-                {item.kind === 'received' && item.current
-                  ? 'In balance'
-                  : item.kind === 'received'
-                    ? 'Spent'
-                    : null}
+                {item.kind === 'received' && item.legacy
+                  ? 'Legacy network'
+                  : item.kind === 'received' && item.current
+                    ? 'In balance'
+                    : item.kind === 'received'
+                      ? 'Spent'
+                      : null}
               </span>
             )}
           </span>

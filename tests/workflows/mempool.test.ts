@@ -6,12 +6,15 @@ import { computeTransactionHash } from '../../src/lib/helm/transaction'
 import type {
   AccountRecord,
   ActivityRecord,
+  CachedBalance,
 } from '../../src/lib/storage/db'
 import type {
+  BoundNodeProfile,
   MempoolEntry,
   NodeProfile,
-  Output,
-  Transaction,
+  OrdinaryOutput,
+  OrdinaryTransaction,
+  OutputId,
 } from '../../src/lib/helm/types'
 import {
   collectMempoolActivity,
@@ -22,30 +25,45 @@ import { ACCOUNT, NODE_PROFILE, ZERO_32 } from './fixtures'
 const NOW = Date.parse('2026-12-08T12:00:00.000Z')
 const EXTERNAL = 'cc'.repeat(32)
 const FOREIGN_KEY = 'ff'.repeat(32)
+const OTHER_NETWORK_ID = 'cc'.repeat(32)
+const DEFAULT_OUTPOINT: OutputId = { tx_hash: '11'.repeat(32), index: 0 }
 const LATER_PROFILE: NodeProfile = {
   ...NODE_PROFILE,
   id: 'node-2',
   name: 'Other node',
+}
+const OTHER_NETWORK_PROFILE: BoundNodeProfile = {
+  ...NODE_PROFILE,
+  id: 'node-other-network',
+  name: 'Same genesis other network',
+  network: {
+    networkId: OTHER_NETWORK_ID,
+    genesisHash: NODE_PROFILE.network.genesisHash,
+  },
 }
 
 function output(
   amount: bigint,
   commitment: string = EXTERNAL,
   data: string = ZERO_32,
-): Output {
-  return { version: 1, amount, data, commitment }
+  version = 1,
+): OrdinaryOutput {
+  return { version, amount, data, commitment }
 }
 
 function transaction(
-  inputs: Transaction['inputs'],
-  outputs: Output[],
-): Transaction {
+  inputs: OrdinaryTransaction['inputs'],
+  outputs: OrdinaryOutput[],
+): OrdinaryTransaction {
   return { inputs, outputs }
 }
 
-function input(publicKey: string): Transaction['inputs'][number] {
+function input(
+  publicKey: string,
+  outputId: OutputId = DEFAULT_OUTPOINT,
+): OrdinaryTransaction['inputs'][number] {
   return {
-    output_id: { tx_hash: '11'.repeat(32), index: 0 },
+    output_id: outputId,
     public_key: publicKey,
     witness: '',
     signature: '22'.repeat(64),
@@ -67,6 +85,28 @@ function nodesOf(
   return [{ profile, entries }]
 }
 
+function cache(
+  outpoints: OutputId[] = [],
+  overrides: Partial<CachedBalance> = {},
+): CachedBalance {
+  return {
+    accountId: ACCOUNT.id,
+    nodeProfileId: NODE_PROFILE.id,
+    networkId: NODE_PROFILE.network.networkId,
+    amount: '0',
+    spendableAmount: '0',
+    mempoolSpentAmount: '0',
+    unsupportedAmount: '0',
+    componentsKnown: true,
+    utxos: [],
+    ownedV1Outpoints: outpoints,
+    fetchedAt: new Date(NOW).toISOString(),
+    stale: false,
+    epoch: 0,
+    ...overrides,
+  }
+}
+
 function localRecord(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
   return {
     id: 'activity-1',
@@ -74,6 +114,7 @@ function localRecord(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
     transactionHash: 'ee'.repeat(32),
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
+    networkId: NODE_PROFILE.network.networkId,
     recipient: EXTERNAL,
     amount: '10',
     fee: '0',
@@ -112,10 +153,10 @@ describe('collectMempoolActivity', () => {
     )
   })
 
-  it('lists a pending outgoing payment from the account key without counting change as income', () => {
+  it('lists a pending outgoing payment that spends a known owned V1 outpoint without counting change as income', () => {
     const pending = entry({
       transaction: transaction(
-        [input(ACCOUNT.publicKeyHex)],
+        [input(ACCOUNT.publicKeyHex, DEFAULT_OUTPOINT)],
         [output(40n, EXTERNAL), output(55n, ACCOUNT.address)],
       ),
       fee: 5n,
@@ -124,6 +165,7 @@ describe('collectMempoolActivity', () => {
       nodes: nodesOf([pending]),
       accounts: [ACCOUNT],
       records: [],
+      caches: [cache([DEFAULT_OUTPOINT])],
       now: NOW,
     })
 
@@ -137,11 +179,38 @@ describe('collectMempoolActivity', () => {
     expect(item?.recipientData).toBeUndefined()
   })
 
+  it('never treats a matching script public key alone as proof of ownership', () => {
+    const pending = entry({
+      transaction: transaction(
+        [input(ACCOUNT.publicKeyHex, DEFAULT_OUTPOINT)],
+        [output(40n, EXTERNAL)],
+      ),
+    })
+
+    expect(
+      collectMempoolActivity({
+        nodes: nodesOf([pending]),
+        accounts: [ACCOUNT],
+        records: [],
+        caches: [cache([])],
+        now: NOW,
+      }),
+    ).toEqual([])
+    expect(
+      collectMempoolActivity({
+        nodes: nodesOf([pending]),
+        accounts: [ACCOUNT],
+        records: [],
+        now: NOW,
+      }),
+    ).toEqual([])
+  })
+
   it('carries the data tag for a pending payment to a data-tagged address', () => {
     const data = 'ab'.repeat(32)
     const pending = entry({
       transaction: transaction(
-        [input(ACCOUNT.publicKeyHex)],
+        [input(ACCOUNT.publicKeyHex, DEFAULT_OUTPOINT)],
         [output(25n, EXTERNAL, data)],
       ),
     })
@@ -149,6 +218,7 @@ describe('collectMempoolActivity', () => {
       nodes: nodesOf([pending]),
       accounts: [ACCOUNT],
       records: [],
+      caches: [cache([DEFAULT_OUTPOINT])],
       now: NOW,
     })
 
@@ -159,10 +229,10 @@ describe('collectMempoolActivity', () => {
     })
   })
 
-  it('does not duplicate a payment that already has a local sent record', () => {
+  it('does not duplicate a payment that already has a local sent record in the same network', () => {
     const pending = entry({
       transaction: transaction(
-        [input(ACCOUNT.publicKeyHex)],
+        [input(ACCOUNT.publicKeyHex, DEFAULT_OUTPOINT)],
         [output(40n, EXTERNAL)],
       ),
     })
@@ -171,10 +241,41 @@ describe('collectMempoolActivity', () => {
       nodes: nodesOf([pending]),
       accounts: [ACCOUNT],
       records: [localRecord({ transactionHash: hash })],
+      caches: [cache([DEFAULT_OUTPOINT])],
       now: NOW,
     })
 
     expect(items).toEqual([])
+  })
+
+  it('does not let legacy or other-network sent records suppress pending sent activity', () => {
+    const pending = entry({
+      transaction: transaction(
+        [input(ACCOUNT.publicKeyHex, DEFAULT_OUTPOINT)],
+        [output(40n, EXTERNAL)],
+      ),
+    })
+    const hash = toHex(computeTransactionHash(pending.transaction))
+
+    const legacy = collectMempoolActivity({
+      nodes: nodesOf([pending]),
+      accounts: [ACCOUNT],
+      records: [localRecord({ transactionHash: hash, networkId: undefined })],
+      caches: [cache([DEFAULT_OUTPOINT])],
+      now: NOW,
+    })
+    expect(legacy).toHaveLength(1)
+
+    const otherNetwork = collectMempoolActivity({
+      nodes: nodesOf([pending]),
+      accounts: [ACCOUNT],
+      records: [
+        localRecord({ transactionHash: hash, networkId: OTHER_NETWORK_ID }),
+      ],
+      caches: [cache([DEFAULT_OUTPOINT])],
+      now: NOW,
+    })
+    expect(otherNetwork).toHaveLength(1)
   })
 
   it('ignores transactions that do not involve an account', () => {
@@ -198,7 +299,7 @@ describe('collectMempoolActivity', () => {
   it('ignores a pure self-transfer that has no local record', () => {
     const pending = entry({
       transaction: transaction(
-        [input(ACCOUNT.publicKeyHex)],
+        [input(ACCOUNT.publicKeyHex, DEFAULT_OUTPOINT)],
         [output(40n, ACCOUNT.address)],
       ),
     })
@@ -208,6 +309,7 @@ describe('collectMempoolActivity', () => {
         nodes: nodesOf([pending]),
         accounts: [ACCOUNT],
         records: [],
+        caches: [cache([DEFAULT_OUTPOINT])],
         now: NOW,
       }),
     ).toEqual([])
@@ -280,5 +382,118 @@ describe('collectMempoolActivity', () => {
     })
 
     expect(item).toMatchObject({ direction: 'received', amount: '7' })
+  })
+
+  it('supports mixed V1/V3/V4/V255 ordinary outputs and only treats V1 recipients as owned incoming', () => {
+    const owned = entry({
+      transaction: transaction(
+        [],
+        [
+          output(3n, ACCOUNT.address, ZERO_32, 3),
+          output(4n, ACCOUNT.address, ZERO_32, 4),
+          output(5n, EXTERNAL, ZERO_32, 255),
+          output(10n, ACCOUNT.address, ZERO_32, 1),
+        ],
+      ),
+    })
+    const items = collectMempoolActivity({
+      nodes: nodesOf([owned]),
+      accounts: [ACCOUNT],
+      records: [],
+      now: NOW,
+    })
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      direction: 'received',
+      amount: '10',
+      transactionHash: toHex(computeTransactionHash(owned.transaction)),
+    })
+
+    const unsupportedOnly = entry({
+      transaction: transaction(
+        [input(ACCOUNT.publicKeyHex, DEFAULT_OUTPOINT)],
+        [
+          output(1n, ACCOUNT.address, ZERO_32, 3),
+          output(2n, ACCOUNT.address, ZERO_32, 4),
+          output(3n, ACCOUNT.address, ZERO_32, 255),
+        ],
+      ),
+    })
+    expect(
+      collectMempoolActivity({
+        nodes: nodesOf([unsupportedOnly]),
+        accounts: [ACCOUNT],
+        records: [],
+        now: NOW,
+      }),
+    ).toEqual([])
+  })
+
+  it('isolates same-genesis different-network profiles for owned outpoints and local records', () => {
+    const outpoint: OutputId = { tx_hash: 'aa'.repeat(32), index: 1 }
+    const pending = entry({
+      transaction: transaction(
+        [input(ACCOUNT.publicKeyHex, outpoint)],
+        [output(15n, EXTERNAL)],
+      ),
+    })
+    const hash = toHex(computeTransactionHash(pending.transaction))
+
+    const reboundProfile: BoundNodeProfile = {
+      ...NODE_PROFILE,
+      network: {
+        networkId: OTHER_NETWORK_ID,
+        genesisHash: NODE_PROFILE.network.genesisHash,
+      },
+    }
+    expect(
+      collectMempoolActivity({
+        nodes: nodesOf([pending], reboundProfile),
+        accounts: [ACCOUNT],
+        records: [],
+        caches: [cache([outpoint], { networkId: NODE_PROFILE.network.networkId })],
+        now: NOW,
+      }),
+    ).toEqual([])
+
+    const otherOutpointCache = cache([outpoint], {
+      nodeProfileId: OTHER_NETWORK_PROFILE.id,
+      networkId: OTHER_NETWORK_ID,
+    })
+    const otherNetwork = collectMempoolActivity({
+      nodes: nodesOf([pending], OTHER_NETWORK_PROFILE),
+      accounts: [ACCOUNT],
+      records: [
+        localRecord({
+          nodeProfileId: OTHER_NETWORK_PROFILE.id,
+          networkId: NODE_PROFILE.network.networkId,
+          transactionHash: hash,
+        }),
+      ],
+      caches: [otherOutpointCache],
+      now: NOW,
+    })
+    expect(otherNetwork).toHaveLength(1)
+    expect(otherNetwork[0]).toMatchObject({
+      direction: 'sent',
+      nodeProfileId: OTHER_NETWORK_PROFILE.id,
+    })
+
+    expect(
+      collectMempoolActivity({
+        nodes: nodesOf([pending], OTHER_NETWORK_PROFILE),
+        accounts: [ACCOUNT],
+        records: [
+          localRecord({
+            nodeProfileId: OTHER_NETWORK_PROFILE.id,
+            networkId: OTHER_NETWORK_ID,
+            transactionHash: hash,
+          }),
+        ],
+        caches: [otherOutpointCache],
+        now: NOW,
+      }),
+    ).toEqual([])
   })
 })

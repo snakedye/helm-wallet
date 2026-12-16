@@ -5,12 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue, MempoolReader } from '../../src/app/appContext'
 import { ActivityView } from '../../src/features/activity/ActivityView'
-import type {
-  ActivityRecord,
-  ActivityRepository,
-  CachedBalance,
-  SettingsRepository,
-  WalletRepositories,
+import type { LegacyIncomingObservationMap } from '../../src/features/activity/useWalletActivity'
+import type { MempoolEntry } from '../../src/lib/helm/types'
+import {
+  INCOMING_ACTIVITY_KEY,
+  REVISED_INCOMING_ACTIVITY_KEY,
+  type ActivityRecord,
+  type ActivityRepository,
+  type CachedBalance,
+  type SettingsRepository,
+  type WalletRepositories,
 } from '../../src/lib/storage/db'
 import { shortAddress } from '../../src/lib/helm/units'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
@@ -42,14 +46,18 @@ function makeActivityApp(
   records: ActivityRecord[],
   overrides: Partial<AppContextValue> = {},
   mempool: MempoolReader = { read: vi.fn(async () => []) },
+  caches: CachedBalance[] = [],
 ): AppContextValue {
   const activity = {
     list: vi.fn(async () => records),
   } as unknown as ActivityRepository
+  const cache = {
+    list: vi.fn(async () => caches),
+  }
   const { app } = makeAppContext({
     services: {
       db: {} as IDBDatabase,
-      repos: { activity } as unknown as WalletRepositories,
+      repos: { activity, cache } as unknown as WalletRepositories,
       vault: {} as unknown as VaultService,
       sync: createInMemoryVaultSync(),
       mempool,
@@ -375,15 +383,18 @@ function incomingBalance(
   amount: bigint,
   txByte = '55',
 ): CachedBalance {
+  const utxo = makeUtxo(amount, ACCOUNT.address, txByte)
   return {
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
+    networkId: NODE_PROFILE.network.networkId,
     amount: amount.toString(),
     spendableAmount: amount.toString(),
     mempoolSpentAmount: '0',
     unsupportedAmount: '0',
     componentsKnown: true,
-    utxos: [makeUtxo(amount, ACCOUNT.address, txByte)],
+    utxos: [utxo],
+    ownedV1Outpoints: [utxo.id],
     fetchedAt: '2026-12-03T12:00:00.000Z',
     stale: false,
     epoch: 0,
@@ -468,6 +479,21 @@ describe('mempool activity', () => {
       ]),
     }
 
+    const ownedCache: CachedBalance = {
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
+      amount: '0',
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      ownedV1Outpoints: [{ tx_hash: '11'.repeat(32), index: 0 }],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    }
     renderActivity(
       makeActivityApp(
         [],
@@ -478,6 +504,7 @@ describe('mempool activity', () => {
           advancedMode: true,
         },
         mempool,
+        [ownedCache],
       ),
     )
 
@@ -513,6 +540,103 @@ describe('mempool activity', () => {
       screen.getByText(/Some pending transactions could not be checked/i),
     ).toBeInTheDocument()
   })
+
+  it('discards a late mempool result from a previous network scope', async () => {
+    const oldProfile = {
+      ...NODE_PROFILE,
+      id: 'node-old',
+      baseUrl: 'http://127.0.0.1:4444',
+      network: {
+        networkId: 'cc'.repeat(32),
+        genesisHash: NODE_PROFILE.network.genesisHash,
+      },
+    }
+    const newProfile = {
+      ...NODE_PROFILE,
+      id: 'node-new',
+      baseUrl: 'http://127.0.0.1:5555',
+    }
+    let resolveOld: (entries: MempoolEntry[]) => void = () => undefined
+    const oldPromise = new Promise<MempoolEntry[]>((resolve) => {
+      resolveOld = resolve
+    })
+    const read = vi.fn(
+      (profile: { id: string }): Promise<MempoolEntry[]> =>
+        profile.id === oldProfile.id
+          ? oldPromise
+          : Promise.resolve([
+              {
+                transaction: {
+                  inputs: [],
+                  outputs: [
+                    {
+                      version: 1 as const,
+                      amount: 5_000_000n,
+                      data: ZERO_32,
+                      commitment: ACCOUNT.address,
+                    },
+                  ],
+                },
+                fee: 2n,
+              },
+            ]),
+    )
+    const mempool: MempoolReader = { read }
+    const appOld = makeActivityApp(
+      [],
+      {
+        accounts: [ACCOUNT],
+        selectedAccountId: ACCOUNT.id,
+        selectedAccount: ACCOUNT,
+        profiles: [oldProfile],
+        selectedProfileId: oldProfile.id,
+        selectedProfile: oldProfile,
+      },
+      mempool,
+    )
+    const appNew = makeActivityApp(
+      [],
+      {
+        accounts: [ACCOUNT],
+        selectedAccountId: ACCOUNT.id,
+        selectedAccount: ACCOUNT,
+        profiles: [newProfile],
+        selectedProfileId: newProfile.id,
+        selectedProfile: newProfile,
+      },
+      mempool,
+    )
+
+    const view = renderActivity(appOld)
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+    view.rerender(
+      <AppContextHarness value={appNew}>
+        <ActivityView />
+      </AppContextHarness>,
+    )
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    await screen.findByRole('img', { name: '+5.00 helm' })
+
+    resolveOld([
+      {
+        transaction: {
+          inputs: [],
+          outputs: [
+            {
+              version: 1,
+              amount: 7_000_000n,
+              data: ZERO_32,
+              commitment: ACCOUNT.address,
+            },
+          ],
+        },
+        fee: 2n,
+      },
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByRole('img', { name: '+7.00 helm' })).toBeNull()
+    expect(screen.getByRole('img', { name: '+5.00 helm' })).toBeInTheDocument()
+  })
 })
 
 describe('incoming activity', () => {
@@ -532,11 +656,11 @@ describe('incoming activity', () => {
   })
 
   it('keeps a received output after it is spent', async () => {
-    let stored: unknown
+    const stored = new Map<string, unknown>()
     const settings = {
-      get: vi.fn(async () => stored),
-      put: vi.fn(async (_key: string, value: unknown) => {
-        stored = value
+      get: vi.fn(async (key: string) => stored.get(key)),
+      put: vi.fn(async (key: string, value: unknown) => {
+        stored.set(key, value)
       }),
     } as unknown as SettingsRepository
 
@@ -563,6 +687,7 @@ describe('incoming activity', () => {
             id: 'sent-change',
             transactionHash: txHash,
             recipient: 'cc'.repeat(32),
+            networkId: NODE_PROFILE.network.networkId,
           }),
         ],
         balances: [
@@ -578,5 +703,48 @@ describe('incoming activity', () => {
       await screen.findByText(`To ${shortAddress('cc'.repeat(32))}`),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Received into/i)).not.toBeInTheDocument()
+  })
+
+  it('renders legacy v1 observations as Legacy network history without rewriting them', async () => {
+    const user = userEvent.setup()
+    const legacy: LegacyIncomingObservationMap = {
+      [`${ACCOUNT.id}|${'55'.repeat(32)}:0`]: {
+        accountId: ACCOUNT.id,
+        accountAddress: ACCOUNT.address,
+        txHash: '55'.repeat(32),
+        outputIndex: 0,
+        amount: '5000000',
+        firstSeenAt: '2026-12-02T12:00:00.000Z',
+      },
+    }
+    const put = vi.fn(async () => undefined)
+    const get = vi.fn(async (key: string) =>
+      key === INCOMING_ACTIVITY_KEY ? legacy : undefined,
+    )
+    const settings = { get, put } as unknown as SettingsRepository
+
+    renderActivity(makeIncomingApp({ balances: [], settings }))
+
+    expect(
+      await screen.findByText(`Received into ${ACCOUNT.name}`),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Legacy network')).toBeInTheDocument()
+    expect(screen.queryByText('In balance')).not.toBeInTheDocument()
+    expect(screen.queryByText('Spent')).not.toBeInTheDocument()
+    expect(get).toHaveBeenCalledWith(REVISED_INCOMING_ACTIVITY_KEY)
+    expect(put).not.toHaveBeenCalledWith(
+      INCOMING_ACTIVITY_KEY,
+      expect.anything(),
+    )
+
+    await user.click(
+      screen.getByRole('link', { name: /Received into/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText('Legacy network')).toBeInTheDocument()
+    expect(within(dialog).queryByText('In balance')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Spent')).not.toBeInTheDocument()
   })
 })

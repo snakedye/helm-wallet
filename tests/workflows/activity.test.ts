@@ -8,7 +8,7 @@ import {
   HelmRateLimitedError,
   HelmTransportError,
 } from '../../src/lib/helm/errors'
-import type { TransactionStatus } from '../../src/lib/helm/types'
+import type { NodeProfile, TransactionStatus } from '../../src/lib/helm/types'
 import type { ActivityRecord } from '../../src/lib/storage/db'
 import {
   ActivityPoller,
@@ -49,6 +49,7 @@ function record(overrides: Partial<SeededRecord> = {}): SeededRecord {
     transactionHash: HASH,
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
+    networkId: NODE_PROFILE.network.networkId,
     recipient: RECIPIENT,
     amount: '100',
     fee: '0',
@@ -449,6 +450,136 @@ describe('per-record confirmation routing', () => {
   })
 })
 
+describe('network and profile polling scope', () => {
+  it('skips legacy, missing, unbound, and rebound profile records', async () => {
+    const opened = await storage()
+    const matching: NodeProfile = { ...NODE_PROFILE, id: 'profile-a' }
+    const unbound: NodeProfile = {
+      ...NODE_PROFILE,
+      id: 'profile-unbound',
+      network: undefined,
+    }
+    const rebound: NodeProfile = {
+      ...NODE_PROFILE,
+      id: 'profile-rebound',
+      network: {
+        networkId: 'cc'.repeat(32),
+        genesisHash: NODE_PROFILE.network.genesisHash,
+      },
+    }
+    await opened.repos.activity.put(
+      record({
+        id: 'legacy',
+        networkId: undefined,
+        nodeProfileId: matching.id,
+        transactionHash: '11'.repeat(32),
+      }),
+    )
+    await opened.repos.activity.put(
+      record({
+        id: 'missing-profile',
+        networkId: NODE_PROFILE.network.networkId,
+        nodeProfileId: 'profile-missing',
+        transactionHash: '12'.repeat(32),
+      }),
+    )
+    await opened.repos.activity.put(
+      record({
+        id: 'unbound-profile',
+        networkId: NODE_PROFILE.network.networkId,
+        nodeProfileId: unbound.id,
+        transactionHash: '13'.repeat(32),
+      }),
+    )
+    await opened.repos.activity.put(
+      record({
+        id: 'rebound-profile',
+        networkId: NODE_PROFILE.network.networkId,
+        nodeProfileId: rebound.id,
+        transactionHash: '14'.repeat(32),
+      }),
+    )
+    await opened.repos.activity.put(
+      record({
+        id: 'matching-profile',
+        networkId: NODE_PROFILE.network.networkId,
+        nodeProfileId: matching.id,
+        transactionHash: '15'.repeat(32),
+      }),
+    )
+    const matchingClient = client(1n)
+    const fallback = client(9n)
+    const resolvedIds: string[] = []
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: fallback,
+      profiles: [matching, unbound, rebound],
+      resolveClient: (entry) => {
+        resolvedIds.push(entry.id)
+        return entry.id === 'matching-profile' ? matchingClient : null
+      },
+      now: () => NOW,
+    })
+
+    expect(resolvedIds).toEqual(['matching-profile'])
+    expect(matchingClient.getTransactionStatus).toHaveBeenCalledTimes(1)
+    expect(fallback.getTransactionStatus).not.toHaveBeenCalled()
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).toMatchObject({
+      id: 'matching-profile',
+      status: 'confirmed',
+    })
+    await expect(
+      opened.repos.activity.get('legacy'),
+    ).resolves.toMatchObject({ status: 'submitted' })
+    await expect(
+      opened.repos.activity.get('missing-profile'),
+    ).resolves.toMatchObject({ status: 'submitted' })
+    await expect(
+      opened.repos.activity.get('unbound-profile'),
+    ).resolves.toMatchObject({ status: 'submitted' })
+    await expect(
+      opened.repos.activity.get('rebound-profile'),
+    ).resolves.toMatchObject({ status: 'submitted' })
+  })
+
+  it('never polls a legacy record without network scope', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record({ networkId: undefined }))
+    const fake = client(1n)
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: fake,
+      profiles: [NODE_PROFILE],
+      now: () => NOW,
+    })
+
+    expect(updates).toEqual([])
+    expect(fake.getTransactionStatus).not.toHaveBeenCalled()
+  })
+
+  it('skips a record when its profile resolver returns null', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record())
+    const fake = client(1n)
+    const resolveClient = vi.fn(() => null)
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: fake,
+      profiles: [NODE_PROFILE],
+      resolveClient,
+      now: () => NOW,
+    })
+
+    expect(resolveClient).toHaveBeenCalledTimes(1)
+    expect(updates).toEqual([])
+    expect(fake.getTransactionStatus).not.toHaveBeenCalled()
+  })
+})
+
 describe('canonical status mapping', () => {
   function statusClient(
     status: TransactionStatus['status'],
@@ -588,12 +719,11 @@ describe('canonical status mapping', () => {
     expect(retryAfterMs).toBe(60_000)
   })
 
-  it('stops on a reindex requirement and raises quarantine', async () => {
+  it('keeps the last state and reports a lookup failure for a legacy reindex code', async () => {
     const opened = await storage()
     await opened.repos.activity.put(
       record({ status: 'submitted', confirmations: '0' }),
     )
-    const onQuarantine = vi.fn()
 
     const result = await refreshConfirmations({
       activity: opened.repos.activity,
@@ -605,14 +735,15 @@ describe('canonical status mapping', () => {
         }),
       },
       now: () => NOW,
-      onQuarantine,
     })
 
-    expect(result).toMatchObject({ quarantined: true, retryAfterMs: null })
-    expect(onQuarantine).toHaveBeenCalledTimes(1)
-    expect(onQuarantine).toHaveBeenCalledWith(
-      expect.objectContaining({ nodeProfileId: NODE_PROFILE.id }),
-    )
+    expect(result).not.toHaveProperty('quarantined')
+    expect(result.retryAfterMs).toBeNull()
+    expect(result.updates[0]).toMatchObject({
+      status: 'submitted',
+      changed: false,
+      error: { code: 'CONFIRMATION_LOOKUP_FAILED' },
+    })
     await expect(
       opened.repos.activity.get('activity-1'),
     ).resolves.toMatchObject({ status: 'submitted', confirmations: '0' })
@@ -769,7 +900,7 @@ describe('ActivityPoller', () => {
     poller.stop()
   })
 
-  it('stops scheduling and raises quarantine on a reindex status', async () => {
+  it('keeps polling after a legacy reindex status instead of quarantining', async () => {
     const opened = await storage()
     await opened.repos.activity.put(record())
     const harness = createHarness(1n)
@@ -778,22 +909,26 @@ describe('ActivityPoller', () => {
         apiCode: 'node_requires_reindex',
       }),
     )
-    const onQuarantine = vi.fn()
     const poller = new ActivityPoller({
       activity: opened.repos.activity,
       client: harness.fake,
       now: () => NOW,
       scheduler: harness.scheduler,
       visibility: harness.visibility,
-      onQuarantine,
     })
 
     poller.start()
     const scheduled = harness.timers.length
     harness.timers[0]?.callback()
 
-    await vi.waitFor(() => expect(onQuarantine).toHaveBeenCalledTimes(1))
-    expect(harness.timers.length).toBe(scheduled)
+    await vi.waitFor(() => expect(harness.fake.getTransactionStatus).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() =>
+      expect(harness.timers.length).toBeGreaterThan(scheduled),
+    )
+    expect(harness.timers.at(-1)?.delay).toBe(10_000)
+    await expect(
+      opened.repos.activity.get('activity-1'),
+    ).resolves.toMatchObject({ status: 'submitted', confirmations: '0' })
     poller.stop()
   })
 })

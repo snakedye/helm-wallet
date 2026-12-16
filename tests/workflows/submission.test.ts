@@ -2,9 +2,21 @@ import 'fake-indexeddb/auto'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  NODE_PROFILES_KEY,
+  SELECTED_PROFILE_KEY,
+} from '../../src/features/settings/profileStore'
 import { toHex } from '../../src/lib/helm/hex'
 import { computeTransactionHash } from '../../src/lib/helm/transaction'
-import type { Transaction, TransactionPlan } from '../../src/lib/helm/types'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
+import type {
+  BoundNodeProfile,
+  NodeProfile,
+  OutputEntry,
+  Transaction,
+  TransactionPlan,
+  UtxoPage,
+} from '../../src/lib/helm/types'
 import {
   HelmNodeRejectedError,
   HelmSubmissionUnknownError,
@@ -16,9 +28,15 @@ import {
   recoverAbandonedSubmissions,
   submissionLockName,
   submitPayment,
+  verifyAndSubmitPayment,
   type BroadcastTransaction,
   type PaymentSigner,
 } from '../../src/lib/workflows/submission'
+import {
+  preparePayment,
+  type PreparedPayment,
+  type WalletHelmClient,
+} from '../../src/lib/workflows/wallet'
 import {
   ACCOUNT,
   NODE_PROFILE,
@@ -157,7 +175,10 @@ describe('submitPayment success', () => {
     expect(broadcast).toHaveBeenCalledWith(
       PAYLOAD,
       TRANSACTION_HASH,
-      expect.anything(),
+      expect.objectContaining({
+        nodeUrl: NODE_PROFILE.baseUrl,
+        signal: expect.anything(),
+      }),
     )
     expect(statusDuringBroadcast).toBe('submitting')
     expect(result.outcome).toBe('submitted')
@@ -167,6 +188,7 @@ describe('submitPayment success', () => {
       transactionHash: TRANSACTION_HASH,
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       recipient: RECIPIENT,
       amount: '100',
       fee: '0',
@@ -701,4 +723,1072 @@ describe('recoverAbandonedSubmissions', () => {
       rejected: 'rejected',
     })
   })
+})
+
+const REVIEWED_PROFILE: BoundNodeProfile = {
+  ...NODE_PROFILE,
+  id: 'node-reviewed',
+  name: 'Reviewed node',
+  baseUrl: 'http://127.0.0.1:3333',
+  dedicated: false,
+}
+
+const OTHER_PROFILE: BoundNodeProfile = {
+  ...REVIEWED_PROFILE,
+  id: 'node-other',
+  name: 'Other node',
+  baseUrl: 'http://127.0.0.1:4444',
+}
+
+const REVIEWED_UTXO = makeUtxo(150n, ACCOUNT.address, '11', 0)
+
+const VERIFY_INFO: RevisedNodeInfo = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: 'aa'.repeat(32),
+  tip_height: 1n,
+  profile: 'helm-revised-pilot-v1',
+  network_id: REVIEWED_PROFILE.network.networkId,
+  genesis_hash: REVIEWED_PROFILE.network.genesisHash,
+  initial_supply: 1_000_000n,
+  cumulative_work: 0n,
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: 1_000_000n,
+  outside_pool: 0n,
+  historical_available_supply: 0n,
+  public_key: 'bb'.repeat(32),
+  peers: [],
+}
+
+function deferred(): {
+  promise: Promise<void>
+  resolve: () => void
+  reject: (reason?: unknown) => void
+} {
+  let resolve!: () => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<void>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+function toUtxoPage(entries: OutputEntry[]): UtxoPage {
+  return {
+    items: entries.map((entry) => ({
+      id: entry.id,
+      output: entry.output,
+      spent_in_mempool: false,
+      pending: false,
+    })),
+    next_cursor: null,
+  }
+}
+
+function verifyClient(
+  options: {
+    info?: RevisedNodeInfo
+    outputs?: OutputEntry[] | (() => Promise<OutputEntry[]>)
+    onInfo?: () => Promise<void> | void
+    onUtxos?: () => Promise<void> | void
+  } = {},
+): {
+  client: WalletHelmClient
+  getNodeInfo: ReturnType<typeof vi.fn>
+  getAddressUtxos: ReturnType<typeof vi.fn>
+} {
+  const getNodeInfo = vi.fn(async () => {
+    await options.onInfo?.()
+    return options.info ?? VERIFY_INFO
+  })
+  const getAddressUtxos = vi.fn(async () => {
+    await options.onUtxos?.()
+    const outputs = options.outputs
+    const entries =
+      typeof outputs === 'function'
+        ? await outputs()
+        : (outputs ?? [REVIEWED_UTXO])
+    return toUtxoPage(entries)
+  })
+  return {
+    client: { getNodeInfo, getAddressUtxos },
+    getNodeInfo,
+    getAddressUtxos,
+  }
+}
+
+async function seedSelection(
+  opened: TestStorage,
+  profile: NodeProfile,
+  profiles: NodeProfile[] = [profile],
+): Promise<void> {
+  await opened.repos.settings.put(NODE_PROFILES_KEY, profiles)
+  await opened.repos.settings.put(SELECTED_PROFILE_KEY, profile.id)
+}
+
+async function preparedFor(
+  opened: TestStorage,
+  profile: BoundNodeProfile = REVIEWED_PROFILE,
+): Promise<PreparedPayment> {
+  const { client } = verifyClient({ outputs: [REVIEWED_UTXO] })
+  return preparePayment({
+    account: ACCOUNT,
+    nodeProfile: profile,
+    recipient: RECIPIENT,
+    amount: 100n,
+    client,
+    cache: opened.repos.cache,
+    reconciliation: opened.repos.reconciliation,
+    now: () => NOW,
+  })
+}
+
+describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
+  it('verifies fresh bound info and UTXOs under one fingerprint lock, then broadcasts once to the reviewed URL', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const order: string[] = []
+    const { client, getNodeInfo, getAddressUtxos } = verifyClient({
+      onInfo: () => {
+        order.push('info')
+      },
+      onUtxos: () => {
+        order.push('utxos')
+      },
+    })
+    const locks = createFakeLockManager()
+    const sign = signer()
+    let broadcastOptions: unknown
+    const broadcast = vi.fn<BroadcastTransaction>(
+      async (_transaction, _expectedHash, options) => {
+        broadcastOptions = options
+        return { hash: TRANSACTION_HASH, duplicate: false }
+      },
+    )
+    const started: ActivityRecord[] = []
+    const submitted: ActivityRecord[] = []
+
+    const result = await verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks,
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      selectedProfileId: REVIEWED_PROFILE.id,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      createId: () => 'activity-verified',
+      now: () => NOW,
+      onSubmissionStarted: (record) => started.push(record),
+      onSubmitted: (record) => submitted.push(record),
+    })
+
+    expect(order).toEqual(['info', 'utxos'])
+    expect(getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(getAddressUtxos).toHaveBeenCalledTimes(1)
+    expect(locks.names).toEqual([
+      submissionLockName(prepared.plan.fingerprint),
+    ])
+    expect(sign).toHaveBeenCalledTimes(1)
+    expect(sign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fingerprint: prepared.plan.fingerprint,
+        nodeProfile: expect.objectContaining({
+          id: REVIEWED_PROFILE.id,
+          network: REVIEWED_PROFILE.network,
+        }),
+      }),
+    )
+    expect(broadcast).toHaveBeenCalledTimes(1)
+    expect(broadcastOptions).toMatchObject({
+      nodeUrl: REVIEWED_PROFILE.baseUrl,
+      signal: expect.anything(),
+    })
+    expect(result.outcome).toBe('submitted')
+    expect(result.transactionHash).toBe(TRANSACTION_HASH)
+    expect(result.record).toMatchObject({
+      id: 'activity-verified',
+      planFingerprint: prepared.plan.fingerprint,
+      nodeProfileId: REVIEWED_PROFILE.id,
+      networkId: REVIEWED_PROFILE.network.networkId,
+      status: 'submitted',
+    })
+    expect(started).toHaveLength(1)
+    expect(started[0]?.status).toBe('submitting')
+    expect(submitted).toEqual([result.record])
+    const records = await opened.repos.activity.list()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      id: 'activity-verified',
+      planFingerprint: prepared.plan.fingerprint,
+      networkId: REVIEWED_PROFILE.network.networkId,
+      status: 'submitted',
+    })
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, REVIEWED_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 2, reason: 'outcome' })
+  })
+
+  it('blocks a duplicate fingerprint before preflight and signing', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    await opened.repos.activity.put(
+      activityRecord({
+        id: 'activity-existing',
+        planFingerprint: prepared.plan.fingerprint,
+        nodeProfileId: REVIEWED_PROFILE.id,
+        networkId: REVIEWED_PROFILE.network.networkId,
+        status: 'submitted',
+      }),
+    )
+    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    await expect(
+      verifyAndSubmitPayment(prepared, sign, {
+        activity: opened.repos.activity,
+        broadcast,
+        locks: createFakeLockManager(),
+        client,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        currentProfile: REVIEWED_PROFILE,
+        settings: opened.repos.settings,
+        dedicatedProfile: null,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'DUPLICATE_SUBMISSION' })
+
+    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toHaveLength(1)
+  })
+
+  it('rejects a changed current profile or binding before reading the node', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    await expect(
+      verifyAndSubmitPayment(prepared, sign, {
+        activity: opened.repos.activity,
+        broadcast,
+        locks: createFakeLockManager(),
+        client,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        currentProfile: {
+          ...REVIEWED_PROFILE,
+          network: {
+            ...REVIEWED_PROFILE.network,
+            networkId: 'ff'.repeat(32),
+          },
+        },
+        settings: opened.repos.settings,
+        dedicatedProfile: null,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'PROFILE_CHANGED' })
+
+    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it('aborts before reading the node when the persisted selection differs before preflight', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
+    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    await expect(
+      verifyAndSubmitPayment(prepared, sign, {
+        activity: opened.repos.activity,
+        broadcast,
+        locks: createFakeLockManager(),
+        client,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        currentProfile: REVIEWED_PROFILE,
+        settings: opened.repos.settings,
+        dedicatedProfile: null,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'PROFILE_CHANGED' })
+
+    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it('aborts before signing when the selected profile changes during the preflight sweep', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const sweepStarted = deferred()
+    const releaseSweep = deferred()
+    const { client, getNodeInfo } = verifyClient({
+      onUtxos: async () => {
+        sweepStarted.resolve()
+        await releaseSweep.promise
+      },
+    })
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      selectedProfileId: REVIEWED_PROFILE.id,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      now: () => NOW,
+    })
+    await sweepStarted.promise
+    await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
+    releaseSweep.resolve()
+
+    await expect(verifying).rejects.toMatchObject({ code: 'PROFILE_CHANGED' })
+    expect(getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it('aborts before signing when the persisted profile changes during the preflight sweep', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const sweepStarted = deferred()
+    const releaseSweep = deferred()
+    const { client } = verifyClient({
+      onUtxos: async () => {
+        sweepStarted.resolve()
+        await releaseSweep.promise
+      },
+    })
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      now: () => NOW,
+    })
+    await sweepStarted.promise
+    await opened.repos.settings.put(NODE_PROFILES_KEY, [
+      { ...REVIEWED_PROFILE, baseUrl: 'http://127.0.0.1:5555' },
+    ])
+    releaseSweep.resolve()
+
+    await expect(verifying).rejects.toMatchObject({ code: 'PROFILE_CHANGED' })
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it.each([
+    [
+      'network mismatch',
+      { ...VERIFY_INFO, network_id: 'ff'.repeat(32) },
+      'NODE_MISMATCH',
+    ],
+    ['syncing node', { ...VERIFY_INFO, syncing: true }, 'NODE_SYNCING'],
+  ])(
+    'aborts before signing on fresh /info %s',
+    async (_label, info, code) => {
+      const opened = await storage()
+      const prepared = await preparedFor(opened)
+      await seedSelection(opened, REVIEWED_PROFILE)
+      const { client, getNodeInfo, getAddressUtxos } = verifyClient({ info })
+      const sign = signer()
+      const broadcast = vi.fn<BroadcastTransaction>()
+
+      await expect(
+        verifyAndSubmitPayment(prepared, sign, {
+          activity: opened.repos.activity,
+          broadcast,
+          locks: createFakeLockManager(),
+          client,
+          cache: opened.repos.cache,
+          reconciliation: opened.repos.reconciliation,
+          currentProfile: REVIEWED_PROFILE,
+          settings: opened.repos.settings,
+          dedicatedProfile: null,
+          now: () => NOW,
+        }),
+      ).rejects.toMatchObject({ code })
+
+      expect(getNodeInfo).toHaveBeenCalledTimes(1)
+      expect(getAddressUtxos).not.toHaveBeenCalled()
+      expect(sign).not.toHaveBeenCalled()
+      expect(broadcast).not.toHaveBeenCalled()
+      await expect(opened.repos.activity.list()).resolves.toEqual([])
+    },
+  )
+
+  it('aborts before signing when the balance epoch advances before preflight', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    await opened.repos.reconciliation.bump(
+      ACCOUNT.id,
+      REVIEWED_PROFILE.id,
+      'submission',
+      () => NOW,
+    )
+    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    await expect(
+      verifyAndSubmitPayment(prepared, sign, {
+        activity: opened.repos.activity,
+        broadcast,
+        locks: createFakeLockManager(),
+        client,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        currentProfile: REVIEWED_PROFILE,
+        settings: opened.repos.settings,
+        dedicatedProfile: null,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'BALANCE_INVALIDATED' })
+
+    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it('aborts before signing when the balance epoch advances during the preflight sweep', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const sweepStarted = deferred()
+    const releaseSweep = deferred()
+    const { client } = verifyClient({
+      onUtxos: async () => {
+        sweepStarted.resolve()
+        await releaseSweep.promise
+      },
+    })
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      now: () => NOW,
+    })
+    await sweepStarted.promise
+    await opened.repos.reconciliation.bump(
+      ACCOUNT.id,
+      REVIEWED_PROFILE.id,
+      'submission',
+      () => NOW,
+    )
+    releaseSweep.resolve()
+
+    await expect(verifying).rejects.toMatchObject({
+      code: 'BALANCE_INVALIDATED',
+    })
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it('aborts before signing when the fresh UTXO fingerprint changes', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const { client } = verifyClient({
+      outputs: [makeUtxo(150n, ACCOUNT.address, '22', 0)],
+    })
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    await expect(
+      verifyAndSubmitPayment(prepared, sign, {
+        activity: opened.repos.activity,
+        broadcast,
+        locks: createFakeLockManager(),
+        client,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        currentProfile: REVIEWED_PROFILE,
+        settings: opened.repos.settings,
+        dedicatedProfile: null,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'PLAN_CHANGED' })
+
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it('maps a preflight settings read failure to a typed storage failure before signing', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    vi.spyOn(opened.repos.settings, 'get').mockRejectedValueOnce(
+      new Error('settings unavailable'),
+    )
+    const { client, getNodeInfo } = verifyClient()
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    await expect(
+      verifyAndSubmitPayment(prepared, sign, {
+        activity: opened.repos.activity,
+        broadcast,
+        locks: createFakeLockManager(),
+        client,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        currentProfile: REVIEWED_PROFILE,
+        settings: opened.repos.settings,
+        dedicatedProfile: null,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'STORAGE_FAILURE' })
+
+    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.list()).resolves.toEqual([])
+  })
+
+  it('persists a local rejection with the exact reason when the selected profile changes during signing', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const signingStarted = deferred()
+    const releaseSigning = deferred()
+    const sign = vi.fn<PaymentSigner>(async () => {
+      signingStarted.resolve()
+      await releaseSigning.promise
+      return { hash: TRANSACTION_HASH, payload: PAYLOAD }
+    })
+    const broadcast = vi.fn<BroadcastTransaction>()
+    const started: ActivityRecord[] = []
+    const submitted: ActivityRecord[] = []
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client: verifyClient().client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      selectedProfileId: REVIEWED_PROFILE.id,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      createId: () => 'activity-local-reject',
+      now: () => NOW,
+      onSubmissionStarted: (record) => started.push(record),
+      onSubmitted: (record) => submitted.push(record),
+    })
+    await signingStarted.promise
+    await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
+    releaseSigning.resolve()
+
+    const result = await verifying
+
+    expect(result.outcome).toBe('rejected')
+    expect(result.transactionHash).toBe(TRANSACTION_HASH)
+    expect(result.persistenceWarning).toBeNull()
+    expect(result.record).toMatchObject({
+      id: 'activity-local-reject',
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+      networkId: REVIEWED_PROFILE.network.networkId,
+      confirmations: '0',
+      broadcastAccepted: false,
+    })
+    expect(sign).toHaveBeenCalledTimes(1)
+    expect(broadcast).not.toHaveBeenCalled()
+    expect(started).toHaveLength(1)
+    expect(started[0]).toMatchObject({
+      id: 'activity-local-reject',
+      status: 'submitting',
+    })
+    expect(submitted).toEqual([result.record])
+    const records = await opened.repos.activity.list()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      id: 'activity-local-reject',
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+  })
+
+  it('persists a local rejection when the selected profile changes during the durable submitting write', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const originalCreate =
+      opened.repos.activity.createWithBalanceInvalidation.bind(
+        opened.repos.activity,
+      )
+    const writeCompleted = deferred()
+    const releaseWrite = deferred()
+    vi.spyOn(
+      opened.repos.activity,
+      'createWithBalanceInvalidation',
+    ).mockImplementation(async (record, context) => {
+      await originalCreate(record, context)
+      writeCompleted.resolve()
+      await releaseWrite.promise
+    })
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    const verifying = verifyAndSubmitPayment(prepared, signer(), {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client: verifyClient().client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      createId: () => 'activity-write-reject',
+      now: () => NOW,
+    })
+    await writeCompleted.promise
+    await expect(opened.repos.activity.get('activity-write-reject')).resolves
+      .toMatchObject({ status: 'submitting' })
+    await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
+    releaseWrite.resolve()
+
+    const result = await verifying
+
+    expect(result.outcome).toBe('rejected')
+    expect(broadcast).not.toHaveBeenCalled()
+    expect(result.record).toMatchObject({
+      id: 'activity-write-reject',
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+    })
+    await expect(
+      opened.repos.activity.get('activity-write-reject'),
+    ).resolves.toMatchObject({
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+  })
+
+  it('returns submission_unknown when the pre-dispatch connection recheck cannot be read', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const signingStarted = deferred()
+    const releaseSigning = deferred()
+    const sign = vi.fn<PaymentSigner>(async () => {
+      signingStarted.resolve()
+      await releaseSigning.promise
+      return { hash: TRANSACTION_HASH, payload: PAYLOAD }
+    })
+    const broadcast = vi.fn<BroadcastTransaction>()
+    const submitted: ActivityRecord[] = []
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client: verifyClient().client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      createId: () => 'activity-recheck-read-fail',
+      now: () => NOW,
+      onSubmitted: (record) => submitted.push(record),
+    })
+    await signingStarted.promise
+    vi.spyOn(opened.repos.settings, 'get').mockRejectedValueOnce(
+      new Error('settings unavailable'),
+    )
+    releaseSigning.resolve()
+
+    const result = await verifying
+
+    expect(result.outcome).toBe('submission_unknown')
+    expect(result.transactionHash).toBe(TRANSACTION_HASH)
+    expect(result.persistenceWarning).toMatch(/could not be saved/i)
+    expect(result.record).toMatchObject({
+      id: 'activity-recheck-read-fail',
+      status: 'submission_unknown',
+      networkId: REVIEWED_PROFILE.network.networkId,
+      confirmations: '0',
+      broadcastAccepted: false,
+    })
+    expect(sign).toHaveBeenCalledTimes(1)
+    expect(broadcast).not.toHaveBeenCalled()
+    expect(submitted).toEqual([result.record])
+    await expect(
+      opened.repos.activity.get('activity-recheck-read-fail'),
+    ).resolves.toMatchObject({
+      status: 'submitting',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+
+    const recovered = await recoverAbandonedSubmissions({
+      activity: opened.repos.activity,
+      locks: createFakeLockManager(),
+      now: () => NOW + 1_000,
+    })
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]).toMatchObject({
+      id: 'activity-recheck-read-fail',
+      status: 'submission_unknown',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.activity.get('activity-recheck-read-fail'),
+    ).resolves.toMatchObject({ status: 'submission_unknown' })
+  })
+
+  it('persists a local rejection when the live selected profile id changes before settings commit', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    let liveSelectedId: string | null = REVIEWED_PROFILE.id
+    const signingStarted = deferred()
+    const releaseSigning = deferred()
+    const sign = vi.fn<PaymentSigner>(async () => {
+      signingStarted.resolve()
+      await releaseSigning.promise
+      return { hash: TRANSACTION_HASH, payload: PAYLOAD }
+    })
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client: verifyClient().client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      selectedProfileId: REVIEWED_PROFILE.id,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      getCurrentProfile: () => REVIEWED_PROFILE,
+      getSelectedProfileId: () => liveSelectedId,
+      createId: () => 'activity-live-selection',
+      now: () => NOW,
+    })
+    await signingStarted.promise
+    liveSelectedId = OTHER_PROFILE.id
+    releaseSigning.resolve()
+
+    const result = await verifying
+
+    expect(result.outcome).toBe('rejected')
+    expect(result.record).toMatchObject({
+      id: 'activity-live-selection',
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+      networkId: REVIEWED_PROFILE.network.networkId,
+      broadcastAccepted: false,
+    })
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.settings.get(SELECTED_PROFILE_KEY),
+    ).resolves.toBe(REVIEWED_PROFILE.id)
+    const records = await opened.repos.activity.list()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      id: 'activity-live-selection',
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+    })
+  })
+
+  it('persists a local rejection when the live current profile changes before settings commit', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    let liveProfile: BoundNodeProfile = REVIEWED_PROFILE
+    const signingStarted = deferred()
+    const releaseSigning = deferred()
+    const sign = vi.fn<PaymentSigner>(async () => {
+      signingStarted.resolve()
+      await releaseSigning.promise
+      return { hash: TRANSACTION_HASH, payload: PAYLOAD }
+    })
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client: verifyClient().client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      selectedProfileId: REVIEWED_PROFILE.id,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      getCurrentProfile: () => liveProfile,
+      getSelectedProfileId: () => REVIEWED_PROFILE.id,
+      createId: () => 'activity-live-profile',
+      now: () => NOW,
+    })
+    await signingStarted.promise
+    liveProfile = {
+      ...REVIEWED_PROFILE,
+      baseUrl: 'http://127.0.0.1:5555',
+    }
+    releaseSigning.resolve()
+
+    const result = await verifying
+
+    expect(result.outcome).toBe('rejected')
+    expect(result.record).toMatchObject({
+      id: 'activity-live-profile',
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+      networkId: REVIEWED_PROFILE.network.networkId,
+      broadcastAccepted: false,
+    })
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.settings.get(SELECTED_PROFILE_KEY),
+    ).resolves.toBe(REVIEWED_PROFILE.id)
+    await expect(
+      opened.repos.activity.get('activity-live-profile'),
+    ).resolves.toMatchObject({
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+    })
+  })
+
+  it('leaves submitting for startup unknown recovery when the local rejection cannot be saved', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    vi.spyOn(
+      opened.repos.activity,
+      'putWithBalanceInvalidation',
+    ).mockRejectedValueOnce(new Error('disk full'))
+    const signingStarted = deferred()
+    const releaseSigning = deferred()
+    const sign = vi.fn<PaymentSigner>(async () => {
+      signingStarted.resolve()
+      await releaseSigning.promise
+      return { hash: TRANSACTION_HASH, payload: PAYLOAD }
+    })
+    const broadcast = vi.fn<BroadcastTransaction>()
+
+    const verifying = verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client: verifyClient().client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      createId: () => 'activity-reject-lost',
+      now: () => NOW,
+    })
+    await signingStarted.promise
+    await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
+    releaseSigning.resolve()
+
+    const result = await verifying
+
+    expect(result.outcome).toBe('submission_unknown')
+    expect(result.record.status).toBe('submission_unknown')
+    expect(result.persistenceWarning).toMatch(/could not be saved/i)
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.activity.get('activity-reject-lost'),
+    ).resolves.toMatchObject({
+      status: 'submitting',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+
+    const recovered = await recoverAbandonedSubmissions({
+      activity: opened.repos.activity,
+      locks: createFakeLockManager(),
+      now: () => NOW + 1_000,
+    })
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]).toMatchObject({
+      id: 'activity-reject-lost',
+      status: 'submission_unknown',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+    expect(broadcast).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.activity.get('activity-reject-lost'),
+    ).resolves.toMatchObject({ status: 'submission_unknown' })
+  })
+
+  it('reconciles the original record once when the selected profile changes after dispatch begins', async () => {
+    const opened = await storage()
+    const prepared = await preparedFor(opened)
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const broadcastStarted = deferred()
+    const releaseBroadcast = deferred()
+    const broadcast = vi.fn<BroadcastTransaction>(async () => {
+      broadcastStarted.resolve()
+      await releaseBroadcast.promise
+      return { hash: TRANSACTION_HASH, duplicate: false }
+    })
+    const submitted: ActivityRecord[] = []
+
+    const verifying = verifyAndSubmitPayment(prepared, signer(), {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client: verifyClient().client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      createId: () => 'activity-after-dispatch',
+      now: () => NOW,
+      onSubmitted: (record) => submitted.push(record),
+    })
+    await broadcastStarted.promise
+    await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
+    await opened.repos.settings.put(NODE_PROFILES_KEY, [
+      REVIEWED_PROFILE,
+      OTHER_PROFILE,
+    ])
+    releaseBroadcast.resolve()
+
+    const result = await verifying
+
+    expect(result.outcome).toBe('submitted')
+    expect(broadcast).toHaveBeenCalledTimes(1)
+    expect(broadcast.mock.calls[0]?.[2]).toMatchObject({
+      nodeUrl: REVIEWED_PROFILE.baseUrl,
+    })
+    expect(result.record).toMatchObject({
+      id: 'activity-after-dispatch',
+      status: 'submitted',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+    expect(submitted).toEqual([result.record])
+    const records = await opened.repos.activity.list()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      id: 'activity-after-dispatch',
+      status: 'submitted',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, REVIEWED_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 2, reason: 'outcome' })
+  })
+})
+
+describe('submission signer validation', () => {
+  it.each([
+    [
+      'a malformed hash',
+      () => signer('not-a-hash'),
+      'INVALID_SIGNED_TRANSACTION',
+    ],
+    [
+      'a malformed payload',
+      () =>
+        vi.fn<PaymentSigner>(async () => ({
+          hash: TRANSACTION_HASH,
+          payload: { inputs: 'bad', outputs: [] } as unknown as Transaction,
+        })),
+      'INVALID_SIGNED_TRANSACTION',
+    ],
+    [
+      'a signer failure',
+      () =>
+        vi.fn<PaymentSigner>(async () => {
+          throw new Error('signer locked')
+        }),
+      'SIGNING_FAILED',
+    ],
+  ])(
+    'maps %s to %s before persisting or broadcasting',
+    async (_label, makeSigner, code) => {
+      const opened = await storage()
+      const broadcast = vi.fn<BroadcastTransaction>()
+      const sign = makeSigner()
+
+      await expect(
+        submitPayment(plan, sign, {
+          activity: opened.repos.activity,
+          broadcast,
+          locks: createFakeLockManager(),
+          createId: () => 'activity-malformed',
+          now: () => NOW,
+        }),
+      ).rejects.toMatchObject({ code })
+
+      expect(sign).toHaveBeenCalledTimes(1)
+      expect(broadcast).not.toHaveBeenCalled()
+      await expect(opened.repos.activity.list()).resolves.toEqual([])
+    },
+  )
 })

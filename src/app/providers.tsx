@@ -19,7 +19,10 @@ import type { RevisedNodeInfo } from '../lib/helm/schemas'
 import type { NetworkBinding, NodeProfile } from '../lib/helm/types'
 import { invalidateNodeCaches } from '../lib/workflows/wallet'
 import { recoverAbandonedSubmissions } from '../lib/workflows/submission'
-import { ActivityPoller } from '../lib/workflows/activity'
+import {
+  ActivityPoller,
+  resolveConfirmationProfile,
+} from '../lib/workflows/activity'
 import { checkNodeConnection } from '../features/settings/connection'
 import type { NodeConnectionState } from '../features/settings/connection'
 import {
@@ -1053,14 +1056,13 @@ export function AppProviders({
     const poller = new ActivityPoller({
       activity: services.repos.activity,
       client: fallbackClient,
+      profiles,
       // Locking mid-session stops polling without waiting for effect teardown.
       isLocked: () => vaultStatus.locked,
       resolveClient: (record) => {
-        const profile = profiles.find(
-          (item) => item.id === record.nodeProfileId,
-        )
+        const profile = resolveConfirmationProfile(record, profiles)
         if (profile === undefined) {
-          return fallbackClient
+          return null
         }
         return new HelmClient({ nodeUrl: profile.baseUrl })
       },
@@ -1080,14 +1082,6 @@ export function AppProviders({
           'Confirmation polling failed. The node or profile may be unavailable.',
         )
       },
-      onQuarantine: (record) => {
-        const profile =
-          profiles.find((item) => item.id === record.nodeProfileId) ??
-          selectedProfile
-        if (profile !== null) {
-          void checkConnection(profile)
-        }
-      },
     })
     activityPollerRef.current = poller
     poller.start()
@@ -1103,8 +1097,6 @@ export function AppProviders({
     services,
     vaultStatus?.exists,
     vaultStatus?.locked,
-    selectedProfile,
-    checkConnection,
   ])
 
   const selectedAccount = useMemo(

@@ -7,6 +7,7 @@ import type { LockReason } from '../lib/vault/lock'
 import type { VaultService, VaultStatus } from '../lib/vault/service'
 import type { RevisedNodeInfo } from '../lib/helm/schemas'
 import type {
+  BoundNodeProfile,
   MempoolEntry,
   NetworkBinding,
   NodeProfile,
@@ -20,10 +21,10 @@ export const SELECTED_ACCOUNT_KEY = 'helm.selectedAccount.v1'
 
 export type AppStatus = 'loading' | 'ready' | 'error'
 
-/** Reads the pending transactions reported by one node profile. */
+/** Reads the pending transactions reported by one bound node profile. */
 export interface MempoolReader {
   read(
-    profile: NodeProfile,
+    profile: BoundNodeProfile,
     options?: { signal?: AbortSignal },
   ): Promise<MempoolEntry[]>
 }

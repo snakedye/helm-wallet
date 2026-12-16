@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { ActivityPoller } from '../../src/lib/workflows/activity'
 import type { ActivityRecord, ActivityRepository } from '../../src/lib/storage/db'
-import type { TransactionStatus } from '../../src/lib/helm/types'
+import type { NodeProfile, TransactionStatus } from '../../src/lib/helm/types'
+import { NODE_PROFILE } from './fixtures'
 
 const START = Date.parse('2026-12-10T12:00:00.000Z')
 const HASH = '22'.repeat(32)
@@ -15,13 +16,15 @@ function makeRecord(
   id: string,
   status: ActivityRecord['status'],
   updatedMinutesAgo: number,
+  overrides: Partial<ActivityRecord> = {},
 ): ActivityRecord {
   return {
     id,
     planFingerprint: '11'.repeat(32),
     transactionHash: HASH,
     accountId: 'account-1',
-    nodeProfileId: 'dedicated',
+    nodeProfileId: NODE_PROFILE.id,
+    networkId: NODE_PROFILE.network.networkId,
     recipient: '33'.repeat(32),
     amount: '1000',
     fee: '0',
@@ -29,6 +32,7 @@ function makeRecord(
     confirmations: status === 'confirmed' ? '1' : '0',
     createdAt: minutesAgo(updatedMinutesAgo + 1),
     updatedAt: minutesAgo(updatedMinutesAgo),
+    ...overrides,
   }
 }
 
@@ -177,6 +181,64 @@ describe('ActivityPoller due scheduling', () => {
     })
     await poller.pollOnce()
     expect(hashes).toHaveLength(0)
+  })
+
+  it('never reads legacy, missing, unbound, or rebound profile records', async () => {
+    const matchingProfile: NodeProfile = {
+      ...NODE_PROFILE,
+      id: 'profile-matching',
+      baseUrl: 'http://127.0.0.1:5555',
+    }
+    const unboundProfile: NodeProfile = {
+      ...NODE_PROFILE,
+      id: 'profile-unbound',
+      network: undefined,
+    }
+    const reboundProfile: NodeProfile = {
+      ...NODE_PROFILE,
+      id: 'profile-rebound',
+      network: {
+        networkId: 'cc'.repeat(32),
+        genesisHash: NODE_PROFILE.network.genesisHash,
+      },
+    }
+    const profiles = [matchingProfile, unboundProfile, reboundProfile]
+    const records = [
+      makeRecord('legacy', 'submitted', 0, {
+        nodeProfileId: matchingProfile.id,
+        networkId: undefined,
+        transactionHash: 'aa'.repeat(32),
+      }),
+      makeRecord('missing', 'submitted', 0, {
+        nodeProfileId: 'profile-missing',
+        transactionHash: 'bb'.repeat(32),
+      }),
+      makeRecord('unbound', 'submitted', 0, {
+        nodeProfileId: unboundProfile.id,
+        transactionHash: 'cc'.repeat(32),
+      }),
+      makeRecord('rebound', 'submitted', 0, {
+        nodeProfileId: reboundProfile.id,
+        transactionHash: 'dd'.repeat(32),
+      }),
+      makeRecord('matching', 'submitted', 0, {
+        nodeProfileId: matchingProfile.id,
+        transactionHash: 'ee'.repeat(32),
+      }),
+    ]
+    const { hashes, client } = countingClient()
+    const poller = new ActivityPoller({
+      activity: makeRepository(records),
+      client,
+      profiles,
+      resolveClient: (record) =>
+        record.nodeProfileId === matchingProfile.id ? client : null,
+      now: () => START,
+      visibility: { isVisible: () => true, subscribe: () => () => undefined },
+    })
+
+    await poller.pollOnce()
+    expect(hashes).toEqual(['ee'.repeat(32)])
   })
 
   it('still detects confirmed to orphaned at the slow tier', async () => {

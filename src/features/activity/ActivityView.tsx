@@ -259,7 +259,11 @@ export function ActivityView() {
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="text-muted">
-                            {item.current ? 'In balance' : 'Spent'}
+                            {item.legacy
+                              ? 'Legacy network'
+                              : item.current
+                                ? 'In balance'
+                                : 'Spent'}
                           </span>
                         </div>
                       </div>

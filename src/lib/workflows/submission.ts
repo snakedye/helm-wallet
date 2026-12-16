@@ -1,8 +1,15 @@
+import {
+  NODE_PROFILES_KEY,
+  SELECTED_PROFILE_KEY,
+} from '../../features/settings/profileStore'
 import type { HelmClient } from '../helm/client'
 import { isHelmNodeRejectedError } from '../helm/errors'
 import { toBytes, toHex } from '../helm/hex'
+import { stringifyTransaction } from '../helm/json'
+import { normalizeNodeProfile } from '../helm/profile'
 import { computeTransactionHash, signPayment, ZERO32_HEX } from '../helm/transaction'
 import type {
+  BoundNodeProfile,
   BroadcastOutcome,
   Hex32,
   NodeProfile,
@@ -11,6 +18,7 @@ import type {
   TransactionPlan,
 } from '../helm/types'
 import {
+  WalletWorkflowError,
   refetchAndVerifyPlan,
   type PreparedPayment,
   type RefetchPlanOptions,
@@ -19,14 +27,25 @@ import {
   isBlockingActivityStatus,
   type TrackedActivityRecord,
 } from '../storage/activity'
-import type { ActivityRecord, ActivityRepository } from '../storage/db'
+import type {
+  ActivityRecord,
+  ActivityRepository,
+  BalanceReconciliationRepository,
+  SettingsRepository,
+} from '../storage/db'
 
 export type PaymentSigner = (plan: TransactionPlan) => Promise<SignedTransaction>
+
+export interface BroadcastRequestOptions {
+  signal?: AbortSignal
+  /** Exact reviewed endpoint captured before dispatch. */
+  nodeUrl?: string
+}
 
 export type BroadcastTransaction = (
   transaction: Transaction,
   expectedHash: Hex32,
-  options?: { signal?: AbortSignal },
+  options?: BroadcastRequestOptions,
 ) => Promise<BroadcastOutcome>
 
 /** Upper bound on one broadcast request; a stall becomes submission_unknown. */
@@ -82,6 +101,10 @@ export interface SubmitPaymentOptions {
   now?: () => number
   createId?: () => string
   signal?: AbortSignal
+  /** Settings repository used to recheck persisted profile and selection. */
+  settings?: SettingsRepository
+  /** Built-in dedicated profile resolved from runtime config, if any. */
+  dedicatedProfile?: NodeProfile | null
   onSubmissionStarted?: (record: ActivityRecord) => void
   onSubmitted?: (record: ActivityRecord) => void
 }
@@ -184,8 +207,281 @@ async function withFingerprintLock<T>(
   return withFallbackMutex(name, callback)
 }
 
+interface PersistedSelectionSnapshot {
+  selectedProfileId: string | null
+  profile: NodeProfile | null
+}
+
+interface ProfileConnectionOptions {
+  settings?: SettingsRepository
+  dedicatedProfile?: NodeProfile | null
+  currentProfile?: NodeProfile
+  selectedProfileId?: string | null
+  getCurrentProfile?: () => NodeProfile | null
+  getSelectedProfileId?: () => string | null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function profileChangedError(cause?: unknown): WalletWorkflowError {
+  return new WalletWorkflowError(
+    'The node profile changed; review the payment again.',
+    'PROFILE_CHANGED',
+    cause === undefined ? undefined : { cause },
+  )
+}
+
+function profilesEqual(left: NodeProfile, right: NodeProfile): boolean {
+  const sameNetwork =
+    left.network === undefined || right.network === undefined
+      ? left.network === right.network
+      : left.network.networkId === right.network.networkId &&
+        left.network.genesisHash === right.network.genesisHash
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.baseUrl === right.baseUrl &&
+    left.networkLabel === right.networkLabel &&
+    left.dedicated === right.dedicated &&
+    sameNetwork
+  )
+}
+
+function normalizeProfileOrNull(profile: NodeProfile): NodeProfile | null {
+  try {
+    return normalizeNodeProfile(profile)
+  } catch {
+    return null
+  }
+}
+
+function requireBoundPlanProfile(plan: TransactionPlan): BoundNodeProfile {
+  let normalized: NodeProfile
+  try {
+    normalized = normalizeNodeProfile(plan.nodeProfile)
+  } catch (error) {
+    throw new SubmissionWorkflowError(
+      'The payment plan does not carry a valid node profile.',
+      'INVALID_PLAN',
+      { cause: error },
+    )
+  }
+  if (normalized.network === undefined) {
+    throw new SubmissionWorkflowError(
+      'The payment plan does not carry a confirmed network binding.',
+      'INVALID_PLAN',
+    )
+  }
+  return { ...normalized, network: normalized.network }
+}
+
+function requireProfileMatchesPlan(
+  profileInput: NodeProfile | null | undefined,
+  planProfile: BoundNodeProfile,
+): NodeProfile {
+  if (profileInput === null || profileInput === undefined) {
+    throw profileChangedError()
+  }
+  const normalized = normalizeProfileOrNull(profileInput)
+  if (
+    normalized === null ||
+    normalized.network === undefined ||
+    !profilesEqual(normalized, planProfile)
+  ) {
+    throw profileChangedError()
+  }
+  return normalized
+}
+
+function liveCurrentProfile(
+  options: ProfileConnectionOptions,
+): NodeProfile | undefined {
+  if (options.getCurrentProfile !== undefined) {
+    return options.getCurrentProfile() ?? undefined
+  }
+  return options.currentProfile
+}
+
+function liveSelectedProfileId(
+  options: ProfileConnectionOptions,
+): string | null | undefined {
+  if (options.getSelectedProfileId !== undefined) {
+    return options.getSelectedProfileId()
+  }
+  return options.selectedProfileId
+}
+
+function selectionMatchesPlan(
+  snapshot: PersistedSelectionSnapshot,
+  expectedProfile: NodeProfile,
+): boolean {
+  return (
+    snapshot.selectedProfileId === expectedProfile.id &&
+    snapshot.profile !== null &&
+    profilesEqual(snapshot.profile, expectedProfile)
+  )
+}
+
+async function readPersistedSelection(
+  settings: SettingsRepository,
+  dedicatedProfile: NodeProfile | null | undefined,
+  fallbackProfile: NodeProfile,
+): Promise<PersistedSelectionSnapshot> {
+  let selectedRaw: unknown
+  let profilesRaw: unknown
+  try {
+    selectedRaw = await settings.get(SELECTED_PROFILE_KEY)
+    profilesRaw = await settings.get(NODE_PROFILES_KEY)
+  } catch (error) {
+    throw new SubmissionWorkflowError(
+      'The wallet could not read the saved connection. Nothing was broadcast.',
+      'STORAGE_FAILURE',
+      { cause: error },
+    )
+  }
+
+  let selectedProfileId: string | null
+  if (selectedRaw === undefined) {
+    selectedProfileId = fallbackProfile.id
+  } else if (typeof selectedRaw === 'string' && selectedRaw.length > 0) {
+    selectedProfileId = selectedRaw
+  } else {
+    selectedProfileId = null
+  }
+  if (selectedProfileId === null) {
+    return { selectedProfileId: null, profile: null }
+  }
+
+  if (dedicatedProfile !== undefined && dedicatedProfile !== null) {
+    const normalized = normalizeProfileOrNull(dedicatedProfile)
+    if (normalized?.id === selectedProfileId) {
+      return { selectedProfileId, profile: normalized }
+    }
+  }
+
+  if (Array.isArray(profilesRaw)) {
+    for (const item of profilesRaw) {
+      if (!isRecord(item)) {
+        continue
+      }
+      let candidate: NodeProfile
+      try {
+        candidate = normalizeNodeProfile(item as unknown as NodeProfile)
+      } catch {
+        continue
+      }
+      if (candidate.id === selectedProfileId) {
+        return { selectedProfileId, profile: candidate }
+      }
+    }
+    if (fallbackProfile.dedicated && fallbackProfile.id === selectedProfileId) {
+      const fallback = normalizeProfileOrNull(fallbackProfile)
+      if (fallback !== null) {
+        return { selectedProfileId, profile: fallback }
+      }
+    }
+    return { selectedProfileId, profile: null }
+  }
+
+  if (profilesRaw === undefined) {
+    const fallback = normalizeProfileOrNull(fallbackProfile)
+    return {
+      selectedProfileId,
+      profile: fallback?.id === selectedProfileId ? fallback : null,
+    }
+  }
+
+  return { selectedProfileId, profile: null }
+}
+
+async function readConnectionSnapshot(
+  options: ProfileConnectionOptions,
+  fallbackProfile: NodeProfile,
+): Promise<PersistedSelectionSnapshot | null> {
+  if (options.settings === undefined) {
+    return null
+  }
+  return readPersistedSelection(
+    options.settings,
+    options.dedicatedProfile,
+    fallbackProfile,
+  )
+}
+
+async function assertEpochUnchanged(
+  reconciliation: BalanceReconciliationRepository | undefined,
+  accountId: string,
+  nodeProfileId: string,
+  expectedEpoch: number,
+): Promise<void> {
+  if (reconciliation === undefined) {
+    return
+  }
+  let currentEpoch: number
+  try {
+    currentEpoch =
+      (await reconciliation.get(accountId, nodeProfileId))?.epoch ?? 0
+  } catch (error) {
+    throw new SubmissionWorkflowError(
+      'The wallet could not read the balance state. Nothing was broadcast.',
+      'STORAGE_FAILURE',
+      { cause: error },
+    )
+  }
+  if (currentEpoch !== expectedEpoch) {
+    throw new WalletWorkflowError(
+      'The balance changed while node data was loading. Review the payment again.',
+      'BALANCE_INVALIDATED',
+    )
+  }
+}
+
+function validateSignedTransaction(signed: SignedTransaction): Hex32 {
+  try {
+    if (!isRecord(signed)) {
+      throw new SubmissionWorkflowError(
+        'The signer returned an invalid signed transaction.',
+        'INVALID_SIGNED_TRANSACTION',
+      )
+    }
+    if (typeof signed.hash !== 'string' || !HEX_32.test(signed.hash)) {
+      throw new SubmissionWorkflowError(
+        'The signer returned an invalid transaction hash.',
+        'INVALID_SIGNED_TRANSACTION',
+      )
+    }
+    if (!isRecord(signed.payload)) {
+      throw new SubmissionWorkflowError(
+        'The signer returned an invalid signed transaction.',
+        'INVALID_SIGNED_TRANSACTION',
+      )
+    }
+    stringifyTransaction(signed.payload)
+    const computed = toHex(computeTransactionHash(signed.payload))
+    if (computed !== signed.hash) {
+      throw new SubmissionWorkflowError(
+        'The signed transaction hash does not match its payload.',
+        'INVALID_SIGNED_TRANSACTION',
+      )
+    }
+    return signed.hash
+  } catch (error) {
+    if (error instanceof SubmissionWorkflowError) {
+      throw error
+    }
+    throw new SubmissionWorkflowError(
+      'The signed transaction failed its local integrity check.',
+      'INVALID_SIGNED_TRANSACTION',
+      { cause: error },
+    )
+  }
+}
+
 function toSubmissionRecord(
   plan: TransactionPlan,
+  profile: BoundNodeProfile,
   transactionHash: Hex32,
   id: string,
   timestamp: string,
@@ -195,7 +491,8 @@ function toSubmissionRecord(
     planFingerprint: plan.fingerprint,
     transactionHash,
     accountId: plan.accountId,
-    nodeProfileId: plan.nodeProfile.id,
+    nodeProfileId: profile.id,
+    networkId: profile.network.networkId,
     recipient: plan.recipient,
     ...(plan.recipientData !== undefined && plan.recipientData !== ZERO32_HEX
       ? { recipientData: plan.recipientData }
@@ -225,6 +522,206 @@ async function signOnce(
   }
 }
 
+async function persistedConnectionMatches(
+  options: SubmitPaymentOptions & ProfileConnectionOptions,
+  capturedProfile: BoundNodeProfile,
+): Promise<boolean> {
+  const hasLiveProfile =
+    options.getCurrentProfile !== undefined || 'currentProfile' in options
+  if (hasLiveProfile) {
+    const profile = liveCurrentProfile(options)
+    if (profile === undefined) {
+      return false
+    }
+    const normalized = normalizeProfileOrNull(profile)
+    if (
+      normalized === null ||
+      normalized.network === undefined ||
+      !profilesEqual(normalized, capturedProfile)
+    ) {
+      return false
+    }
+  }
+  const hasLiveSelection =
+    options.getSelectedProfileId !== undefined || 'selectedProfileId' in options
+  if (hasLiveSelection) {
+    const selectedProfileId = liveSelectedProfileId(options)
+    if (
+      selectedProfileId !== undefined &&
+      selectedProfileId !== capturedProfile.id
+    ) {
+      return false
+    }
+  }
+  const snapshot = await readConnectionSnapshot(options, capturedProfile)
+  if (snapshot === null) {
+    return true
+  }
+  return selectionMatchesPlan(snapshot, capturedProfile)
+}
+
+function unsavedOutcomeResult(
+  baseRecord: TrackedActivityRecord,
+  transactionHash: Hex32,
+  now: () => number,
+  options: SubmitPaymentOptions,
+): SubmissionResult {
+  const unknownRecord: TrackedActivityRecord = {
+    ...baseRecord,
+    status: 'submission_unknown',
+    broadcastAccepted: false,
+    updatedAt: new Date(now()).toISOString(),
+  }
+  options.onSubmitted?.(unknownRecord)
+  return {
+    record: unknownRecord,
+    outcome: 'submission_unknown',
+    transactionHash,
+    persistenceWarning:
+      'The submission outcome could not be saved. Do not retry; check Sent payments after reload.',
+  }
+}
+
+async function submitPaymentLocked(
+  lockFingerprint: Hex32,
+  plan: TransactionPlan,
+  sign: PaymentSigner,
+  options: SubmitPaymentOptions,
+  preflight?: () => Promise<TransactionPlan>,
+): Promise<SubmissionResult> {
+  const now = options.now ?? Date.now
+  const createId = options.createId ?? defaultCreateId
+
+  let existing: ActivityRecord[]
+  try {
+    existing = await options.activity.listByFingerprint(lockFingerprint)
+  } catch (error) {
+    throw new SubmissionWorkflowError(
+      'The wallet could not check existing payments. Nothing was broadcast.',
+      'STORAGE_FAILURE',
+      { cause: error },
+    )
+  }
+  if (existing.some((record) => isBlockingActivityStatus(record.status))) {
+    throw new SubmissionWorkflowError(
+      'A submission for this payment is already in progress or complete.',
+      'DUPLICATE_SUBMISSION',
+    )
+  }
+
+  const effectivePlan = preflight === undefined ? plan : await preflight()
+  if (effectivePlan.fingerprint !== lockFingerprint) {
+    throw new WalletWorkflowError(
+      'The available UTXOs changed; review the payment again.',
+      'PLAN_CHANGED',
+    )
+  }
+  const reviewedProfile = requireBoundPlanProfile(effectivePlan)
+
+  const signed = await signOnce(effectivePlan, sign)
+  const signedHash = validateSignedTransaction(signed)
+
+  const createdAt = new Date(now()).toISOString()
+  const record = toSubmissionRecord(
+    effectivePlan,
+    reviewedProfile,
+    signedHash,
+    createId(),
+    createdAt,
+  )
+  try {
+    await options.activity.createWithBalanceInvalidation(record, {
+      reason: 'submission',
+      now,
+    })
+  } catch (error) {
+    throw new SubmissionWorkflowError(
+      'The wallet could not save the payment record. Nothing was broadcast.',
+      'STORAGE_FAILURE',
+      { cause: error },
+    )
+  }
+  options.onSubmissionStarted?.(record)
+
+  let dispatchAllowed: boolean
+  try {
+    dispatchAllowed = await persistedConnectionMatches(
+      options,
+      reviewedProfile,
+    )
+  } catch {
+    // The submitting row is already durable. Do not POST when the connection
+    // cannot be rechecked; return the same recoverable unknown shape as an
+    // outcome-write failure so the UI does not invite a duplicate retry.
+    return unsavedOutcomeResult(record, signedHash, now, options)
+  }
+
+  let outcome: SubmissionOutcome
+  let accepted = false
+  let failure: { failureCode?: string; failureMessage?: string } = {}
+  if (!dispatchAllowed) {
+    outcome = 'rejected'
+    failure = {
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+    }
+  } else {
+    try {
+      const signal =
+        options.signal === undefined
+          ? AbortSignal.timeout(BROADCAST_TIMEOUT_MS)
+          : AbortSignal.any([
+              options.signal,
+              AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
+            ])
+      const result = await options.broadcast(signed.payload, signedHash, {
+        signal,
+        nodeUrl: reviewedProfile.baseUrl,
+      })
+      if (result.hash === signedHash) {
+        outcome = 'submitted'
+        accepted = true
+      } else {
+        outcome = 'submission_unknown'
+      }
+    } catch (error) {
+      if (isHelmNodeRejectedError(error)) {
+        outcome = 'rejected'
+        failure = {
+          failureCode: error.apiCode ?? 'node_rejected',
+          failureMessage: error.message,
+        }
+      } else {
+        outcome = 'submission_unknown'
+      }
+    }
+  }
+
+  const finalRecord: TrackedActivityRecord = {
+    ...record,
+    status: outcome,
+    ...failure,
+    updatedAt: new Date(now()).toISOString(),
+    broadcastAccepted: accepted,
+  }
+  try {
+    await options.activity.putWithBalanceInvalidation(finalRecord, {
+      reason: 'outcome',
+      now,
+    })
+  } catch {
+    return unsavedOutcomeResult(finalRecord, signedHash, now, options)
+  }
+  options.onSubmitted?.(finalRecord)
+
+  return {
+    record: finalRecord,
+    outcome,
+    transactionHash: signedHash,
+    persistenceWarning: null,
+  }
+}
+
 /**
  * Performs exactly one signed broadcast for a plan. The `submitting` record is
  * committed under a fingerprint-scoped cross-tab lock before the request, and
@@ -243,117 +740,12 @@ export async function submitPayment(
     )
   }
 
-  const now = options.now ?? Date.now
-  const createId = options.createId ?? defaultCreateId
-
-  return withFingerprintLock(plan.fingerprint, options.locks, options.signal, async () => {
-    const existing = await options.activity.listByFingerprint(plan.fingerprint)
-    if (existing.some((record) => isBlockingActivityStatus(record.status))) {
-      throw new SubmissionWorkflowError(
-        'A submission for this payment is already in progress or complete.',
-        'DUPLICATE_SUBMISSION',
-      )
-    }
-
-    const signed = await signOnce(plan, sign)
-    if (typeof signed.hash !== 'string' || !HEX_32.test(signed.hash)) {
-      throw new SubmissionWorkflowError(
-        'The signer returned an invalid transaction hash.',
-        'INVALID_SIGNED_TRANSACTION',
-      )
-    }
-    if (toHex(computeTransactionHash(signed.payload)) !== signed.hash) {
-      throw new SubmissionWorkflowError(
-        'The signed transaction hash does not match its payload.',
-        'INVALID_SIGNED_TRANSACTION',
-      )
-    }
-
-    const createdAt = new Date(now()).toISOString()
-    const record = toSubmissionRecord(plan, signed.hash, createId(), createdAt)
-    try {
-      await options.activity.createWithBalanceInvalidation(record, {
-        reason: 'submission',
-        now,
-      })
-    } catch (error) {
-      throw new SubmissionWorkflowError(
-        'The wallet could not save the payment record. Nothing was broadcast.',
-        'STORAGE_FAILURE',
-        { cause: error },
-      )
-    }
-    options.onSubmissionStarted?.(record)
-
-    let outcome: SubmissionOutcome
-    let accepted = false
-    let failure: { failureCode?: string; failureMessage?: string } = {}
-    try {
-      const signal =
-        options.signal === undefined
-          ? AbortSignal.timeout(BROADCAST_TIMEOUT_MS)
-          : AbortSignal.any([
-              options.signal,
-              AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
-            ])
-      const result = await options.broadcast(signed.payload, signed.hash, {
-        signal,
-      })
-      if (result.hash === signed.hash) {
-        outcome = 'submitted'
-        accepted = true
-      } else {
-        outcome = 'submission_unknown'
-      }
-    } catch (error) {
-      if (isHelmNodeRejectedError(error)) {
-        outcome = 'rejected'
-        failure = {
-          failureCode: error.apiCode ?? 'node_rejected',
-          failureMessage: error.message,
-        }
-      } else {
-        outcome = 'submission_unknown'
-      }
-    }
-
-    const finalRecord: TrackedActivityRecord = {
-      ...record,
-      status: outcome,
-      ...failure,
-      updatedAt: new Date(now()).toISOString(),
-      broadcastAccepted: accepted,
-    }
-    try {
-      await options.activity.putWithBalanceInvalidation(finalRecord, {
-        reason: 'outcome',
-        now,
-      })
-    } catch {
-      const unknownRecord: TrackedActivityRecord = {
-        ...finalRecord,
-        status: 'submission_unknown',
-        broadcastAccepted: false,
-        updatedAt: new Date(now()).toISOString(),
-      }
-      options.onSubmitted?.(unknownRecord)
-      return {
-        record: unknownRecord,
-        outcome: 'submission_unknown',
-        transactionHash: signed.hash,
-        persistenceWarning:
-          'The submission outcome could not be saved. Do not retry; check Sent payments after reload.',
-      }
-    }
-    options.onSubmitted?.(finalRecord)
-
-    return {
-      record: finalRecord,
-      outcome,
-      transactionHash: signed.hash,
-      persistenceWarning: null,
-    }
-  })
+  return withFingerprintLock(
+    plan.fingerprint,
+    options.locks,
+    options.signal,
+    () => submitPaymentLocked(plan.fingerprint, plan, sign, options),
+  )
 }
 
 /**
@@ -406,16 +798,129 @@ export interface VerifyAndSubmitOptions
   extends SubmitPaymentOptions,
     Omit<RefetchPlanOptions, 'currentProfile'> {
   currentProfile: NodeProfile
+  /** Selected profile id shown by the UI at review time. */
+  selectedProfileId?: string | null
+  /** Reads the latest visible profile while async verification is running. */
+  getCurrentProfile?: () => NodeProfile | null
+  /** Reads the latest visible selected-profile id while async work runs. */
+  getSelectedProfileId?: () => string | null
 }
 
-/** Refetches and verifies review, then submits the refreshed plan exactly once. */
+async function preflightVerifiedPlan(
+  prepared: PreparedPayment,
+  options: VerifyAndSubmitOptions,
+): Promise<TransactionPlan> {
+  const reviewedProfile = requireBoundPlanProfile(prepared.plan)
+  const reviewedFingerprint = prepared.plan.fingerprint
+  const currentProfile = requireProfileMatchesPlan(
+    liveCurrentProfile(options),
+    reviewedProfile,
+  )
+  const initialSelectedProfileId = liveSelectedProfileId(options)
+  if (
+    initialSelectedProfileId !== undefined &&
+    initialSelectedProfileId !== reviewedProfile.id
+  ) {
+    throw profileChangedError()
+  }
+
+  const persistedBefore = await readConnectionSnapshot(options, reviewedProfile)
+  if (
+    persistedBefore !== null &&
+    !selectionMatchesPlan(persistedBefore, reviewedProfile)
+  ) {
+    throw profileChangedError()
+  }
+
+  let verified: PreparedPayment
+  try {
+    verified = await refetchAndVerifyPlan(prepared, {
+      client: options.client,
+      cache: options.cache,
+      reconciliation: options.reconciliation,
+      now: options.now,
+      signal: options.signal,
+      currentProfile,
+    })
+  } catch (error) {
+    if (
+      error instanceof WalletWorkflowError ||
+      error instanceof SubmissionWorkflowError
+    ) {
+      throw error
+    }
+    throw new SubmissionWorkflowError(
+      'The wallet could not verify the payment before signing. Nothing was broadcast.',
+      'STORAGE_FAILURE',
+      { cause: error },
+    )
+  }
+  if (verified.plan.fingerprint !== reviewedFingerprint) {
+    throw new WalletWorkflowError(
+      'The available UTXOs changed; review the payment again.',
+      'PLAN_CHANGED',
+    )
+  }
+  const verifiedProfile = requireBoundPlanProfile(verified.plan)
+  if (!profilesEqual(verifiedProfile, reviewedProfile)) {
+    throw profileChangedError()
+  }
+  requireProfileMatchesPlan(liveCurrentProfile(options), reviewedProfile)
+  const afterSelectedProfileId = liveSelectedProfileId(options)
+  if (
+    afterSelectedProfileId !== undefined &&
+    afterSelectedProfileId !== reviewedProfile.id
+  ) {
+    throw profileChangedError()
+  }
+
+  const persistedAfter = await readConnectionSnapshot(options, reviewedProfile)
+  if (
+    persistedAfter !== null &&
+    !selectionMatchesPlan(persistedAfter, reviewedProfile)
+  ) {
+    throw profileChangedError()
+  }
+  await assertEpochUnchanged(
+    options.reconciliation,
+    prepared.plan.accountId,
+    reviewedProfile.id,
+    prepared.epoch,
+  )
+  return verified.plan
+}
+
+/**
+ * Refetches and verifies review under the fingerprint lock, then signs and
+ * submits the refreshed plan exactly once. Persisted profile/selection changes
+ * abort before signing or stop dispatch with a local rejected outcome.
+ */
 export async function verifyAndSubmitPayment(
   prepared: PreparedPayment,
   sign: PaymentSigner,
   options: VerifyAndSubmitOptions,
 ): Promise<SubmissionResult> {
-  const verified = await refetchAndVerifyPlan(prepared, options)
-  return submitPayment(verified.plan, sign, options)
+  const fingerprint = prepared.plan.fingerprint
+  if (typeof fingerprint !== 'string' || !HEX_32.test(fingerprint)) {
+    throw new SubmissionWorkflowError(
+      'The payment plan does not carry a valid fingerprint.',
+      'INVALID_PLAN',
+    )
+  }
+
+  return withFingerprintLock(
+    fingerprint,
+    options.locks,
+    options.signal,
+    () =>
+      submitPaymentLocked(
+        fingerprint,
+        prepared.plan,
+        sign,
+        options,
+        () => preflightVerifiedPlan(prepared, options),
+      ),
+  )
 }
 
 /** Stateful wrapper used by UI controllers and startup code. */

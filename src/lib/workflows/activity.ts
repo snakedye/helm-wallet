@@ -1,10 +1,12 @@
-import { MAX_U64 } from '../helm/hex'
-import {
-  isNodeRequiresReindex,
-  isNodeUnavailable,
-  isRateLimited,
-} from '../helm/errors'
-import type { Hex32, TransactionStatus } from '../helm/types'
+import { MAX_U64, assertWireHex } from '../helm/hex'
+import { isNodeUnavailable, isRateLimited } from '../helm/errors'
+import { normalizeNodeProfile } from '../helm/profile'
+import type {
+  BoundNodeProfile,
+  Hex32,
+  NodeProfile,
+  TransactionStatus,
+} from '../helm/types'
 import {
   isTrackableConfirmationStatus,
   type TrackedActivityRecord,
@@ -50,24 +52,25 @@ export class ActivityWorkflowError extends Error {
 export interface RefreshConfirmationsOptions {
   activity: ActivityRepository
   client: ConfirmationClient
-  resolveClient?: (record: ActivityRecord) => ConfirmationClient
+  resolveClient?: (
+    record: ActivityRecord,
+  ) => ConfirmationClient | null | undefined
+  /** Saved profiles used to verify record network scope before polling. */
+  profiles?: readonly NodeProfile[]
   now?: () => number
   signal?: AbortSignal
   /**
    * When present, only these records issue status reads. Omitted means every
-   * trackable record is read, which stays the default for direct callers.
+   * eligible trackable record is read, which stays the default for direct callers.
    */
   dueRecordIds?: ReadonlySet<string>
   onUpdate?: (update: ConfirmationUpdate) => void
-  onQuarantine?: (record: ActivityRecord) => void
 }
 
 export interface RefreshConfirmationsResult {
   updates: ConfirmationUpdate[]
   /** Shortest node-provided retry hint, in milliseconds, when rate limited. */
   retryAfterMs: number | null
-  /** True when a status read required a reindex; polling must stop. */
-  quarantined: boolean
 }
 
 export interface ConfirmationUpdate {
@@ -84,6 +87,60 @@ export interface ConfirmationUpdate {
 }
 
 const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/
+
+function canonicalNetworkId(value: unknown): Hex32 | undefined {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  try {
+    return assertWireHex(value, 32, 'network ID')
+  } catch {
+    return undefined
+  }
+}
+
+/** True only for revised trackable records carrying a canonical network ID. */
+export function isRevisedTrackableActivity(
+  record: Pick<ActivityRecord, 'status' | 'networkId'>,
+): boolean {
+  return (
+    isTrackableConfirmationStatus(record.status) &&
+    canonicalNetworkId(record.networkId) !== undefined
+  )
+}
+
+/**
+ * Resolves the saved bound profile for one revised activity record. Missing,
+ * deleted, unbound, or rebound profiles never match.
+ */
+export function resolveConfirmationProfile(
+  record: ActivityRecord,
+  profiles: readonly NodeProfile[],
+): BoundNodeProfile | undefined {
+  const networkId = canonicalNetworkId(record.networkId)
+  if (networkId === undefined) {
+    return undefined
+  }
+  const candidate = profiles.find(
+    (profile) => profile.id === record.nodeProfileId,
+  )
+  if (candidate === undefined) {
+    return undefined
+  }
+  let normalized: NodeProfile
+  try {
+    normalized = normalizeNodeProfile(candidate)
+  } catch {
+    return undefined
+  }
+  if (normalized.network === undefined) {
+    return undefined
+  }
+  if (normalized.network.networkId !== networkId) {
+    return undefined
+  }
+  return { ...normalized, network: normalized.network }
+}
 
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
@@ -132,7 +189,6 @@ export async function refreshConfirmations(
   const records = await options.activity.list()
   const updates: ConfirmationUpdate[] = []
   let retryAfterMs: number | null = null
-  let quarantined = false
 
   const noteRetryHint = (error: unknown): void => {
     if (!isRateLimited(error)) {
@@ -145,7 +201,13 @@ export async function refreshConfirmations(
   }
 
   for (const initialRecord of records) {
-    if (!isTrackableConfirmationStatus(initialRecord.status)) {
+    if (!isRevisedTrackableActivity(initialRecord)) {
+      continue
+    }
+    if (
+      options.profiles !== undefined &&
+      resolveConfirmationProfile(initialRecord, options.profiles) === undefined
+    ) {
       continue
     }
     if (options.dueRecordIds !== undefined && !options.dueRecordIds.has(initialRecord.id)) {
@@ -156,11 +218,26 @@ export async function refreshConfirmations(
     }
 
     const current = await options.activity.get(initialRecord.id)
-    if (current === undefined || !isTrackableConfirmationStatus(current.status)) {
+    if (current === undefined || !isRevisedTrackableActivity(current)) {
+      continue
+    }
+    if (
+      options.profiles !== undefined &&
+      resolveConfirmationProfile(current, options.profiles) === undefined
+    ) {
       continue
     }
     const record = current
-    const client = options.resolveClient?.(record) ?? options.client
+    let client: ConfirmationClient
+    if (options.resolveClient !== undefined) {
+      const resolved = options.resolveClient(record)
+      if (resolved === null || resolved === undefined) {
+        continue
+      }
+      client = resolved
+    } else {
+      client = options.client
+    }
     const previousConfirmations = record.confirmations
     let response: TransactionStatus
     try {
@@ -171,11 +248,6 @@ export async function refreshConfirmations(
               signal: options.signal,
             })
     } catch (error) {
-      if (isNodeRequiresReindex(error)) {
-        quarantined = true
-        options.onQuarantine?.(record)
-        break
-      }
       if (isRateLimited(error)) {
         noteRetryHint(error)
       } else if (isNodeUnavailable(error)) {
@@ -294,7 +366,7 @@ export async function refreshConfirmations(
     }
   }
 
-  return { updates, retryAfterMs, quarantined }
+  return { updates, retryAfterMs }
 }
 
 /** 10 seconds until five minutes after submission, then once per minute. */
@@ -316,7 +388,7 @@ export function nextConfirmationPollDelay(
 ): number | null {
   let shortest: number | null = null
   for (const record of records) {
-    if (!isTrackableConfirmationStatus(record.status)) {
+    if (!isRevisedTrackableActivity(record)) {
       continue
     }
     const delay = confirmationPollDelay(record, now)
@@ -401,7 +473,7 @@ export function confirmationSchedule(
 ): ConfirmationScheduleEntry[] {
   const schedule: ConfirmationScheduleEntry[] = []
   for (const record of records) {
-    if (!isTrackableConfirmationStatus(record.status)) {
+    if (!isRevisedTrackableActivity(record)) {
       continue
     }
     const delayMs = confirmationPollDelayFor(record, now)
@@ -461,7 +533,11 @@ export interface VisibilityAdapter {
 export interface ActivityPollerOptions {
   activity: ActivityRepository
   client: ConfirmationClient
-  resolveClient?: (record: ActivityRecord) => ConfirmationClient
+  resolveClient?: (
+    record: ActivityRecord,
+  ) => ConfirmationClient | null | undefined
+  /** Saved profiles used to filter and verify records before polling. */
+  profiles?: readonly NodeProfile[]
   now?: () => number
   scheduler?: PollScheduler
   visibility?: VisibilityAdapter
@@ -469,7 +545,6 @@ export interface ActivityPollerOptions {
   isLocked?: () => boolean
   onUpdate?: (update: ConfirmationUpdate) => void
   onError?: (error: unknown) => void
-  onQuarantine?: (record: ActivityRecord) => void
 }
 
 function defaultScheduler(): PollScheduler {
@@ -512,11 +587,13 @@ export class ActivityPoller {
   private readonly now: () => number
   private readonly scheduler: PollScheduler
   private readonly visibility: VisibilityAdapter
-  private readonly resolveClient?: (record: ActivityRecord) => ConfirmationClient
+  private readonly resolveClient?: (
+    record: ActivityRecord,
+  ) => ConfirmationClient | null | undefined
+  private readonly profiles?: readonly NodeProfile[]
   private readonly isLocked?: () => boolean
   private readonly onUpdate?: (update: ConfirmationUpdate) => void
   private readonly onError?: (error: unknown) => void
-  private readonly onQuarantine?: (record: ActivityRecord) => void
   private timer: PollTimer | null = null
   private unsubscribe: (() => void) | null = null
   private inFlight: AbortController | null = null
@@ -532,10 +609,24 @@ export class ActivityPoller {
     this.scheduler = options.scheduler ?? defaultScheduler()
     this.visibility = options.visibility ?? defaultVisibility()
     this.resolveClient = options.resolveClient
+    this.profiles = options.profiles
     this.isLocked = options.isLocked
     this.onUpdate = options.onUpdate
     this.onError = options.onError
-    this.onQuarantine = options.onQuarantine
+  }
+
+  private pollableRecords(
+    records: readonly ActivityRecord[],
+  ): ActivityRecord[] {
+    return records.filter((record) => {
+      if (!isRevisedTrackableActivity(record)) {
+        return false
+      }
+      return (
+        this.profiles === undefined ||
+        resolveConfirmationProfile(record, this.profiles) !== undefined
+      )
+    })
   }
 
   /** True only when the document is visible and the vault is not locked. */
@@ -610,7 +701,7 @@ export class ActivityPoller {
     options: { force?: boolean } = {},
   ): Promise<RefreshConfirmationsResult> {
     if (!this.canPoll()) {
-      return { updates: [], retryAfterMs: null, quarantined: false }
+      return { updates: [], retryAfterMs: null }
     }
     const controller = new AbortController()
     this.inFlight?.abort()
@@ -620,7 +711,7 @@ export class ActivityPoller {
       this.lastChecked.clear()
     }
     try {
-      const records = await this.activity.list()
+      const records = this.pollableRecords(await this.activity.list())
 
       // Seed never-checked records. Fast-tier records are due immediately
       // because their state can change at any moment; settled history is
@@ -628,9 +719,6 @@ export class ActivityPoller {
       if (options.force !== true) {
         for (const record of records) {
           if (this.lastChecked.has(record.id)) {
-            continue
-          }
-          if (!isTrackableConfirmationStatus(record.status)) {
             continue
           }
           const delay = confirmationPollDelayFor(record, now)
@@ -646,11 +734,7 @@ export class ActivityPoller {
       // A forced refresh ignores the schedule: the user asked now.
       const due =
         options.force === true
-          ? records
-              .filter((record) =>
-                isTrackableConfirmationStatus(record.status),
-              )
-              .map((record) => record.id)
+          ? records.map((record) => record.id)
           : [...dueRecordIds(schedule, now)]
       const tierById = new Map(
         schedule.map((entry) => [entry.recordId, entry.tier]),
@@ -683,11 +767,11 @@ export class ActivityPoller {
         activity: this.activity,
         client: this.client,
         resolveClient: this.resolveClient,
+        profiles: this.profiles,
         now: this.now,
         signal: controller.signal,
         dueRecordIds: dueIds,
         onUpdate: this.onUpdate,
-        onQuarantine: this.onQuarantine,
       })
     } finally {
       if (this.inFlight === controller) {
@@ -730,11 +814,7 @@ export class ActivityPoller {
       if (!this.running || !this.canPoll()) {
         return
       }
-      if (result.quarantined) {
-        // Stop polling; the quarantine banner and manual reindex take over.
-        return
-      }
-      const records = await this.activity.list()
+      const records = this.pollableRecords(await this.activity.list())
       // Wake at the earliest record that is actually due, not at the shortest
       // delay across every record. That is what stopped one fast payment from
       // pinning all historical confirmations to the fast cadence.

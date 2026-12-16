@@ -1137,14 +1137,30 @@ export async function refetchAndVerifyPlan(
     }
     nextProfile = { ...current, network: currentNetwork }
   }
-  const epoch =
-    options.reconciliation === undefined
-      ? prepared.epoch
-      : await readEpoch(
-          options.reconciliation,
-          plan.accountId,
-          plan.nodeProfile.id,
-        )
+  let epoch: number
+  if (options.reconciliation === undefined) {
+    epoch = prepared.epoch
+  } else {
+    try {
+      epoch = await readEpoch(
+        options.reconciliation,
+        plan.accountId,
+        plan.nodeProfile.id,
+      )
+    } catch (error) {
+      throw new WalletWorkflowError(
+        'The wallet could not read the balance state.',
+        'STORAGE_FAILURE',
+        { cause: error },
+      )
+    }
+    if (epoch !== prepared.epoch) {
+      throw new WalletWorkflowError(
+        'The balance changed while node data was loading. Review the payment again.',
+        'BALANCE_INVALIDATED',
+      )
+    }
+  }
   const utxos = await fetchFreshUtxos(
     {
       client: options.client,

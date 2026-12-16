@@ -237,7 +237,11 @@ export function TransactionDetailDialog({
             </span>
           ) : status === null ? (
             <span className="text-muted">
-              {received?.current === true ? 'In balance' : 'Spent'}
+              {received?.legacy === true
+                ? 'Legacy network'
+                : received?.current === true
+                  ? 'In balance'
+                  : 'Spent'}
             </span>
           ) : (
             <span className={STATUS_CLASS[status]}>{STATUS_TEXT[status]}</span>

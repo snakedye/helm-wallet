@@ -11,9 +11,16 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppContextHarness } from '../../src/app/appContext'
+import {
+  SELECTED_PROFILE_KEY,
+  saveSelectedProfileId,
+} from '../../src/features/settings/profileStore'
 import { makeAppContext } from '../app/appFixture'
 import { SendView } from '../../src/features/send/SendView'
+import { submissionErrorMessage } from '../../src/features/send/usePaymentSubmission'
 import { computeTransactionHash } from '../../src/lib/helm/transaction'
+import { SubmissionWorkflowError } from '../../src/lib/workflows/submission'
+import { WalletWorkflowError } from '../../src/lib/workflows/wallet'
 import { parseTransaction } from '../../src/lib/helm/json'
 import type { OutputEntry } from '../../src/lib/helm/types'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
@@ -58,6 +65,8 @@ let outputs: OutputEntry[]
 let transactionMode: TransactionMode
 let transactionDelay: Promise<void> | null
 let transactionPosts: number
+let transactionNodeUrls: Array<string | null>
+let nodeInfo: typeof INFO
 
 function outputJson(entry: OutputEntry) {
   return {
@@ -92,10 +101,13 @@ function stubNode(): void {
         })
       }
       if (url === '/api/helm/info') {
-        return jsonResponse(INFO)
+        return jsonResponse(nodeInfo)
       }
       if (url === '/api/helm/transactions' && init?.method === 'POST') {
         transactionPosts += 1
+        transactionNodeUrls.push(
+          new Headers(init.headers ?? {}).get('X-Helm-Node-URL'),
+        )
         if (transactionDelay !== null) {
           await transactionDelay
         }
@@ -169,6 +181,8 @@ beforeEach(async () => {
   transactionMode = 'success'
   transactionDelay = null
   transactionPosts = 0
+  transactionNodeUrls = []
+  nodeInfo = INFO
   stubNode()
   Object.defineProperty(navigator, 'locks', {
     value: {
@@ -321,5 +335,205 @@ describe('payment submission', () => {
     expect(
       screen.getByRole('heading', { name: 'You send' }),
     ).toBeInTheDocument()
+  })
+
+  it('records a local rejection and posts nothing when the selected profile changes before broadcast', async () => {
+    const user = userEvent.setup()
+    renderSend()
+    await preparePaymentView()
+
+    const originalCreate =
+      storage.repos.activity.createWithBalanceInvalidation.bind(
+        storage.repos.activity,
+      )
+    let markWritten!: () => void
+    const written = new Promise<void>((resolve) => {
+      markWritten = resolve
+    })
+    let releaseWrite!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseWrite = resolve
+    })
+    vi.spyOn(
+      storage.repos.activity,
+      'createWithBalanceInvalidation',
+    ).mockImplementation(async (record, context) => {
+      await originalCreate(record, context)
+      markWritten()
+      await gate
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await written
+    await saveSelectedProfileId(storage.repos.settings, 'node-2')
+    releaseWrite()
+
+    await screen.findByRole('heading', { name: 'Payment not sent' })
+    expect(
+      screen.getByText('The connection changed before sending.'),
+    ).toBeInTheDocument()
+    expect(transactionPosts).toBe(0)
+    expect(transactionNodeUrls).toEqual([])
+    const records = await storage.repos.activity.list()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+      networkId: NODE_PROFILE.network.networkId,
+    })
+  })
+
+  it('records a local rejection when the visible selection changes live before settings commit', async () => {
+    const user = userEvent.setup()
+    const view = renderSend()
+    await preparePaymentView()
+
+    const originalCreate =
+      storage.repos.activity.createWithBalanceInvalidation.bind(
+        storage.repos.activity,
+      )
+    let markWritten!: () => void
+    const written = new Promise<void>((resolve) => {
+      markWritten = resolve
+    })
+    let releaseWrite!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseWrite = resolve
+    })
+    vi.spyOn(
+      storage.repos.activity,
+      'createWithBalanceInvalidation',
+    ).mockImplementation(async (record, context) => {
+      await originalCreate(record, context)
+      markWritten()
+      await gate
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await written
+    const liveProfile = {
+      ...NODE_PROFILE,
+      id: 'node-live',
+      name: 'Live node',
+      baseUrl: 'http://127.0.0.1:5555',
+      dedicated: false,
+    }
+    app = {
+      ...app,
+      profiles: [NODE_PROFILE, liveProfile],
+      selectedProfileId: liveProfile.id,
+      selectedProfile: liveProfile,
+      profileVersion: 1,
+    }
+    view.rerender(
+      <AppContextHarness value={app}>
+        <SendView />
+      </AppContextHarness>,
+    )
+    releaseWrite()
+
+    await screen.findByRole('heading', { name: 'Payment not sent' })
+    expect(
+      screen.getByText('The connection changed before sending.'),
+    ).toBeInTheDocument()
+    expect(transactionPosts).toBe(0)
+    expect(transactionNodeUrls).toEqual([])
+    await expect(
+      storage.repos.settings.get(SELECTED_PROFILE_KEY),
+    ).resolves.toBeUndefined()
+    const records = await storage.repos.activity.list()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      status: 'rejected',
+      failureCode: 'profile_changed_before_broadcast',
+      failureMessage: 'The connection changed before sending.',
+      networkId: NODE_PROFILE.network.networkId,
+    })
+  })
+
+  it('broadcasts once to the reviewed URL when the visible profile changes after dispatch begins', async () => {
+    const user = userEvent.setup()
+    const view = renderSend()
+    await preparePaymentView()
+
+    let release!: () => void
+    transactionDelay = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(transactionPosts).toBe(1))
+    await saveSelectedProfileId(storage.repos.settings, 'node-2')
+    const otherProfile = {
+      ...NODE_PROFILE,
+      id: 'node-2',
+      name: 'Other node',
+      baseUrl: 'http://127.0.0.1:4444',
+      dedicated: false,
+    }
+    app = {
+      ...app,
+      profiles: [NODE_PROFILE, otherProfile],
+      selectedProfileId: otherProfile.id,
+      selectedProfile: otherProfile,
+      profileVersion: 1,
+    }
+    view.rerender(
+      <AppContextHarness value={app}>
+        <SendView />
+      </AppContextHarness>,
+    )
+    release()
+
+    await screen.findByRole('heading', { name: 'Payment sent' })
+    expect(transactionPosts).toBe(1)
+    expect(transactionNodeUrls).toEqual([NODE_PROFILE.baseUrl])
+    const records = await storage.repos.activity.list()
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      status: 'submitted',
+      networkId: NODE_PROFILE.network.networkId,
+    })
+  })
+
+  it('blocks before posting and shows a safe message when the node starts syncing during preflight', async () => {
+    const user = userEvent.setup()
+    renderSend()
+    await preparePaymentView()
+
+    nodeInfo = { ...INFO, syncing: true }
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(/syncing/i),
+    )
+    expect(transactionPosts).toBe(0)
+    expect(await storage.repos.activity.list()).toHaveLength(0)
+    expect(
+      screen.getByRole('heading', { name: 'You send' }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('submissionErrorMessage', () => {
+  it('maps typed preflight failures and hides raw error text', () => {
+    expect(
+      submissionErrorMessage(
+        new WalletWorkflowError('node mismatch detail', 'NODE_MISMATCH'),
+      ),
+    ).toMatch(/different network/i)
+    expect(
+      submissionErrorMessage(
+        new WalletWorkflowError('node sync detail', 'NODE_SYNCING'),
+      ),
+    ).toMatch(/syncing/i)
+    expect(
+      submissionErrorMessage(
+        new SubmissionWorkflowError('raw payload secret', 'INVALID_PLAN'),
+      ),
+    ).toMatch(/payment plan is invalid/i)
+    expect(
+      submissionErrorMessage(new Error('HTTP 500 payload signature deadbeef')),
+    ).toBe('The payment could not be submitted.')
   })
 })

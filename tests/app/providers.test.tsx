@@ -15,7 +15,11 @@ import {
 } from '../../src/lib/storage/db'
 import type { ActivityRecord } from '../../src/lib/storage/db'
 import { createVaultSync } from '../../src/lib/storage/sync'
-import { saveCustomProfile } from '../../src/features/settings/profileStore'
+import {
+  deleteCustomProfile,
+  saveCustomProfile,
+} from '../../src/features/settings/profileStore'
+import type { NodeProfile } from '../../src/lib/helm/types'
 import { newAccountRecord } from '../../src/lib/vault/accounts'
 import { VaultService } from '../../src/lib/vault/service'
 
@@ -147,6 +151,154 @@ const REVISED_INFO = {
 const PILOT_BINDING = {
   networkId: REVISED_INFO.network_id,
   genesisHash: REVISED_INFO.genesis_hash,
+}
+
+function PollingProbe() {
+  const app = useApp()
+  const [error, setError] = useState('')
+  const [polled, setPolled] = useState('')
+  return (
+    <div>
+      <span data-testid="poll-status">{app.status}</span>
+      <span data-testid="poll-locked">
+        {String(app.vaultStatus?.locked ?? true)}
+      </span>
+      <span data-testid="poll-profiles">
+        {app.profiles.map((profile) => `${profile.id}:${profile.baseUrl}`).join('|')}
+      </span>
+      <span data-testid="poll-error">{app.activityError ?? 'none'}</span>
+      <span data-testid="poll-error-local">{error}</span>
+      <span data-testid="poll-done">{polled}</span>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            try {
+              await app.services?.vault.unlock('correct horse battery')
+              await app.refreshVaultStatus()
+            } catch (caught) {
+              setError(caught instanceof Error ? caught.message : 'unlock failed')
+            }
+          })()
+        }}
+      >
+        Unlock
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            await app.pollActivityNow()
+            setPolled('done')
+          })()
+        }}
+      >
+        Poll now
+      </button>
+    </div>
+  )
+}
+
+function pollingRecord(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
+  return {
+    id: 'poll-record',
+    planFingerprint: 'aa'.repeat(32),
+    transactionHash: '11'.repeat(32),
+    accountId: 'account-poll',
+    nodeProfileId: 'dedicated',
+    networkId: REVISED_INFO.network_id,
+    recipient: 'cc'.repeat(32),
+    amount: '100',
+    fee: '0',
+    status: 'submitted',
+    confirmations: '0',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+async function seedVaultAndData(options: {
+  records: ActivityRecord[]
+  profiles?: NodeProfile[]
+}): Promise<void> {
+  const db = await openWalletDatabase({ name: DB_NAME })
+  const vault = await VaultService.open({ db })
+  const account = await newAccountRecord('Primary', {
+    id: 'account-poll',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  })
+  await vault.create({
+    password: 'correct horse battery',
+    account,
+  })
+  await vault.close()
+  const repos = createRepositories(db)
+  for (const profile of options.profiles ?? []) {
+    await saveCustomProfile(repos.settings, profile)
+  }
+  for (const record of options.records) {
+    await repos.activity.create(record)
+  }
+  db.close()
+}
+
+function stubStatusFetch(): ReturnType<typeof vi.fn<typeof fetch>> {
+  const configBody = JSON.stringify({
+    dedicatedNode: {
+      name: 'Dedicated Node',
+      baseUrl: 'http://helm-node:3333',
+      networkLabel: 'helm-testnet',
+    },
+  })
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const url = String(input)
+    if (url === '/api/config') {
+      return new Response(configBody, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url === '/api/helm/info') {
+      return new Response(JSON.stringify(REVISED_INFO), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url.startsWith('/api/helm/transactions/') && url.endsWith('/status')) {
+      const hash = url.split('/')[4] ?? ''
+      return new Response(
+        JSON.stringify({
+          tx_hash: hash,
+          status: 'confirmed',
+          confirmations: 1,
+          block_hash: '44'.repeat(32),
+          height: 1,
+          fee: 0,
+          vsize: 100,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response('not found', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function statusCalls(
+  fetchMock: ReturnType<typeof stubStatusFetch>,
+): Array<{ hash: string; nodeUrl: string | null }> {
+  return fetchMock.mock.calls
+    .filter(
+      ([input]) =>
+        String(input).startsWith('/api/helm/transactions/') &&
+        String(input).endsWith('/status'),
+    )
+    .map(([input, init]) => ({
+      hash: String(input).split('/')[4] ?? '',
+      nodeUrl: new Headers(init?.headers).get('X-Helm-Node-URL'),
+    }))
 }
 
 function stubConfigAndInfo(
@@ -1010,5 +1162,165 @@ describe('AppProviders', () => {
     expect(screen.getByTestId('selected-profile-id')).not.toHaveTextContent(
       'dedicated',
     )
+  })
+
+  it('polls only revised records for matching saved bound profiles using their URLs', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubStatusFetch()
+    const customOther: NodeProfile = {
+      id: 'custom-other',
+      name: 'Other node',
+      baseUrl: 'http://127.0.0.1:4444',
+      networkLabel: 'other',
+      dedicated: false,
+      network: {
+        networkId: 'cc'.repeat(32),
+        genesisHash: REVISED_INFO.genesis_hash,
+      },
+    }
+    await seedVaultAndData({
+      profiles: [customOther],
+      records: [
+        pollingRecord({
+          id: 'dedicated-record',
+          transactionHash: '11'.repeat(32),
+        }),
+        pollingRecord({
+          id: 'custom-record',
+          nodeProfileId: customOther.id,
+          networkId: 'cc'.repeat(32),
+          transactionHash: '22'.repeat(32),
+        }),
+        pollingRecord({
+          id: 'legacy-record',
+          transactionHash: '33'.repeat(32),
+          networkId: undefined,
+        }),
+        pollingRecord({
+          id: 'mismatch-record',
+          nodeProfileId: 'dedicated',
+          networkId: 'cc'.repeat(32),
+          transactionHash: '44'.repeat(32),
+        }),
+        pollingRecord({
+          id: 'deleted-record',
+          nodeProfileId: 'custom-deleted',
+          networkId: REVISED_INFO.network_id,
+          transactionHash: '55'.repeat(32),
+        }),
+      ],
+    })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <PollingProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('poll-profiles')).toHaveTextContent(
+      'custom-other:http://127.0.0.1:4444',
+    )
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-locked')).toHaveTextContent('false'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await waitFor(() => expect(statusCalls(fetchMock)).toHaveLength(2))
+    const calls = statusCalls(fetchMock)
+    expect(calls.map((call) => call.hash).sort()).toEqual([
+      '11'.repeat(32),
+      '22'.repeat(32),
+    ])
+    expect(
+      calls.find((call) => call.hash === '11'.repeat(32))?.nodeUrl,
+    ).toBe('http://helm-node:3333')
+    expect(
+      calls.find((call) => call.hash === '22'.repeat(32))?.nodeUrl,
+    ).toBe('http://127.0.0.1:4444')
+  })
+
+  it('re-evaluates polling after cross-tab profile sync and skips deleted profiles', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubStatusFetch()
+    const custom: NodeProfile = {
+      id: 'custom-bound',
+      name: 'Bound node',
+      baseUrl: 'http://127.0.0.1:4444',
+      networkLabel: 'pilot',
+      dedicated: false,
+      network: { ...PILOT_BINDING },
+    }
+    await seedVaultAndData({
+      profiles: [custom],
+      records: [
+        pollingRecord({
+          id: 'custom-record',
+          nodeProfileId: custom.id,
+          transactionHash: '66'.repeat(32),
+        }),
+      ],
+    })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <PollingProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-status')).toHaveTextContent('ready'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-locked')).toHaveTextContent('false'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await waitFor(() => expect(statusCalls(fetchMock)).toHaveLength(1))
+
+    const otherDb = await openWalletDatabase({ name: DB_NAME })
+    try {
+      const repos = createRepositories(otherDb)
+      await saveCustomProfile(
+        repos.settings,
+        { ...custom, baseUrl: 'http://127.0.0.1:5555' },
+        custom,
+      )
+    } finally {
+      otherDb.close()
+    }
+    const sync = createVaultSync()
+    sync.post({ type: 'sync', at: Date.now() })
+    sync.close()
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-profiles')).toHaveTextContent(
+        'custom-bound:http://127.0.0.1:5555',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await waitFor(() => expect(statusCalls(fetchMock)).toHaveLength(2))
+    expect(statusCalls(fetchMock).map((call) => call.nodeUrl)).toEqual([
+      'http://127.0.0.1:4444',
+      'http://127.0.0.1:5555',
+    ])
+
+    const deleteDb = await openWalletDatabase({ name: DB_NAME })
+    try {
+      await deleteCustomProfile(
+        createRepositories(deleteDb).settings,
+        'custom-bound',
+      )
+    } finally {
+      deleteDb.close()
+    }
+    const deleteSync = createVaultSync()
+    deleteSync.post({ type: 'sync', at: Date.now() })
+    deleteSync.close()
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-profiles')).not.toHaveTextContent(
+        'custom-bound',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(statusCalls(fetchMock)).toHaveLength(2)
   })
 })
