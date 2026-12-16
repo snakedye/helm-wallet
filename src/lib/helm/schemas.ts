@@ -15,20 +15,6 @@ import type {
   TransactionStatusCode,
 } from './types'
 
-/** Canonical operational status reported by the pinned node's `/info`. */
-export type NodeStatus = 'ok' | 'quarantined'
-
-export interface NodeInfo {
-  status: NodeStatus
-  syncing: boolean
-  tip_hash: Hex32
-  tip_height: bigint
-  available_supply: bigint
-  public_key: Hex32
-  peers: string[]
-  cummulative_difficulty: Hex32
-}
-
 export interface RevisedNodeInfo {
   status: 'ok'
   syncing: boolean
@@ -59,16 +45,6 @@ const MAX_U16 = 65535n
 const MAX_U32 = 4294967295n
 const MAX_U128 = (1n << 128n) - 1n
 const MAX_WORK_DIGITS = 128
-const NODE_INFO_KEYS = [
-  'status',
-  'syncing',
-  'tip_hash',
-  'tip_height',
-  'available_supply',
-  'public_key',
-  'peers',
-  'cummulative_difficulty',
-] as const
 const REVISED_NODE_INFO_KEYS = [
   'status',
   'syncing',
@@ -334,46 +310,6 @@ function decodeByte(value: unknown, index: number): number {
   throw new HelmIncompatibleResponseError(
     `transaction hash byte ${index} must be an unsigned byte`,
   )
-}
-
-function decodeNodeStatus(value: unknown): NodeStatus {
-  if (value !== 'ok' && value !== 'quarantined') {
-    throw new HelmIncompatibleResponseError(
-      'NodeInfo.status must be ok or quarantined',
-    )
-  }
-  return value
-}
-
-export function decodeNodeInfo(value: unknown): NodeInfo {
-  const record = decodeObject(value, 'NodeInfo')
-  assertExactKeys(record, NODE_INFO_KEYS, 'NodeInfo')
-  return {
-    status: decodeNodeStatus(record.status),
-    syncing: decodeBoolean(record.syncing, 'NodeInfo.syncing'),
-    tip_hash: decodeHash(record.tip_hash, 'NodeInfo.tip_hash'),
-    tip_height: decodeU64(record.tip_height, 'NodeInfo.tip_height'),
-    available_supply: decodeU64(
-      record.available_supply,
-      'NodeInfo.available_supply',
-    ),
-    public_key: decodeHash(record.public_key, 'NodeInfo.public_key'),
-    peers: decodePeers(record.peers),
-    cummulative_difficulty: decodeHash(
-      record.cummulative_difficulty,
-      'NodeInfo.cummulative_difficulty',
-    ),
-  }
-}
-
-export function parseNodeInfo(text: string): NodeInfo {
-  try {
-    return decodeNodeInfo(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('NodeInfo response', error)
-  }
 }
 
 export function decodeRevisedNodeInfo(value: unknown): RevisedNodeInfo {

@@ -52,7 +52,7 @@ const EXPECTED_BINDING = {
 }
 
 function client(info: () => Promise<RevisedNodeInfo> = async () => INFO) {
-  return { getNodeInfo: vi.fn(info) }
+  return { getInfo: vi.fn(info) }
 }
 
 describe('node connection classification', () => {
@@ -185,10 +185,10 @@ describe('node connection classification', () => {
     expect(result.error).toMatch(/incompatible/i)
   })
 
-  it('passes an abort signal through to getNodeInfo', async () => {
+  it('passes an abort signal through to getInfo', async () => {
     const controller = new AbortController()
     const fake = client()
     await checkNodeConnection(fake, PROFILE, { signal: controller.signal })
-    expect(fake.getNodeInfo).toHaveBeenCalledWith({ signal: controller.signal })
+    expect(fake.getInfo).toHaveBeenCalledWith({ signal: controller.signal })
   })
 })

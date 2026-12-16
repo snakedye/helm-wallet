@@ -282,7 +282,7 @@ describe('submitPayment failures', () => {
   it.each([
     ['conflict', 409],
     ['invalid_transaction', 422],
-    ['node_requires_reindex', 503],
+    ['invalid_request', 400],
   ] as const)(
     'persists the %s rejection code and message',
     async (code, status) => {
@@ -796,10 +796,10 @@ function verifyClient(
   } = {},
 ): {
   client: WalletHelmClient
-  getNodeInfo: ReturnType<typeof vi.fn>
+  getInfo: ReturnType<typeof vi.fn>
   getAddressUtxos: ReturnType<typeof vi.fn>
 } {
-  const getNodeInfo = vi.fn(async () => {
+  const getInfo = vi.fn(async () => {
     await options.onInfo?.()
     return options.info ?? VERIFY_INFO
   })
@@ -813,8 +813,8 @@ function verifyClient(
     return toUtxoPage(entries)
   })
   return {
-    client: { getNodeInfo, getAddressUtxos },
-    getNodeInfo,
+    client: { getInfo, getAddressUtxos },
+    getInfo,
     getAddressUtxos,
   }
 }
@@ -851,7 +851,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     const prepared = await preparedFor(opened)
     await seedSelection(opened, REVIEWED_PROFILE)
     const order: string[] = []
-    const { client, getNodeInfo, getAddressUtxos } = verifyClient({
+    const { client, getInfo, getAddressUtxos } = verifyClient({
       onInfo: () => {
         order.push('info')
       },
@@ -889,7 +889,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     })
 
     expect(order).toEqual(['info', 'utxos'])
-    expect(getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(getInfo).toHaveBeenCalledTimes(1)
     expect(getAddressUtxos).toHaveBeenCalledTimes(1)
     expect(locks.names).toEqual([
       submissionLockName(prepared.plan.fingerprint),
@@ -947,7 +947,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
         status: 'submitted',
       }),
     )
-    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const { client, getInfo, getAddressUtxos } = verifyClient()
     const sign = signer()
     const broadcast = vi.fn<BroadcastTransaction>()
 
@@ -966,7 +966,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
       }),
     ).rejects.toMatchObject({ code: 'DUPLICATE_SUBMISSION' })
 
-    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getInfo).not.toHaveBeenCalled()
     expect(getAddressUtxos).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
     expect(broadcast).not.toHaveBeenCalled()
@@ -977,7 +977,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     const opened = await storage()
     const prepared = await preparedFor(opened)
     await seedSelection(opened, REVIEWED_PROFILE)
-    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const { client, getInfo, getAddressUtxos } = verifyClient()
     const sign = signer()
     const broadcast = vi.fn<BroadcastTransaction>()
 
@@ -1002,7 +1002,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
       }),
     ).rejects.toMatchObject({ code: 'PROFILE_CHANGED' })
 
-    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getInfo).not.toHaveBeenCalled()
     expect(getAddressUtxos).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
     expect(broadcast).not.toHaveBeenCalled()
@@ -1014,7 +1014,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     const prepared = await preparedFor(opened)
     await seedSelection(opened, REVIEWED_PROFILE)
     await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
-    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const { client, getInfo, getAddressUtxos } = verifyClient()
     const sign = signer()
     const broadcast = vi.fn<BroadcastTransaction>()
 
@@ -1033,7 +1033,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
       }),
     ).rejects.toMatchObject({ code: 'PROFILE_CHANGED' })
 
-    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getInfo).not.toHaveBeenCalled()
     expect(getAddressUtxos).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
     expect(broadcast).not.toHaveBeenCalled()
@@ -1046,7 +1046,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     await seedSelection(opened, REVIEWED_PROFILE)
     const sweepStarted = deferred()
     const releaseSweep = deferred()
-    const { client, getNodeInfo } = verifyClient({
+    const { client, getInfo } = verifyClient({
       onUtxos: async () => {
         sweepStarted.resolve()
         await releaseSweep.promise
@@ -1073,7 +1073,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     releaseSweep.resolve()
 
     await expect(verifying).rejects.toMatchObject({ code: 'PROFILE_CHANGED' })
-    expect(getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(getInfo).toHaveBeenCalledTimes(1)
     expect(sign).not.toHaveBeenCalled()
     expect(broadcast).not.toHaveBeenCalled()
     await expect(opened.repos.activity.list()).resolves.toEqual([])
@@ -1131,7 +1131,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
       const opened = await storage()
       const prepared = await preparedFor(opened)
       await seedSelection(opened, REVIEWED_PROFILE)
-      const { client, getNodeInfo, getAddressUtxos } = verifyClient({ info })
+      const { client, getInfo, getAddressUtxos } = verifyClient({ info })
       const sign = signer()
       const broadcast = vi.fn<BroadcastTransaction>()
 
@@ -1150,7 +1150,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
         }),
       ).rejects.toMatchObject({ code })
 
-      expect(getNodeInfo).toHaveBeenCalledTimes(1)
+      expect(getInfo).toHaveBeenCalledTimes(1)
       expect(getAddressUtxos).not.toHaveBeenCalled()
       expect(sign).not.toHaveBeenCalled()
       expect(broadcast).not.toHaveBeenCalled()
@@ -1168,7 +1168,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
       'submission',
       () => NOW,
     )
-    const { client, getNodeInfo, getAddressUtxos } = verifyClient()
+    const { client, getInfo, getAddressUtxos } = verifyClient()
     const sign = signer()
     const broadcast = vi.fn<BroadcastTransaction>()
 
@@ -1187,7 +1187,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
       }),
     ).rejects.toMatchObject({ code: 'BALANCE_INVALIDATED' })
 
-    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getInfo).not.toHaveBeenCalled()
     expect(getAddressUtxos).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
     expect(broadcast).not.toHaveBeenCalled()
@@ -1275,7 +1275,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     vi.spyOn(opened.repos.settings, 'get').mockRejectedValueOnce(
       new Error('settings unavailable'),
     )
-    const { client, getNodeInfo } = verifyClient()
+    const { client, getInfo } = verifyClient()
     const sign = signer()
     const broadcast = vi.fn<BroadcastTransaction>()
 
@@ -1294,7 +1294,7 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
       }),
     ).rejects.toMatchObject({ code: 'STORAGE_FAILURE' })
 
-    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getInfo).not.toHaveBeenCalled()
     expect(sign).not.toHaveBeenCalled()
     expect(broadcast).not.toHaveBeenCalled()
     await expect(opened.repos.activity.list()).resolves.toEqual([])

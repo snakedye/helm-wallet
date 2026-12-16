@@ -82,7 +82,7 @@ function client(
 ): WalletHelmClient {
   const { outputs, ...rest } = overrides
   return {
-    getNodeInfo: vi.fn(async () => INFO),
+    getInfo: vi.fn(async () => INFO),
     getAddressUtxos: vi.fn(async (address, _query, options) =>
       toPage(
         await (outputs ?? (async () => [makeUtxo(150n)]))(
@@ -197,7 +197,7 @@ describe('refreshAccount', () => {
       compatible: true,
       ready: true,
     })
-    expect(fake.getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(fake.getInfo).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledWith(
       ACCOUNT.address,
@@ -251,7 +251,7 @@ describe('refreshAccount', () => {
     const opened = await storage()
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
       client: client({
-        getNodeInfo: vi.fn(async () => {
+        getInfo: vi.fn(async () => {
           throw new HelmTransportError('offline')
         }),
       }),
@@ -372,7 +372,7 @@ describe('refreshAccount', () => {
       epoch: 0,
     })
     const fake = client({
-      getNodeInfo: vi.fn(async () => {
+      getInfo: vi.fn(async () => {
         throw new HelmTransportError('The Helm node could not be reached')
       }),
     })
@@ -419,7 +419,7 @@ describe('refreshAccount', () => {
       const opened = await storage()
       const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
         client: client({
-          getNodeInfo: vi.fn(async () => {
+          getInfo: vi.fn(async () => {
             throw error
           }),
         }),
@@ -952,7 +952,7 @@ describe('preparePayment', () => {
 
   it('requires a bound profile before preparation', async () => {
     const opened = await storage()
-    const getNodeInfo = vi.fn(async () => INFO)
+    const getInfo = vi.fn(async () => INFO)
     const getAddressUtxos = vi.fn()
     const unbound = { ...NODE_PROFILE, network: undefined }
 
@@ -962,12 +962,12 @@ describe('preparePayment', () => {
         nodeProfile: unbound,
         recipient: RECIPIENT,
         amount: 100n,
-        client: { getNodeInfo, getAddressUtxos },
+        client: { getInfo, getAddressUtxos },
         cache: opened.repos.cache,
         now: () => NOW,
       }),
     ).rejects.toMatchObject({ code: 'NODE_UNBOUND' })
-    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getInfo).not.toHaveBeenCalled()
     expect(getAddressUtxos).not.toHaveBeenCalled()
   })
 
@@ -998,7 +998,7 @@ describe('preparePayment', () => {
         epoch: 0,
       })
       const getAddressUtxos = vi.fn()
-      const getNodeInfo = vi.fn(async () => info)
+      const getInfo = vi.fn(async () => info)
 
       await expect(
         preparePayment({
@@ -1006,12 +1006,12 @@ describe('preparePayment', () => {
           nodeProfile: NODE_PROFILE,
           recipient: RECIPIENT,
           amount: 100n,
-          client: { getNodeInfo, getAddressUtxos },
+          client: { getInfo, getAddressUtxos },
           cache: opened.repos.cache,
           now: () => NOW,
         }),
       ).rejects.toMatchObject({ code })
-      expect(getNodeInfo).toHaveBeenCalledTimes(1)
+      expect(getInfo).toHaveBeenCalledTimes(1)
       expect(getAddressUtxos).not.toHaveBeenCalled()
       await expect(
         opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
@@ -1046,7 +1046,7 @@ describe('preparePayment', () => {
     })
 
     const rechecked = await refetchAndVerifyPlan(prepared, {
-      client: client({ outputs: refetchOutputs, getNodeInfo: refetchInfo }),
+      client: client({ outputs: refetchOutputs, getInfo: refetchInfo }),
       cache: opened.repos.cache,
       now: () => NOW + 1_000,
     })
@@ -1136,7 +1136,7 @@ function pageClient(pages: UtxoPage[]): {
     return page
   })
   return {
-    client: { getNodeInfo: vi.fn(async () => INFO), getAddressUtxos },
+    client: { getInfo: vi.fn(async () => INFO), getAddressUtxos },
     calls,
   }
 }
@@ -1218,7 +1218,7 @@ describe('balance components and paging', () => {
   it('requires a confirmed network binding before contacting the node', async () => {
     const opened = await storage()
     const fake: WalletHelmClient = {
-      getNodeInfo: vi.fn(async () => INFO),
+      getInfo: vi.fn(async () => INFO),
       getAddressUtxos: vi.fn(),
     }
     const unbound = { ...NODE_PROFILE, network: undefined }
@@ -1237,13 +1237,13 @@ describe('balance components and paging', () => {
       cache: undefined,
     })
     expect(result.error?.code).toBe('NODE_UNBOUND')
-    expect(fake.getNodeInfo).not.toHaveBeenCalled()
+    expect(fake.getInfo).not.toHaveBeenCalled()
     expect(fake.getAddressUtxos).not.toHaveBeenCalled()
   })
 
   it('rejects a malformed profile binding as INVALID_PAYMENT instead of unbound', async () => {
     const opened = await storage()
-    const getNodeInfo = vi.fn(async () => INFO)
+    const getInfo = vi.fn(async () => INFO)
     const getAddressUtxos = vi.fn()
     const malformed = {
       ...NODE_PROFILE,
@@ -1255,12 +1255,12 @@ describe('balance components and paging', () => {
 
     await expect(
       refreshAccount(ACCOUNT, malformed, {
-        client: { getNodeInfo, getAddressUtxos },
+        client: { getInfo, getAddressUtxos },
         cache: opened.repos.cache,
         now: () => NOW,
       }),
     ).rejects.toMatchObject({ code: 'INVALID_PAYMENT' })
-    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getInfo).not.toHaveBeenCalled()
     expect(getAddressUtxos).not.toHaveBeenCalled()
   })
 
@@ -1268,7 +1268,7 @@ describe('balance components and paging', () => {
     const opened = await storage()
     const calls: string[] = []
     const fake: WalletHelmClient = {
-      getNodeInfo: vi.fn(async () => {
+      getInfo: vi.fn(async () => {
         calls.push('info')
         return INFO
       }),
@@ -1307,7 +1307,7 @@ describe('balance components and paging', () => {
     })
     const getAddressUtxos = vi.fn()
     const fake: WalletHelmClient = {
-      getNodeInfo: vi.fn(async () => ({ ...INFO, syncing: true })),
+      getInfo: vi.fn(async () => ({ ...INFO, syncing: true })),
       getAddressUtxos,
     }
 
@@ -1367,7 +1367,7 @@ describe('balance components and paging', () => {
     await opened.repos.cache.put(nonMatchingRow)
     const getAddressUtxos = vi.fn()
     const fake: WalletHelmClient = {
-      getNodeInfo: vi.fn(async () => ({
+      getInfo: vi.fn(async () => ({
         ...INFO,
         network_id: 'ff'.repeat(32),
       })),
@@ -1403,7 +1403,7 @@ describe('balance components and paging', () => {
     const opened = await storage()
     const getAddressUtxos = vi.fn()
     const fake: WalletHelmClient = {
-      getNodeInfo: vi.fn(async () => ({
+      getInfo: vi.fn(async () => ({
         ...INFO,
         genesis_hash: 'cc'.repeat(32),
       })),
@@ -1443,7 +1443,7 @@ describe('balance components and paging', () => {
 
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
       client: client({
-        getNodeInfo: vi.fn(async () => {
+        getInfo: vi.fn(async () => {
           throw new HelmTransportError('offline')
         }),
       }),

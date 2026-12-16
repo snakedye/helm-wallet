@@ -719,7 +719,7 @@ describe('canonical status mapping', () => {
     expect(retryAfterMs).toBe(60_000)
   })
 
-  it('keeps the last state and reports a lookup failure for a legacy reindex code', async () => {
+  it('keeps the last state and reports a lookup failure for a server error', async () => {
     const opened = await storage()
     await opened.repos.activity.put(
       record({ status: 'submitted', confirmations: '0' }),
@@ -729,15 +729,14 @@ describe('canonical status mapping', () => {
       activity: opened.repos.activity,
       client: {
         getTransactionStatus: vi.fn(async () => {
-          throw new HelmHttpError(503, 'reindex', {
-            apiCode: 'node_requires_reindex',
+          throw new HelmHttpError(503, 'unavailable', {
+            apiCode: 'node_unavailable',
           })
         }),
       },
       now: () => NOW,
     })
 
-    expect(result).not.toHaveProperty('quarantined')
     expect(result.retryAfterMs).toBeNull()
     expect(result.updates[0]).toMatchObject({
       status: 'submitted',
@@ -900,13 +899,13 @@ describe('ActivityPoller', () => {
     poller.stop()
   })
 
-  it('keeps polling after a legacy reindex status instead of quarantining', async () => {
+  it('keeps polling after a transient status failure', async () => {
     const opened = await storage()
     await opened.repos.activity.put(record())
     const harness = createHarness(1n)
     vi.mocked(harness.fake.getTransactionStatus).mockRejectedValue(
-      new HelmHttpError(503, 'reindex', {
-        apiCode: 'node_requires_reindex',
+      new HelmHttpError(503, 'unavailable', {
+        apiCode: 'node_unavailable',
       }),
     )
     const poller = new ActivityPoller({

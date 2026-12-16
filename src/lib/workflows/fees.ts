@@ -41,7 +41,7 @@ export interface AppliedFee {
 }
 
 export interface FeeClient {
-  getNodeInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
+  getInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
   getAddressUtxos(
     address: string,
     query?: { limit?: number; cursor?: string },

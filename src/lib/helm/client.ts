@@ -23,17 +23,12 @@ import {
 import {
   parseFeeEstimate,
   parseNodeErrorEnvelope,
-  parseNodeInfo,
   parseRevisedNodeInfo,
   parseTransactionHashBytes,
   parseTransactionSettlement,
   parseTransactionStatus,
 } from './schemas'
-import type {
-  NodeErrorEnvelope,
-  NodeInfo,
-  RevisedNodeInfo,
-} from './schemas'
+import type { NodeErrorEnvelope, RevisedNodeInfo } from './schemas'
 import type {
   BroadcastOutcome,
   FeeEstimate,
@@ -270,10 +265,7 @@ function errorFromDetail(
   if (status === 429) {
     return new HelmRateLimitedError(message, retryAfterSeconds ?? 60, options)
   }
-  if (
-    status === 503 &&
-    options.apiCode !== 'node_requires_reindex'
-  ) {
+  if (status === 503) {
     return new HelmNodeUnavailableError(message, options)
   }
   return new HelmHttpError(status, message, options)
@@ -360,9 +352,9 @@ export class HelmClient {
   /**
    * Reads revised `/info`, which carries the node's reported profile, network
    * identity, work, supply, sync state, and tip. Only the exact revised shape
-   * is accepted; legacy and structured non-2xx responses fail typed.
+   * is accepted; legacy bodies and structured non-2xx responses fail typed.
    */
-  async getNodeInfo(options: HelmRequestOptions = {}): Promise<RevisedNodeInfo> {
+  async getInfo(options: HelmRequestOptions = {}): Promise<RevisedNodeInfo> {
     const response = await this.request(INFO_PATH, 'GET', options)
     if (!response.ok) {
       throw await httpError(response)
@@ -373,38 +365,6 @@ export class HelmClient {
       'NodeInfo',
       options.signal,
     )
-  }
-
-  /**
-   * Temporary compatibility method for unmigrated consumers. New network
-   * binding code uses getNodeInfo; AW-013 removes this legacy path. A
-   * quarantined legacy node answers `503` with the old structured body, so
-   * that case still resolves to a legacy `NodeInfo` here.
-   */
-  async getInfo(options: HelmRequestOptions = {}): Promise<NodeInfo> {
-    const response = await this.request(INFO_PATH, 'GET', options)
-    if (response.ok) {
-      return decodeResponse(response, parseNodeInfo, 'NodeInfo', options.signal)
-    }
-
-    if (response.status === 503) {
-      const text = await readText(response, options.signal)
-      let info: NodeInfo | undefined
-      try {
-        info = parseNodeInfo(text)
-      } catch {
-        info = undefined
-      }
-      if (info !== undefined && info.status === 'quarantined') {
-        return info
-      }
-      throw errorFromDetail(
-        response.status,
-        await nodeErrorFromText(text),
-        retryAfterFrom(response),
-      )
-    }
-    throw await httpError(response)
   }
 
   async getAddressUtxos(
@@ -506,8 +466,8 @@ export class HelmClient {
   /**
    * Submits exactly one signed transaction and classifies the pinned node's
    * broadcast responses. Only a matching 201 or a matching pending duplicate
-   * is success. Conflict, invalid, bad request, and reindex are definitive
-   * rejections; every other failure is ambiguous and must be persisted as
+   * is success. Conflict, invalid, and bad request are definitive rejections;
+   * every other failure is ambiguous and must be persisted as
    * submission_unknown.
    */
   async broadcastTransaction(
@@ -620,14 +580,6 @@ export class HelmClient {
         `The node rejected the request as invalid.${
           detail.text ? ` (${detail.text})` : ''
         }`,
-        detail,
-      )
-    }
-
-    if (status === 503 && code === 'node_requires_reindex') {
-      throw broadcastRejection(
-        503,
-        'The node requires a reindex. The payment was not sent.',
         detail,
       )
     }

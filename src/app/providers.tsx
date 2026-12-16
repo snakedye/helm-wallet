@@ -703,7 +703,7 @@ export function AppProviders({
         throw new Error(validated.message)
       }
       const client = new HelmClient({ nodeUrl: validated.baseUrl })
-      const info = await client.getNodeInfo(
+      const info = await client.getInfo(
         options.signal === undefined ? {} : { signal: options.signal },
       )
       return {

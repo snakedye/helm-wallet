@@ -504,8 +504,8 @@ describe('gateway request constraints', () => {
 })
 
 describe('gateway upstream constraints', () => {
-  it('forwards a quarantined info response unchanged', async () => {
-    const quarantine = JSON.stringify({
+  it('forwards a legacy structured 503 info response unchanged', async () => {
+    const legacyBody = JSON.stringify({
       status: 'quarantined',
       syncing: false,
       tip_hash: '00'.repeat(32),
@@ -516,7 +516,7 @@ describe('gateway upstream constraints', () => {
       cummulative_difficulty: '00'.repeat(32),
     })
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(quarantine, 503))
+    fetchMock.mockResolvedValue(jsonResponse(legacyBody, 503))
     const server = await start(fetchMock)
 
     const response = await request(server, '/api/helm/info', {
@@ -524,7 +524,7 @@ describe('gateway upstream constraints', () => {
     })
 
     expect(response.status).toBe(503)
-    expect(await response.text()).toBe(quarantine)
+    expect(await response.text()).toBe(legacyBody)
   })
 
   it('returns upstream status and body for client classification', async () => {

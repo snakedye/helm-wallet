@@ -250,7 +250,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       100,
     )
     expect(firstConfirmations).toBeGreaterThanOrEqual(1n)
-    const roundOneInfo = await client.getNodeInfo()
+    const roundOneInfo = await client.getInfo()
     expect(roundOneInfo.tip_height).toBe(1n)
     const roundOneUtxos = await addressOutputs(client, miner.address, {
       data: ZERO32_HEX,
@@ -349,7 +349,7 @@ describe('funded real-node flow over the Compose gateway', () => {
         100,
       )
       expect(secondConfirmations).toBeGreaterThanOrEqual(1n)
-      const roundTwoInfo = await client.getNodeInfo()
+      const roundTwoInfo = await client.getInfo()
       expect(roundTwoInfo.tip_height).toBe(2n)
       const minerUtxos = await addressOutputs(client, miner.address, {
         data: ZERO32_HEX,
@@ -378,7 +378,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       )
       expect(new Set(bootstrapHashes).size).toBe(2)
 
-      const fundedInfo = await client.getNodeInfo()
+      const fundedInfo = await client.getInfo()
       assertPilotIdentity(fundedInfo)
       expect(fundedInfo.tip_height).toBe(2n)
       expect(fundedInfo.cumulative_work).toBe(2n * PILOT_WORK_PER_BLOCK)
@@ -613,7 +613,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       }
 
       const fileSizesBefore = statDataFiles(target)
-      const infoBefore = await client.getNodeInfo()
+      const infoBefore = await client.getInfo()
       state = {
         databaseName: name,
         infoBefore,
@@ -686,7 +686,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       180_000,
       async () => {
         try {
-          const info = await client.getNodeInfo({
+          const info = await client.getInfo({
             signal: AbortSignal.timeout(10_000),
           })
           if (info.tip_height < before.infoBefore.tip_height) {

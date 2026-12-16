@@ -19,8 +19,6 @@ export type NodeConnectionState =
   | 'mismatch'
   | 'unreachable'
   | 'incompatible'
-  /** @deprecated Legacy UI compatibility until AW-007/AW-008 remove quarantine. */
-  | 'quarantined'
 
 export interface NodeConnectionResult {
   state: Exclude<NodeConnectionState, 'idle' | 'checking'>
@@ -31,7 +29,7 @@ export interface NodeConnectionResult {
   error: string | null
 }
 
-type InfoClient = Pick<HelmClient, 'getNodeInfo'>
+type InfoClient = Pick<HelmClient, 'getInfo'>
 
 function failureState(error: unknown): 'unreachable' | 'incompatible' {
   return isHelmTransportError(error) || isHelmAbortError(error)
@@ -54,7 +52,7 @@ export async function checkNodeConnection(
   const expectedBinding = profile.network ?? null
 
   try {
-    const info = await client.getNodeInfo(requestOptions)
+    const info = await client.getInfo(requestOptions)
     const reportedBinding = networkBindingFromInfo(info)
     const state = (() => {
       if (expectedBinding === null) {

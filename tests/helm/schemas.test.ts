@@ -4,11 +4,10 @@ import { HelmIncompatibleResponseError } from '../../src/lib/helm/errors'
 import {
   REVISED_PILOT_BINDING,
   decodeFeeEstimate,
-  decodeNodeInfo,
+  decodeRevisedNodeInfo,
   decodeTransactionStatus,
   parseFeeEstimate,
   parseNodeErrorEnvelope,
-  parseNodeInfo,
   parseRevisedNodeInfo,
   parseTransactionHashBytes,
   parseTransactionSettlement,
@@ -18,137 +17,6 @@ import {
 const TIP_HASH = 'ab'.repeat(32)
 const BLOCK_HASH = 'cd'.repeat(32)
 const PUBLIC_KEY = '56'.repeat(32)
-const DIFFICULTY = '7a'.repeat(32)
-
-function objectBody(fields: Record<string, string>): string {
-  return `{${Object.entries(fields)
-    .map(([key, value]) => `"${key}":${value}`)
-    .join(',')}}`
-}
-
-function infoFields(overrides: Record<string, string> = {}, omit: string[] = []): Record<string, string> {
-  const fields: Record<string, string> = {
-    status: '"ok"',
-    syncing: 'false',
-    tip_hash: `"${TIP_HASH}"`,
-    tip_height: '1',
-    available_supply: '2',
-    public_key: `"${PUBLIC_KEY}"`,
-    peers: '["127.0.0.1:3333"]',
-    cummulative_difficulty: `"${DIFFICULTY}"`,
-    ...overrides,
-  }
-  for (const key of omit) {
-    delete fields[key]
-  }
-  return fields
-}
-
-describe('NodeInfo schema', () => {
-  it('decodes every required field and preserves full u64 values as bigint', () => {
-    const info = parseNodeInfo(
-      objectBody(
-        infoFields({
-          tip_height: '9007199254740993',
-          available_supply: '18446744073709551615',
-        }),
-      ),
-    )
-
-    expect(info).toEqual({
-      status: 'ok',
-      syncing: false,
-      tip_hash: TIP_HASH,
-      tip_height: 9007199254740993n,
-      available_supply: 18446744073709551615n,
-      public_key: PUBLIC_KEY,
-      peers: ['127.0.0.1:3333'],
-      cummulative_difficulty: DIFFICULTY,
-    })
-  })
-
-  it('accepts a direct decoded value including the quarantined status', () => {
-    const info = decodeNodeInfo({
-      status: 'quarantined',
-      syncing: true,
-      tip_hash: TIP_HASH,
-      tip_height: 3n,
-      available_supply: 4n,
-      public_key: PUBLIC_KEY,
-      peers: [],
-      cummulative_difficulty: DIFFICULTY,
-    })
-
-    expect(info.status).toBe('quarantined')
-    expect(info.syncing).toBe(true)
-    expect(info.tip_height).toBe(3n)
-    expect(info.available_supply).toBe(4n)
-    expect(info.peers).toEqual([])
-  })
-
-  it('rejects unknown status values and non-boolean sync flags', () => {
-    for (const fields of [
-      infoFields({ status: '"reindex_required"' }),
-      infoFields({ status: '"degraded"' }),
-      infoFields({ syncing: '1' }),
-    ]) {
-      expect(() => parseNodeInfo(objectBody(fields))).toThrow(
-        HelmIncompatibleResponseError,
-      )
-    }
-  })
-
-  it('rejects missing and extra fields', () => {
-    expect(() => parseNodeInfo(objectBody(infoFields({}, ['peers'])))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-    expect(() => parseNodeInfo(objectBody(infoFields({ extra: '1' })))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-  })
-
-  it('rejects malformed hashes and public keys', () => {
-    const cases = [
-      infoFields({ tip_hash: `"${TIP_HASH.toUpperCase()}"` }),
-      infoFields({ tip_hash: `"0x${TIP_HASH}"` }),
-      infoFields({ tip_hash: `"${TIP_HASH.slice(2)}"` }),
-      infoFields({ public_key: `"${PUBLIC_KEY.slice(2)}"` }),
-      infoFields({ cummulative_difficulty: `"${DIFFICULTY.toUpperCase()}"` }),
-    ]
-
-    for (const fields of cases) {
-      expect(() => parseNodeInfo(objectBody(fields))).toThrow(HelmIncompatibleResponseError)
-    }
-  })
-
-  it('rejects invalid u64 values without precision loss', () => {
-    const cases = [
-      infoFields({ tip_height: '"1"' }),
-      infoFields({ tip_height: '-1' }),
-      infoFields({ tip_height: '1.5' }),
-      infoFields({ tip_height: '18446744073709551616' }),
-      infoFields({ available_supply: '9007199254740993.5' }),
-    ]
-
-    for (const fields of cases) {
-      expect(() => parseNodeInfo(objectBody(fields))).toThrow(HelmIncompatibleResponseError)
-    }
-  })
-
-  it('requires peers to be an array of strings', () => {
-    expect(() => parseNodeInfo(objectBody(infoFields({ peers: '"[]"' })))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-    expect(() => parseNodeInfo(objectBody(infoFields({ peers: '[1]' })))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-  })
-
-  it('rejects invalid JSON as an incompatible response', () => {
-    expect(() => parseNodeInfo('{')).toThrow(HelmIncompatibleResponseError)
-    expect(() => parseNodeInfo('null')).toThrow(HelmIncompatibleResponseError)
-  })
-})
 
 const PILOT_GENESIS = 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
 const PILOT_NETWORK = '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
@@ -175,7 +43,34 @@ const revisedInfo = {
   peers: [],
 }
 
+const legacyInfo = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: TIP_HASH,
+  tip_height: 1,
+  available_supply: '2',
+  public_key: PUBLIC_KEY,
+  peers: ['127.0.0.1:3333'],
+  cummulative_difficulty: '7a'.repeat(32),
+}
+
+const legacyQuarantineInfo = {
+  ...legacyInfo,
+  status: 'quarantined',
+}
+
 describe('revised NodeInfo schema', () => {
+  it('rejects legacy /info shapes without decoding them', () => {
+    for (const info of [legacyInfo, legacyQuarantineInfo]) {
+      expect(() => decodeRevisedNodeInfo(info)).toThrow(
+        HelmIncompatibleResponseError,
+      )
+      expect(() => parseRevisedNodeInfo(JSON.stringify(info))).toThrow(
+        HelmIncompatibleResponseError,
+      )
+    }
+  })
+
   it('decodes the published pilot Genesis and exposes its binding', () => {
     const info = parseRevisedNodeInfo(JSON.stringify(revisedInfo))
     expect(info).toEqual({
@@ -212,7 +107,7 @@ describe('revised NodeInfo schema', () => {
 
   it('requires the revised shape, canonical IDs, and valid unsigned fields', () => {
     for (const body of [
-      objectBody(infoFields()),
+      JSON.stringify(legacyInfo),
       JSON.stringify({ ...revisedInfo, available_supply: '2' }),
       JSON.stringify({ ...revisedInfo, genesis_hash: undefined }),
       JSON.stringify({ ...revisedInfo, genesis_hash: `0x${PILOT_GENESIS}` }),

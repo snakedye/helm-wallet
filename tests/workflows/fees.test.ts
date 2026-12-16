@@ -84,12 +84,12 @@ function client(
   estimates: FeeEstimate[],
   info: RevisedNodeInfo = INFO,
 ): FeeClient & {
-  getNodeInfo: ReturnType<typeof vi.fn>
+  getInfo: ReturnType<typeof vi.fn>
   getAddressUtxos: ReturnType<typeof vi.fn>
   getFeeEstimate: ReturnType<typeof vi.fn>
 } {
   return {
-    getNodeInfo: vi.fn(async () => info),
+    getInfo: vi.fn(async () => info),
     getAddressUtxos: vi.fn(async () => page(entries)),
     getFeeEstimate: vi.fn(async () => {
       const next = estimates.shift()
@@ -152,7 +152,7 @@ describe('fee estimation', () => {
   it('checks fresh bound info before UTXO and fee pages and reuses it in one read cycle', async () => {
     const calls: string[] = []
     const fake: FeeClient = {
-      getNodeInfo: vi.fn(async () => {
+      getInfo: vi.fn(async () => {
         calls.push('info')
         return INFO
       }),
@@ -175,7 +175,7 @@ describe('fee estimation', () => {
     })
 
     expect(calls).toEqual(['info', 'utxos', 'fees'])
-    expect(fake.getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(fake.getInfo).toHaveBeenCalledTimes(1)
   })
 
   it('recomputes once when the fee changes the selected input count', async () => {
@@ -197,7 +197,7 @@ describe('fee estimation', () => {
 
     expect(applied.inputCount).toBe(2)
     expect(applied.fee).toBe(60n)
-    expect(fake.getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(fake.getInfo).toHaveBeenCalledTimes(1)
     expect(fake.getFeeEstimate).toHaveBeenCalledTimes(2)
     expect(fake.getFeeEstimate.mock.calls[1]?.[0]).toBe(
       estimateVsize(2, 2),
@@ -220,7 +220,7 @@ describe('fee estimation', () => {
         client: fake,
       }),
     ).rejects.toMatchObject({ code: 'NODE_UNBOUND' })
-    expect(fake.getNodeInfo).not.toHaveBeenCalled()
+    expect(fake.getInfo).not.toHaveBeenCalled()
     expect(fake.getAddressUtxos).not.toHaveBeenCalled()
     expect(fake.getFeeEstimate).not.toHaveBeenCalled()
   })
@@ -256,7 +256,7 @@ describe('fee estimation', () => {
     'maps a %s /info failure before reading UTXOs or fees',
     async (_label, error, code) => {
       const fake = client([walletEntry(1000n)], [feeEstimate()])
-      fake.getNodeInfo.mockRejectedValueOnce(error)
+      fake.getInfo.mockRejectedValueOnce(error)
 
       await expect(
         applySuggestedFee({
@@ -304,7 +304,7 @@ describe('fee estimation', () => {
     }
     const utxos = vi.fn(async () => page([walletEntry(1000n)]))
     const makeClient = (info: RevisedNodeInfo): FeeClient => ({
-      getNodeInfo: vi.fn(async () => info),
+      getInfo: vi.fn(async () => info),
       getAddressUtxos: utxos,
       getFeeEstimate: vi.fn(async () => feeEstimate({ suggested_fee: 300n })),
     })
@@ -337,7 +337,7 @@ describe('fee estimation', () => {
     const sweepCache = new UtxoSweepCache({ ttlMs: 10_000 })
     const utxos = vi.fn(async () => page([walletEntry(1000n)]))
     const makeClient = (): FeeClient => ({
-      getNodeInfo: vi.fn(async () => INFO),
+      getInfo: vi.fn(async () => INFO),
       getAddressUtxos: utxos,
       getFeeEstimate: vi.fn(async () => feeEstimate({ suggested_fee: 300n })),
     })
@@ -362,8 +362,8 @@ describe('fee estimation', () => {
     })
 
     expect(utxos).toHaveBeenCalledTimes(1)
-    expect(first.getNodeInfo).toHaveBeenCalledTimes(1)
-    expect(second.getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(first.getInfo).toHaveBeenCalledTimes(1)
+    expect(second.getInfo).toHaveBeenCalledTimes(1)
   })
 
   it('does not reuse a sweep when ownership (address data) changes', async () => {
@@ -381,7 +381,7 @@ describe('fee estimation', () => {
       ]),
     )
     const makeClient = (): FeeClient => ({
-      getNodeInfo: vi.fn(async () => INFO),
+      getInfo: vi.fn(async () => INFO),
       getAddressUtxos: utxos,
       getFeeEstimate: vi.fn(async () => feeEstimate({ suggested_fee: 300n })),
     })

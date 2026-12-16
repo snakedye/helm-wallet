@@ -11,7 +11,6 @@ import {
   HelmRequestError,
   HelmSubmissionUnknownError,
   HelmTransportError,
-  isNodeRequiresReindex,
   MAX_NODE_ERROR_TEXT,
 } from '../../src/lib/helm/errors'
 import { stringifyTransaction } from '../../src/lib/helm/json'
@@ -27,7 +26,7 @@ const ADDRESS = '9a'.repeat(32)
 const ZERO_HASH = '00'.repeat(32)
 const EXPECTED_HASH = '5a'.repeat(32)
 
-const INFO_BODY = `{"status":"ok","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":9007199254740993,"available_supply":18446744073709551615,"public_key":"${PUBLIC_KEY}","peers":["127.0.0.1:3333"],"cummulative_difficulty":"${DIFFICULTY}"}`
+const LEGACY_INFO_BODY = `{"status":"ok","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":9007199254740993,"available_supply":18446744073709551615,"public_key":"${PUBLIC_KEY}","peers":["127.0.0.1:3333"],"cummulative_difficulty":"${DIFFICULTY}"}`
 
 const PILOT_GENESIS = 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
 const PILOT_NETWORK = '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
@@ -61,14 +60,14 @@ const SETTLEMENT_BODY = JSON.stringify({
 
 const UTXO_PAGE_BODY = `{"items":[{"id":{"tx_hash":"${TIP_HASH}","index":0},"output":{"version":1,"amount":9007199254740993,"data":"${ZERO_HASH}","commitment":"${ADDRESS}"},"spent_in_mempool":false,"pending":false}],"next_cursor":"${TIP_HASH}:0"}`
 
-const QUARANTINE_BODY = `{"status":"quarantined","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":42,"available_supply":0,"public_key":"${PUBLIC_KEY}","peers":[],"cummulative_difficulty":"${DIFFICULTY}"}`
+const LEGACY_QUARANTINE_BODY = `{"status":"quarantined","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":42,"available_supply":0,"public_key":"${PUBLIC_KEY}","peers":[],"cummulative_difficulty":"${DIFFICULTY}"}`
 
 const STATUS_BODY = `{"tx_hash":"${TIP_HASH}","status":"confirmed","confirmations":6,"block_hash":"${BLOCK_HASH}","height":12,"fee":250,"vsize":250}`
 
 const FEES_BODY = '{"mempool_size":1,"mempool_vsize":250,"min_fee_rate":0,"median_fee_rate":1,"max_fee_rate":2,"suggested_fee_rate":1,"suggested_fee":250}'
 
 const ERROR_BODY =
-  '{"code":"node_requires_reindex","message":"index is stale","details":{"reason":"pruned"},"request_id":"req-1"}'
+  '{"code":"node_busy","message":"try later","details":{"reason":"busy"},"request_id":"req-1"}'
 
 const TRANSACTION: Transaction = {
   inputs: [
@@ -113,9 +112,9 @@ function initAt(fetchMock: ReturnType<typeof vi.fn<typeof fetch>>, index = 0): R
 }
 
 describe('HelmClient.getInfo', () => {
-  it('calls only the same-origin info route with the node URL header and strict decode', async () => {
+  it('calls only the same-origin info route with the node URL header and strict revised decode', async () => {
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(INFO_BODY))
+    fetchMock.mockResolvedValue(jsonResponse(REVISED_INFO_BODY))
     const client = createClient(fetchMock)
 
     const info = await client.getInfo()
@@ -134,22 +133,61 @@ describe('HelmClient.getInfo', () => {
       syncing: false,
       tip_hash: TIP_HASH,
       tip_height: 9007199254740993n,
-      available_supply: 18446744073709551615n,
+      profile: 'helm-revised-pilot-v1',
+      network_id: PILOT_NETWORK,
+      genesis_hash: PILOT_GENESIS,
+      initial_supply: 1000000n,
+      cumulative_work: 0n,
+      tip_solved_difficulty: 0,
+      tip_announced_difficulty: 4,
+      locked_supply: 1000000n,
+      outside_pool: 0n,
+      historical_available_supply: 0n,
       public_key: PUBLIC_KEY,
       peers: ['127.0.0.1:3333'],
-      cummulative_difficulty: DIFFICULTY,
     })
   })
 
   it('uses a per-call node URL without embedding a host in the request path', async () => {
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(INFO_BODY))
+    fetchMock.mockResolvedValue(jsonResponse(REVISED_INFO_BODY))
     const client = createClient(fetchMock)
 
     await client.getInfo({ nodeUrl: OTHER_NODE_URL })
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/info')
     expect(initAt(fetchMock).headers).toEqual({ 'X-Helm-Node-URL': OTHER_NODE_URL })
+  })
+
+  it('rejects legacy /info shapes and legacy structured 503 responses without decoding them', async () => {
+    for (const [body, status, errorClass] of [
+      [LEGACY_INFO_BODY, 200, HelmIncompatibleResponseError],
+      [LEGACY_QUARANTINE_BODY, 200, HelmIncompatibleResponseError],
+      [LEGACY_QUARANTINE_BODY, 503, HelmNodeUnavailableError],
+      ['{"status":"ok"}', 200, HelmIncompatibleResponseError],
+    ] as const) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(jsonResponse(body, status))
+      const client = createClient(fetchMock)
+
+      await expect(client.getInfo()).rejects.toBeInstanceOf(errorClass)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('maps revised non-2xx responses through the HTTP error envelope', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        '{"code":"node_busy","message":"try later","details":null,"request_id":"req-1"}',
+        503,
+      ),
+    )
+    const client = createClient(fetchMock)
+
+    const error = await client.getInfo().catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(HelmNodeUnavailableError)
+    expect((error as HelmNodeUnavailableError).apiCode).toBe('node_busy')
   })
 
   it('distinguishes an unreachable node from an incompatible response', async () => {
@@ -210,107 +248,7 @@ describe('HelmClient.getInfo', () => {
   })
 })
 
-describe('HelmClient.getNodeInfo', () => {
-  it('decodes only the strict revised /info response', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(REVISED_INFO_BODY))
-    const client = createClient(fetchMock)
-
-    const info = await client.getNodeInfo()
-
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/info')
-    expect(initAt(fetchMock)).toMatchObject({
-      method: 'GET',
-      credentials: 'omit',
-      redirect: 'error',
-      headers: { 'X-Helm-Node-URL': NODE_URL },
-    })
-    expect(info).toEqual({
-      status: 'ok',
-      syncing: false,
-      tip_hash: TIP_HASH,
-      tip_height: 9007199254740993n,
-      profile: 'helm-revised-pilot-v1',
-      network_id: PILOT_NETWORK,
-      genesis_hash: PILOT_GENESIS,
-      initial_supply: 1000000n,
-      cumulative_work: 0n,
-      tip_solved_difficulty: 0,
-      tip_announced_difficulty: 4,
-      locked_supply: 1000000n,
-      outside_pool: 0n,
-      historical_available_supply: 0n,
-      public_key: PUBLIC_KEY,
-      peers: ['127.0.0.1:3333'],
-    })
-  })
-
-  it('rejects legacy /info shapes and legacy structured 503 responses', async () => {
-    for (const [body, status, errorClass] of [
-      [INFO_BODY, 200, HelmIncompatibleResponseError],
-      [QUARANTINE_BODY, 200, HelmIncompatibleResponseError],
-      [QUARANTINE_BODY, 503, HelmNodeUnavailableError],
-      ['{"status":"ok"}', 200, HelmIncompatibleResponseError],
-    ] as const) {
-      const fetchMock = vi.fn<typeof fetch>()
-      fetchMock.mockResolvedValue(jsonResponse(body, status))
-      const client = createClient(fetchMock)
-
-      await expect(client.getNodeInfo()).rejects.toBeInstanceOf(errorClass)
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-    }
-  })
-
-  it('maps revised non-2xx responses through the HTTP error envelope', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(
-      jsonResponse(
-        '{"code":"node_busy","message":"try later","details":null,"request_id":"req-1"}',
-        503,
-      ),
-    )
-    const client = createClient(fetchMock)
-
-    const error = await client.getNodeInfo().catch((reason: unknown) => reason)
-    expect(error).toBeInstanceOf(HelmNodeUnavailableError)
-    expect((error as HelmNodeUnavailableError).apiCode).toBe('node_busy')
-  })
-})
-
-describe('HelmClient getNodeInfo read route compatibility', () => {
-  it('resolves a quarantined 503 info body instead of a generic error', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(QUARANTINE_BODY, 503))
-    const client = createClient(fetchMock)
-
-    await expect(client.getInfo()).resolves.toMatchObject({
-      status: 'quarantined',
-      tip_height: 42n,
-    })
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/info')
-    expect(initAt(fetchMock)).toMatchObject({
-      method: 'GET',
-      credentials: 'omit',
-      redirect: 'error',
-      headers: { 'X-Helm-Node-URL': NODE_URL },
-    })
-  })
-
-  it('keeps a 503 without a quarantine body as an HTTP error', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(
-      jsonResponse(
-        ERROR_BODY.replace('node_requires_reindex', 'node_busy'),
-        503,
-      ),
-    )
-    const client = createClient(fetchMock)
-
-    const error = await client.getInfo().catch((reason: unknown) => reason)
-    expect(error).toBeInstanceOf(HelmNodeUnavailableError)
-    expect((error as HelmHttpError).status).toBe(503)
-  })
+describe('HelmClient read routes', () => {
 
   it('pages address UTXOs with a canonical query and strict decode', async () => {
     const fetchMock = vi.fn<typeof fetch>()
@@ -470,7 +408,7 @@ describe('HelmClient getNodeInfo read route compatibility', () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(
       new Response(
-        ERROR_BODY.replace('node_requires_reindex', 'rate_limited'),
+        ERROR_BODY.replace('node_busy', 'rate_limited'),
         {
           status: 429,
           headers: { 'retry-after': '12' },
@@ -485,7 +423,7 @@ describe('HelmClient getNodeInfo read route compatibility', () => {
     expect(error).toBeInstanceOf(HelmRateLimitedError)
     expect(error.retryAfterSeconds).toBe(12)
     expect(error.apiCode).toBe('rate_limited')
-    expect(error.details).toEqual({ reason: 'pruned' })
+    expect(error.details).toEqual({ reason: 'busy' })
     expect(error.requestId).toBe('req-1')
   })
 
@@ -502,19 +440,6 @@ describe('HelmClient getNodeInfo read route compatibility', () => {
     })
   })
 
-  it('keeps a read-route reindex failure typed without calling it a rejection', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(ERROR_BODY, 503))
-    const client = createClient(fetchMock)
-
-    const error = await client
-      .getAddressUtxos(ADDRESS)
-      .catch((reason: unknown) => reason)
-    expect(error).toBeInstanceOf(HelmHttpError)
-    expect(error).not.toBeInstanceOf(HelmNodeRejectedError)
-    expect((error as HelmHttpError).apiCode).toBe('node_requires_reindex')
-    expect(isNodeRequiresReindex(error)).toBe(true)
-  })
 })
 
 describe('HelmClient.broadcastTransaction', () => {
@@ -624,12 +549,11 @@ describe('HelmClient.broadcastTransaction', () => {
     expect(error.message).toContain(spentBy)
   })
 
-  it('treats 422, invalid-request 400, invalid-path 400, and a reindex 503 as definitive rejections', async () => {
+  it('treats 422, invalid-request 400, and invalid-path 400 as definitive rejections', async () => {
     for (const [status, code] of [
       [422, 'invalid_transaction'],
       [400, 'invalid_request'],
       [400, 'invalid_path'],
-      [503, 'node_requires_reindex'],
     ] as const) {
       const fetchMock = vi.fn<typeof fetch>()
       fetchMock.mockResolvedValue(nodeError(status, code))
@@ -736,6 +660,9 @@ describe('HelmClient.broadcastTransaction', () => {
 
     await scenario((fetchMock) => {
       fetchMock.mockResolvedValue(nodeError(503, 'node_busy'))
+    })
+    await scenario((fetchMock) => {
+      fetchMock.mockResolvedValue(nodeError(503, 'node_requires_reindex'))
     })
     await scenario((fetchMock) => {
       fetchMock.mockResolvedValue(
@@ -964,6 +891,7 @@ describe('HelmClient local request validation', () => {
     expect('searchOutputs' in client).toBe(false)
     expect('getConfirmations' in client).toBe(false)
     expect('getBlock' in client).toBe(false)
+    expect('getNodeInfo' in client).toBe(false)
   })
 
   it('rejects invalid per-call node URLs before broadcasting', async () => {
@@ -994,7 +922,7 @@ describe('HelmClient local request validation', () => {
 
   it('enforces the exact 2048-character node URL boundary', async () => {
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(INFO_BODY))
+    fetchMock.mockResolvedValue(jsonResponse(REVISED_INFO_BODY))
     const client = createClient(fetchMock)
     const atLimit = `http://${'a'.repeat(2_041)}`
     const overLimit = `${atLimit}a`

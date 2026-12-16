@@ -216,15 +216,3 @@ export function isNodeUnavailable(
 ): error is HelmNodeUnavailableError {
   return error instanceof HelmNodeUnavailableError
 }
-
-/**
- * True when a read or broadcast failure says the node must be reindexed.
- * Classification uses the typed API code, never message text.
- */
-export function isNodeRequiresReindex(error: unknown): boolean {
-  return (
-    (error instanceof HelmHttpError ||
-      error instanceof HelmNodeRejectedError) &&
-    error.apiCode === 'node_requires_reindex'
-  )
-}

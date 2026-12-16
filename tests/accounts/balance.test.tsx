@@ -386,7 +386,7 @@ describe('useAccountBalance', () => {
 
   it('propagates a non-ready refresh state to the app connection check', async () => {
     const opened = await storage()
-    vi.spyOn(HelmClient.prototype, 'getNodeInfo').mockResolvedValue({
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue({
       ...INFO,
       network_id: 'ff'.repeat(32),
     })
@@ -403,7 +403,7 @@ describe('useAccountBalance', () => {
   it('keeps matching stale cache visible and blocks preparation when refresh reports syncing', async () => {
     const opened = await storage()
     await opened.repos.cache.put(cache({ amount: '150' }))
-    vi.spyOn(HelmClient.prototype, 'getNodeInfo').mockResolvedValue({
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue({
       ...INFO,
       syncing: true,
     })
@@ -425,7 +425,7 @@ describe('useAccountBalance', () => {
 
   it('posts a cross-tab balance message after a refresh', async () => {
     const opened = await storage()
-    vi.spyOn(HelmClient.prototype, 'getNodeInfo').mockResolvedValue(INFO)
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue(INFO)
     vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
       items: [],
       next_cursor: null,
@@ -452,7 +452,7 @@ describe('useAccountBalance', () => {
     const pendingInfo = new Promise<RevisedNodeInfo>((resolve) => {
       resolveInfo = resolve
     })
-    vi.spyOn(HelmClient.prototype, 'getNodeInfo').mockReturnValue(pendingInfo)
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockReturnValue(pendingInfo)
     const getAddressUtxos = vi
       .spyOn(HelmClient.prototype, 'getAddressUtxos')
       .mockResolvedValue({
@@ -531,7 +531,7 @@ describe('useAccountBalance', () => {
     const pendingInfo = new Promise<RevisedNodeInfo>((resolve) => {
       resolveInfo = resolve
     })
-    vi.spyOn(HelmClient.prototype, 'getNodeInfo').mockReturnValue(pendingInfo)
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockReturnValue(pendingInfo)
     vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
       items: [],
       next_cursor: null,

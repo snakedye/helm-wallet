@@ -72,10 +72,7 @@ function client(
   const spent = new Set(options.spent ?? [])
   return {
     requested,
-    getNodeInfo: vi.fn(async () => options.info ?? INFO),
-    async getInfo() {
-      return options.info ?? INFO
-    },
+    getInfo: vi.fn(async () => options.info ?? INFO),
     async getAddressUtxos(address: string) {
       requested.push(address)
       return {
@@ -128,7 +125,7 @@ describe('multiple addresses on one account', () => {
     expect(result.cache?.amount).toBe('30')
     expect(result.cache?.utxos).toEqual([primary, derived])
     expect(result.cache?.ownedV1Outpoints).toEqual([primary.id, derived.id])
-    expect(node.getNodeInfo).toHaveBeenCalledTimes(1)
+    expect(node.getInfo).toHaveBeenCalledTimes(1)
     expect(node.requested).toEqual([ACCOUNT.address, DERIVED_ADDRESS])
     expect(await opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id)).toEqual(
       result.cache,
@@ -199,6 +196,6 @@ describe('multiple addresses on one account', () => {
       data: ZERO_32,
       commitment: ACCOUNT.address,
     })
-    expect(node.getNodeInfo).toHaveBeenCalledTimes(2)
+    expect(node.getInfo).toHaveBeenCalledTimes(2)
   })
 })

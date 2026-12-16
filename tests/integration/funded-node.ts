@@ -428,7 +428,7 @@ export async function waitForGatewayInfo(
 ): Promise<RevisedNodeInfo> {
   return waitFor('the gateway to report node info', timeoutMs, async () => {
     try {
-      return await client.getNodeInfo({ signal: AbortSignal.timeout(10_000) })
+      return await client.getInfo({ signal: AbortSignal.timeout(10_000) })
     } catch {
       return undefined
     }

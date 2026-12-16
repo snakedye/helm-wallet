@@ -33,7 +33,7 @@ import { UtxoSweepCache, type SweepCacheScope } from './sweep-cache'
 
 /** The subset of the Helm client used by the wallet workflow. */
 export interface WalletHelmClient {
-  getNodeInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
+  getInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
   getAddressUtxos(
     address: string,
     query?: { limit?: number; cursor?: string },
@@ -146,7 +146,7 @@ export interface PreparePaymentInput {
   recipientData?: Hex32
   amount: Amount | string
   fee?: Amount | string
-  client: Pick<WalletHelmClient, 'getNodeInfo' | 'getAddressUtxos'>
+  client: Pick<WalletHelmClient, 'getInfo' | 'getAddressUtxos'>
   cache?: CacheRepository
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
@@ -156,7 +156,7 @@ export interface PreparePaymentInput {
 }
 
 export interface RefetchPlanOptions {
-  client: Pick<WalletHelmClient, 'getNodeInfo' | 'getAddressUtxos'>
+  client: Pick<WalletHelmClient, 'getInfo' | 'getAddressUtxos'>
   cache?: CacheRepository
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
@@ -165,7 +165,7 @@ export interface RefetchPlanOptions {
 }
 
 interface UtxoFetchOptions {
-  client: Pick<WalletHelmClient, 'getNodeInfo' | 'getAddressUtxos'>
+  client: Pick<WalletHelmClient, 'getInfo' | 'getAddressUtxos'>
   accountId: string
   nodeProfile: BoundNodeProfile
   cache?: CacheRepository
@@ -290,7 +290,7 @@ export interface BoundNodeInfoRead {
  * network binding and report a nonsyncing node before financial reads proceed.
  */
 export async function readBoundNodeInfo(
-  client: Pick<WalletHelmClient, 'getNodeInfo'>,
+  client: Pick<WalletHelmClient, 'getInfo'>,
   profileInput: NodeProfile,
   options: { signal?: AbortSignal } = {},
 ): Promise<BoundNodeInfoRead> {
@@ -298,7 +298,7 @@ export async function readBoundNodeInfo(
   const network = profile.network
   let info: RevisedNodeInfo
   try {
-    info = await client.getNodeInfo(signalOptions(options.signal))
+    info = await client.getInfo(signalOptions(options.signal))
   } catch (error) {
     throw nodeError(
       isTransportFailure(error) ? 'unreachable' : 'incompatible',
@@ -568,7 +568,7 @@ export async function refreshAccount(
 
   let info: RevisedNodeInfo
   try {
-    info = await options.client.getNodeInfo(signalOptions(options.signal))
+    info = await options.client.getInfo(signalOptions(options.signal))
   } catch (error) {
     const state: FailedNodeState = isTransportFailure(error)
       ? 'unreachable'
@@ -1235,5 +1235,5 @@ export async function refetchFingerprint(
 // import at call sites that only accept the narrow workflow interface.
 export type HelmClientLike = Pick<
   HelmClient,
-  'getNodeInfo' | 'getAddressUtxos'
+  'getInfo' | 'getAddressUtxos'
 >

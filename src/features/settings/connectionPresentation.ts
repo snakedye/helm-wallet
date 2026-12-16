@@ -12,7 +12,6 @@ export const CONNECTION_STATE_TONE: Record<
   mismatch: 'warning',
   unreachable: 'danger',
   incompatible: 'warning',
-  quarantined: 'warning',
 }
 
 export const CONNECTION_STATE_LABEL: Record<NodeConnectionState, string> = {
@@ -24,7 +23,6 @@ export const CONNECTION_STATE_LABEL: Record<NodeConnectionState, string> = {
   mismatch: 'Network mismatch',
   unreachable: 'Unreachable',
   incompatible: 'Incompatible',
-  quarantined: 'Incompatible',
 }
 
 export function connectionErrorTone(
