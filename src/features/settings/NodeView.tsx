@@ -4,6 +4,7 @@ import { useApp } from '../../app/appContext'
 import { Icon } from '../../app/icons'
 import { useViewRefresh } from '../../app/refresh'
 import { Card } from '../../app/ui'
+import { CONNECTION_STATE_LABEL } from './connectionPresentation'
 import { NodeSettings } from './NodeSettings'
 
 /**
@@ -15,8 +16,6 @@ export function NodeView() {
     selectedProfile,
     nodeInfo,
     nodeConnection,
-    nodeSyncing,
-    nodeError,
     checkConnection,
   } = useApp()
 
@@ -49,86 +48,113 @@ export function NodeView() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <NodeSettings />
 
-        <aside className="grid gap-4">
-          <Card>
-            <h3 className="text-[15px] font-semibold">Current node</h3>
+        <aside className="grid min-w-0 gap-4">
+          <Card
+            role="region"
+            aria-labelledby="node-technical-details-heading"
+          >
+            <h3
+              id="node-technical-details-heading"
+              className="text-[15px] font-semibold"
+            >
+              Node technical details
+            </h3>
             <dl
               aria-busy={nodeConnection === 'checking'}
               className="mt-3 grid gap-3 text-[13px]"
             >
-              <div>
+              <div className="min-w-0">
                 <dt className="text-muted">Profile</dt>
-                <dd className="mt-0.5 font-medium">
+                <dd className="mt-0.5 font-medium break-words">
                   {selectedProfile?.name ?? 'None selected'}
                 </dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-muted">Network label (yours)</dt>
-                <dd className="mt-0.5">
+                <dd className="mt-0.5 break-words">
                   {selectedProfile?.networkLabel ?? 'Not set'}
                 </dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-muted">Connection</dt>
-                <dd className="mt-0.5">{nodeConnection}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Health</dt>
                 <dd className="mt-0.5">
-                  {nodeInfo === null ? 'Not loaded' : nodeInfo.status}
-                  {nodeSyncing ? ' · syncing' : ''}
+                  {CONNECTION_STATE_LABEL[nodeConnection]}
                 </dd>
               </div>
-              <div>
-                <dt className="text-muted">Tip height</dt>
-                <dd className="mt-0.5 tabular-nums">
-                  {nodeInfo === null ? 'Not loaded' : nodeInfo.tip_height.toString()}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted">Tip hash</dt>
+              <div className="min-w-0">
+                <dt className="text-muted">Reported profile</dt>
                 <dd className="mt-0.5 font-mono text-[13px] break-all">
-                  {nodeInfo?.tip_hash ?? 'Not loaded'}
+                  {nodeInfo?.profile ?? 'Not loaded'}
                 </dd>
               </div>
-              <div>
-                <dt className="text-muted">Peers</dt>
-                <dd className="mt-0.5 tabular-nums">
-                  {nodeInfo === null ? 'Not loaded' : nodeInfo.peers.length}
+              <div className="min-w-0">
+                <dt className="text-muted">Network ID</dt>
+                <dd className="mt-0.5 font-mono text-[13px] break-all">
+                  {nodeInfo?.network_id ?? 'Not loaded'}
                 </dd>
               </div>
-              <div>
+              <div className="min-w-0">
+                <dt className="text-muted">Genesis hash</dt>
+                <dd className="mt-0.5 font-mono text-[13px] break-all">
+                  {nodeInfo?.genesis_hash ?? 'Not loaded'}
+                </dd>
+              </div>
+              <div className="min-w-0">
                 <dt className="text-muted">Cumulative work</dt>
                 <dd className="mt-0.5 font-mono text-[13px] break-all">
                   {nodeInfo?.cumulative_work.toString() ?? 'Not loaded'}
                 </dd>
               </div>
-            </dl>
-            {nodeError === null ? null : (
-              <p className="mt-3 text-[13px] leading-5 text-warning">
-                {nodeError}
-              </p>
-            )}
-            {nodeConnection === 'quarantined' ? (
-              <div className="mt-3 rounded-[10px] border border-warning/30 bg-warning-soft px-3 py-2.5 text-[13px] leading-5 text-warning">
-                <p className="font-medium">Manual reindex required</p>
-                <p className="mt-0.5">
-                  Stop the node, delete only the index database
-                  (<code className="font-mono text-[13px]">index.db</code>)
-                  inside the node data volume, then restart it and let it
-                  resync from peers. The ledger and node key stay in place. The
-                  wallet never deletes node data automatically.
-                </p>
-                <a
-                  href="https://github.com/ETS-Blockchain/helm-wallet/blob/main/docs/troubleshooting.md"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-1.5 inline-flex min-h-11 items-center font-semibold underline-offset-2 hover:underline"
-                >
-                  Reindex guide
-                </a>
+              <div className="min-w-0">
+                <dt className="text-muted">Tip solved difficulty</dt>
+                <dd className="mt-0.5 tabular-nums">
+                  {nodeInfo === null
+                    ? 'Not loaded'
+                    : nodeInfo.tip_solved_difficulty.toString()}
+                </dd>
               </div>
-            ) : null}
+              <div className="min-w-0">
+                <dt className="text-muted">Tip announced difficulty</dt>
+                <dd className="mt-0.5 tabular-nums">
+                  {nodeInfo === null
+                    ? 'Not loaded'
+                    : nodeInfo.tip_announced_difficulty.toString()}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-muted">Tip height</dt>
+                <dd className="mt-0.5 tabular-nums">
+                  {nodeInfo === null
+                    ? 'Not loaded'
+                    : nodeInfo.tip_height.toString()}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-muted">Tip hash</dt>
+                <dd className="mt-0.5 font-mono text-[13px] break-all">
+                  {nodeInfo?.tip_hash ?? 'Not loaded'}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-muted">Peers</dt>
+                <dd className="mt-0.5">
+                  {nodeInfo === null ? (
+                    'Not loaded'
+                  ) : (
+                    <>
+                      <span className="tabular-nums">
+                        {nodeInfo.peers.length}
+                      </span>
+                      {nodeInfo.peers.length > 0 ? (
+                        <span className="mt-1 block font-mono text-[12px] break-all text-muted">
+                          {nodeInfo.peers.join(', ')}
+                        </span>
+                      ) : null}
+                    </>
+                  )}
+                </dd>
+              </div>
+            </dl>
           </Card>
 
           <Card>
@@ -136,8 +162,8 @@ export function NodeView() {
             <p className="mt-2 text-[13px] leading-5 text-muted">
               A node can lie about balances and confirmations, and it can see
               the addresses you query and the payments you submit. Signing stays
-              in this browser. The network label is yours; the Helm API does not
-              prove chain identity.
+              in this browser. The network label is yours; the reported network
+              identity is the node's assertion.
             </p>
             <a
               href="#/settings"

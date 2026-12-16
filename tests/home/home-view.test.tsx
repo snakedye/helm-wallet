@@ -85,6 +85,7 @@ function freshCache(overrides: Partial<CachedBalance> = {}): CachedBalance {
   return {
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
+    networkId: NODE_PROFILE.network.networkId,
     amount,
     spendableAmount: amount,
     mempoolSpentAmount: '0',

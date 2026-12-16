@@ -34,10 +34,18 @@ const INFO = {
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 10,
-  available_supply: 1_000_000,
+  profile: 'helm-revised-pilot-v1',
+  network_id: NODE_PROFILE.network.networkId,
+  genesis_hash: NODE_PROFILE.network.genesisHash,
+  initial_supply: '1000000',
+  cumulative_work: '0',
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: '1000000',
+  outside_pool: '0',
+  historical_available_supply: '0',
   public_key: 'bb'.repeat(32),
   peers: [],
-  cummulative_difficulty: 'dd'.repeat(32),
 }
 
 type TransactionMode = 'success' | 'unknown' | 'rejected'
@@ -187,7 +195,7 @@ beforeEach(async () => {
     selectedProfileId: NODE_PROFILE.id,
     selectedProfile: NODE_PROFILE,
     online: true,
-    nodeConnection: 'idle',
+    nodeConnection: 'ready',
   }).app
 })
 

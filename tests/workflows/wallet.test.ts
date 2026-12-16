@@ -7,6 +7,7 @@ import {
   HelmIncompatibleResponseError,
   HelmTransportError,
 } from '../../src/lib/helm/errors'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { OutputEntry, UtxoPage, WalletOutputEntry } from '../../src/lib/helm/types'
 import type { CachedBalance } from '../../src/lib/storage/db'
 import {
@@ -31,16 +32,25 @@ import {
 const NOW = Date.parse('2026-12-01T12:00:00.000Z')
 const RECIPIENT = 'cc'.repeat(32)
 
-const INFO = {
-  status: 'ok' as const,
+const INFO: RevisedNodeInfo = {
+  status: 'ok',
   syncing: false,
-  tip_hash: '00'.repeat(32),
+  tip_hash: 'aa'.repeat(32),
   tip_height: 1n,
-  available_supply: 0n,
-  public_key: '00'.repeat(32),
+  profile: 'helm-revised-pilot-v1',
+  network_id: NODE_PROFILE.network.networkId,
+  genesis_hash: NODE_PROFILE.network.genesisHash,
+  initial_supply: 1_000_000n,
+  cumulative_work: 0n,
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: 1_000_000n,
+  outside_pool: 0n,
+  historical_available_supply: 0n,
+  public_key: 'bb'.repeat(32),
   peers: [],
-  cummulative_difficulty: '00'.repeat(32),
 }
+const NETWORK_ID = NODE_PROFILE.network.networkId
 
 const storages: TestStorage[] = []
 
@@ -72,7 +82,7 @@ function client(
 ): WalletHelmClient {
   const { outputs, ...rest } = overrides
   return {
-    getInfo: vi.fn(async () => INFO),
+    getNodeInfo: vi.fn(async () => INFO),
     getAddressUtxos: vi.fn(async (address, _query, options) =>
       toPage(
         await (outputs ?? (async () => [makeUtxo(150n)]))(
@@ -187,7 +197,7 @@ describe('refreshAccount', () => {
       compatible: true,
       ready: true,
     })
-    expect(fake.getInfo).toHaveBeenCalledTimes(1)
+    expect(fake.getNodeInfo).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledWith(
       ACCOUNT.address,
@@ -198,12 +208,14 @@ describe('refreshAccount', () => {
     const expected: CachedBalance = {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
       amount: '225',
       spendableAmount: '225',
       mempoolSpentAmount: '0',
       unsupportedAmount: '0',
       componentsKnown: true,
       utxos,
+      ownedV1Outpoints: utxos.map((utxo) => utxo.id),
       fetchedAt: iso(NOW),
       stale: false,
       epoch: 0,
@@ -212,8 +224,9 @@ describe('refreshAccount', () => {
       opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
     ).resolves.toEqual(expected)
     expect(result.cache).toEqual(expected)
-    expect(isPreparationEnabled(expected, 0)).toBe(true)
-    expect(isPreparationEnabled(expected, 1)).toBe(false)
+    expect(isPreparationEnabled(expected, 0, NETWORK_ID)).toBe(true)
+    expect(isPreparationEnabled(expected, 1, NETWORK_ID)).toBe(false)
+    expect(isPreparationEnabled(expected, 0, 'ff'.repeat(32))).toBe(false)
   })
 
   it('records a real empty UTXO set as zero with a matching epoch', async () => {
@@ -238,7 +251,7 @@ describe('refreshAccount', () => {
     const opened = await storage()
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
       client: client({
-        getInfo: vi.fn(async () => {
+        getNodeInfo: vi.fn(async () => {
           throw new HelmTransportError('offline')
         }),
       }),
@@ -252,7 +265,7 @@ describe('refreshAccount', () => {
     ).resolves.toBeUndefined()
   })
 
-  it('stamps the captured epoch and marks a read invalidated when it advances', async () => {
+  it('discards a refresh whose epoch advances during the read without writing cache', async () => {
     const opened = await storage()
     const get = vi
       .spyOn(opened.repos.reconciliation, 'get')
@@ -270,6 +283,7 @@ describe('refreshAccount', () => {
         updatedAt: iso(NOW),
         reason: 'outcome',
       })
+    const put = vi.spyOn(opened.repos.cache, 'put')
 
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
       client: client(),
@@ -280,29 +294,48 @@ describe('refreshAccount', () => {
 
     expect(get).toHaveBeenCalledTimes(2)
     expect(result.invalidatedDuringRead).toBe(true)
-    expect(result.cache).toMatchObject({ stale: true, epoch: 3 })
+    expect(result.ready).toBe(false)
+    expect(result.cache).toBeUndefined()
+    expect(put).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
+    ).resolves.toBeUndefined()
   })
 
-  it('returns a storage failure when the invalidated stale repair cannot persist', async () => {
+  it('preserves an existing matching cache when a late refresh is superseded', async () => {
     const opened = await storage()
+    const prior: CachedBalance = {
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
+      amount: '77',
+      spendableAmount: '77',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [makeUtxo(77n)],
+      ownedV1Outpoints: [makeUtxo(77n).id],
+      fetchedAt: '2026-11-30T00:00:00.000Z',
+      stale: false,
+      epoch: 3,
+    }
+    await opened.repos.cache.put(prior)
     vi.spyOn(opened.repos.reconciliation, 'get')
       .mockResolvedValueOnce({
         accountId: ACCOUNT.id,
         nodeProfileId: NODE_PROFILE.id,
-        epoch: 1,
+        epoch: 3,
         updatedAt: iso(NOW),
         reason: 'submission',
       })
       .mockResolvedValueOnce({
         accountId: ACCOUNT.id,
         nodeProfileId: NODE_PROFILE.id,
-        epoch: 2,
+        epoch: 4,
         updatedAt: iso(NOW),
         reason: 'outcome',
       })
-    vi.spyOn(opened.repos.cache, 'put')
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error('quota exceeded'))
+    const put = vi.spyOn(opened.repos.cache, 'put')
 
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
       client: client(),
@@ -311,12 +344,13 @@ describe('refreshAccount', () => {
       now: () => NOW,
     })
 
-    expect(result).toMatchObject({
-      ready: false,
-      invalidatedDuringRead: true,
-      cache: { stale: true, epoch: 1 },
-      error: { code: 'STORAGE_FAILURE' },
-    })
+    expect(result.invalidatedDuringRead).toBe(true)
+    expect(result.ready).toBe(false)
+    expect(result.cache).toEqual(prior)
+    expect(put).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
+    ).resolves.toEqual(prior)
   })
 
   it('marks the cache stale and reports an unreachable node on transport failure', async () => {
@@ -325,18 +359,20 @@ describe('refreshAccount', () => {
     await opened.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
       amount: '90',
       spendableAmount: '90',
       mempoolSpentAmount: '0',
       unsupportedAmount: '0',
       componentsKnown: true,
       utxos: priorUtxos,
+      ownedV1Outpoints: priorUtxos.map((utxo) => utxo.id),
       fetchedAt: '2026-11-30T00:00:00.000Z',
       stale: false,
       epoch: 0,
     })
     const fake = client({
-      getInfo: vi.fn(async () => {
+      getNodeInfo: vi.fn(async () => {
         throw new HelmTransportError('The Helm node could not be reached')
       }),
     })
@@ -359,17 +395,19 @@ describe('refreshAccount', () => {
     ).resolves.toEqual({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
       amount: '90',
       spendableAmount: '90',
       mempoolSpentAmount: '0',
       unsupportedAmount: '0',
       componentsKnown: true,
       utxos: priorUtxos,
+      ownedV1Outpoints: priorUtxos.map((utxo) => utxo.id),
       fetchedAt: '2026-11-30T00:00:00.000Z',
       stale: true,
       epoch: 0,
     })
-    expect(isPreparationEnabled(result.cache, 0)).toBe(false)
+    expect(isPreparationEnabled(result.cache, 0, NETWORK_ID)).toBe(false)
   })
 
   it.each([
@@ -381,7 +419,7 @@ describe('refreshAccount', () => {
       const opened = await storage()
       const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
         client: client({
-          getInfo: vi.fn(async () => {
+          getNodeInfo: vi.fn(async () => {
             throw error
           }),
         }),
@@ -524,12 +562,14 @@ describe('preparePayment', () => {
     ).resolves.toEqual({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
       amount: '150',
       spendableAmount: '150',
       mempoolSpentAmount: '0',
       unsupportedAmount: '0',
       componentsKnown: true,
       utxos,
+      ownedV1Outpoints: utxos.map((utxo) => utxo.id),
       fetchedAt: iso(NOW),
       stale: false,
       epoch: 0,
@@ -564,12 +604,14 @@ describe('preparePayment', () => {
     await opened.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
       amount: '0',
       spendableAmount: '0',
       mempoolSpentAmount: '0',
       unsupportedAmount: '0',
       componentsKnown: true,
       utxos: [],
+      ownedV1Outpoints: [],
       fetchedAt: iso(NOW),
       stale: true,
       epoch: 0,
@@ -625,7 +667,7 @@ describe('preparePayment', () => {
     ).rejects.toMatchObject({ code: 'BALANCE_INVALIDATED' })
     await expect(
       opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
-    ).resolves.toMatchObject({ stale: true, epoch: 1 })
+    ).resolves.toBeUndefined()
   })
 
   it('refuses to sign when the epoch advances during refetch', async () => {
@@ -665,7 +707,12 @@ describe('preparePayment', () => {
     ).rejects.toMatchObject({ code: 'BALANCE_INVALIDATED' })
     await expect(
       opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
-    ).resolves.toMatchObject({ stale: true, epoch: 1 })
+    ).resolves.toMatchObject({
+      networkId: NETWORK_ID,
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    })
   })
 
   it('preserves the prepared epoch when refetch has no reconciliation repository', async () => {
@@ -702,12 +749,14 @@ describe('preparePayment', () => {
     await opened.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
       amount: '150',
       spendableAmount: '150',
       mempoolSpentAmount: '0',
       unsupportedAmount: '0',
       componentsKnown: true,
       utxos: [makeUtxo(150n)],
+      ownedV1Outpoints: [makeUtxo(150n).id],
       fetchedAt: iso(NOW),
       stale: false,
       epoch: 0,
@@ -900,6 +949,151 @@ describe('preparePayment', () => {
     expect(rechecked.review.fingerprint).toBe(prepared.review.fingerprint)
     expect(rechecked.review.reviewedAt).toBe(iso(NOW + 2_000))
   })
+
+  it('requires a bound profile before preparation', async () => {
+    const opened = await storage()
+    const getNodeInfo = vi.fn(async () => INFO)
+    const getAddressUtxos = vi.fn()
+    const unbound = { ...NODE_PROFILE, network: undefined }
+
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: unbound,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client: { getNodeInfo, getAddressUtxos },
+        cache: opened.repos.cache,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'NODE_UNBOUND' })
+    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'mismatched network',
+      { ...INFO, network_id: 'ff'.repeat(32) },
+      'NODE_MISMATCH',
+    ],
+    ['syncing node', { ...INFO, syncing: true }, 'NODE_SYNCING'],
+  ])(
+    'rejects preparation on %s before reading UTXOs and keeps matching cache stale',
+    async (_label, info, code) => {
+      const opened = await storage()
+      await opened.repos.cache.put({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        networkId: NETWORK_ID,
+        amount: '150',
+        spendableAmount: '150',
+        mempoolSpentAmount: '0',
+        unsupportedAmount: '0',
+        componentsKnown: true,
+        utxos: [makeUtxo(150n)],
+        ownedV1Outpoints: [makeUtxo(150n).id],
+        fetchedAt: iso(NOW),
+        stale: false,
+        epoch: 0,
+      })
+      const getAddressUtxos = vi.fn()
+      const getNodeInfo = vi.fn(async () => info)
+
+      await expect(
+        preparePayment({
+          account: ACCOUNT,
+          nodeProfile: NODE_PROFILE,
+          recipient: RECIPIENT,
+          amount: 100n,
+          client: { getNodeInfo, getAddressUtxos },
+          cache: opened.repos.cache,
+          now: () => NOW,
+        }),
+      ).rejects.toMatchObject({ code })
+      expect(getNodeInfo).toHaveBeenCalledTimes(1)
+      expect(getAddressUtxos).not.toHaveBeenCalled()
+      await expect(
+        opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
+      ).resolves.toMatchObject({ amount: '150', stale: true })
+    },
+  )
+
+  it('refetches fresh bound info before UTXOs and never uses a shared sweep for verification', async () => {
+    const opened = await storage()
+    const sweepCache = new UtxoSweepCache({ ttlMs: 10_000 })
+    const utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0)]
+    const originalOutputs = vi.fn<OutputsFn>(async () => utxos)
+    const prepared = await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: NODE_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      client: client({ outputs: originalOutputs }),
+      cache: opened.repos.cache,
+      now: () => NOW,
+      sweepCache,
+    })
+
+    const calls: string[] = []
+    const refetchOutputs = vi.fn<OutputsFn>(async () => {
+      calls.push('utxos')
+      return utxos
+    })
+    const refetchInfo = vi.fn(async () => {
+      calls.push('info')
+      return INFO
+    })
+
+    const rechecked = await refetchAndVerifyPlan(prepared, {
+      client: client({ outputs: refetchOutputs, getNodeInfo: refetchInfo }),
+      cache: opened.repos.cache,
+      now: () => NOW + 1_000,
+    })
+
+    expect(rechecked.review.fingerprint).toBe(prepared.review.fingerprint)
+    expect(calls).toEqual(['info', 'utxos'])
+    expect(refetchInfo).toHaveBeenCalledTimes(1)
+    expect(refetchOutputs).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not reuse a prepared sweep when refetching after a warm fee read', async () => {
+    const opened = await storage()
+    const sweepCache = new UtxoSweepCache({ ttlMs: 10_000 })
+    const utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0)]
+    const originalOutputs = vi.fn<OutputsFn>(async () => utxos)
+    const prepared = await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: NODE_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      client: client({ outputs: originalOutputs }),
+      cache: opened.repos.cache,
+      now: () => NOW,
+      sweepCache,
+    })
+    // A second preparation inside the TTL is served by the sweep.
+    await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: NODE_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      client: client({ outputs: originalOutputs }),
+      cache: opened.repos.cache,
+      now: () => NOW + 100,
+      sweepCache,
+    })
+    expect(originalOutputs).toHaveBeenCalledTimes(1)
+
+    const refetchOutputs = vi.fn<OutputsFn>(async () => utxos)
+    await refetchAndVerifyPlan(prepared, {
+      client: client({ outputs: refetchOutputs }),
+      cache: opened.repos.cache,
+      now: () => NOW + 200,
+    })
+
+    expect(refetchOutputs).toHaveBeenCalledTimes(1)
+  })
 })
 
 function walletEntry(
@@ -942,7 +1136,7 @@ function pageClient(pages: UtxoPage[]): {
     return page
   })
   return {
-    client: { getInfo: vi.fn(async () => INFO), getAddressUtxos },
+    client: { getNodeInfo: vi.fn(async () => INFO), getAddressUtxos },
     calls,
   }
 }
@@ -1021,13 +1215,161 @@ describe('balance components and paging', () => {
     ).rejects.toMatchObject({ code: 'BALANCE_TOO_LARGE' })
   })
 
-  it('maps a quarantined health response without reading UTXOs', async () => {
+  it('requires a confirmed network binding before contacting the node', async () => {
     const opened = await storage()
+    const fake: WalletHelmClient = {
+      getNodeInfo: vi.fn(async () => INFO),
+      getAddressUtxos: vi.fn(),
+    }
+    const unbound = { ...NODE_PROFILE, network: undefined }
+
+    const result = await refreshAccount(ACCOUNT, unbound, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result).toMatchObject({
+      state: 'unbound',
+      reachable: false,
+      compatible: false,
+      ready: false,
+      cache: undefined,
+    })
+    expect(result.error?.code).toBe('NODE_UNBOUND')
+    expect(fake.getNodeInfo).not.toHaveBeenCalled()
+    expect(fake.getAddressUtxos).not.toHaveBeenCalled()
+  })
+
+  it('rejects a malformed profile binding as INVALID_PAYMENT instead of unbound', async () => {
+    const opened = await storage()
+    const getNodeInfo = vi.fn(async () => INFO)
+    const getAddressUtxos = vi.fn()
+    const malformed = {
+      ...NODE_PROFILE,
+      network: {
+        ...NODE_PROFILE.network,
+        networkId: 'invalid',
+      },
+    }
+
+    await expect(
+      refreshAccount(ACCOUNT, malformed, {
+        client: { getNodeInfo, getAddressUtxos },
+        cache: opened.repos.cache,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_PAYMENT' })
+    expect(getNodeInfo).not.toHaveBeenCalled()
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+  })
+
+  it('fetches fresh revised info before paging UTXOs', async () => {
+    const opened = await storage()
+    const calls: string[] = []
+    const fake: WalletHelmClient = {
+      getNodeInfo: vi.fn(async () => {
+        calls.push('info')
+        return INFO
+      }),
+      getAddressUtxos: vi.fn(async () => {
+        calls.push('utxos')
+        return toPage([makeUtxo(150n)])
+      }),
+    }
+
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result.state).toBe('ready')
+    expect(calls).toEqual(['info', 'utxos'])
+  })
+
+  it('reports a syncing node without reading UTXOs and keeps matching cache stale', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
+      amount: '100',
+      spendableAmount: '100',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      ownedV1Outpoints: [],
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    })
     const getAddressUtxos = vi.fn()
     const fake: WalletHelmClient = {
-      getInfo: vi.fn(async () => ({
+      getNodeInfo: vi.fn(async () => ({ ...INFO, syncing: true })),
+      getAddressUtxos,
+    }
+
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result).toMatchObject({
+      state: 'syncing',
+      reachable: true,
+      compatible: true,
+      ready: false,
+      cache: { amount: '100', stale: true },
+    })
+    expect(result.error?.code).toBe('NODE_SYNCING')
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
+    ).resolves.toMatchObject({ amount: '100', stale: true })
+    expect(isPreparationEnabled(result.cache, 0, NETWORK_ID)).toBe(false)
+  })
+
+  it('reports a network mismatch and keeps only matching cache rows stale', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      networkId: NETWORK_ID,
+      amount: '100',
+      spendableAmount: '100',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      ownedV1Outpoints: [],
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    })
+    const nonMatchingRow: CachedBalance = {
+      accountId: 'account-other',
+      nodeProfileId: NODE_PROFILE.id,
+      networkId: 'ff'.repeat(32),
+      amount: '777',
+      spendableAmount: '777',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      ownedV1Outpoints: [],
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    }
+    await opened.repos.cache.put(nonMatchingRow)
+    const getAddressUtxos = vi.fn()
+    const fake: WalletHelmClient = {
+      getNodeInfo: vi.fn(async () => ({
         ...INFO,
-        status: 'quarantined' as const,
+        network_id: 'ff'.repeat(32),
       })),
       getAddressUtxos,
     }
@@ -1039,62 +1381,33 @@ describe('balance components and paging', () => {
     })
 
     expect(result).toMatchObject({
-      state: 'quarantined',
+      state: 'mismatch',
       reachable: true,
       compatible: true,
       ready: false,
+      cache: { amount: '100', stale: true },
     })
-    expect(result.error?.code).toBe('NODE_REQUIRES_REINDEX')
+    expect(result.error?.code).toBe('NODE_MISMATCH')
     expect(getAddressUtxos).not.toHaveBeenCalled()
-  })
-
-  it('marks an existing cache stale when health reports quarantine', async () => {
-    const opened = await storage()
-    await opened.repos.cache.put({
-      accountId: ACCOUNT.id,
-      nodeProfileId: NODE_PROFILE.id,
-      amount: '100',
-      spendableAmount: '100',
-      mempoolSpentAmount: '0',
-      unsupportedAmount: '0',
-      componentsKnown: true,
-      utxos: [],
-      fetchedAt: iso(NOW),
-      stale: false,
-      epoch: 0,
-    })
-    const fake: WalletHelmClient = {
-      getInfo: vi.fn(async () => ({
-        ...INFO,
-        status: 'quarantined' as const,
-      })),
-      getAddressUtxos: vi.fn(),
-    }
-
-    await refreshAccount(ACCOUNT, NODE_PROFILE, {
-      client: fake,
-      cache: opened.repos.cache,
-      now: () => NOW,
-    })
-
     await expect(
-      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
-    ).resolves.toMatchObject({
-      amount: '100',
-      stale: true,
-      componentsKnown: true,
-    })
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
+    ).resolves.toMatchObject({ amount: '100', stale: true })
+    // A row for another network binding must not be marked stale by the
+    // mismatch fallback.
+    await expect(
+      opened.repos.cache.get('account-other', NODE_PROFILE.id),
+    ).resolves.toEqual(nonMatchingRow)
   })
 
-  it('maps a reindex error from the UTXO read to quarantined', async () => {
+  it('reports a genesis-only network mismatch', async () => {
     const opened = await storage()
+    const getAddressUtxos = vi.fn()
     const fake: WalletHelmClient = {
-      getInfo: vi.fn(async () => INFO),
-      getAddressUtxos: vi.fn(async () => {
-        throw new HelmHttpError(503, 'reindex', {
-          apiCode: 'node_requires_reindex',
-        })
-      }),
+      getNodeInfo: vi.fn(async () => ({
+        ...INFO,
+        genesis_hash: 'cc'.repeat(32),
+      })),
+      getAddressUtxos,
     }
 
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
@@ -1104,12 +1417,124 @@ describe('balance components and paging', () => {
     })
 
     expect(result).toMatchObject({
-      state: 'quarantined',
-      reachable: true,
-      compatible: true,
+      state: 'mismatch',
       ready: false,
     })
-    expect(result.error?.code).toBe('NODE_REQUIRES_REINDEX')
+    expect(result.error?.code).toBe('NODE_MISMATCH')
+    expect(getAddressUtxos).not.toHaveBeenCalled()
+  })
+
+  it('ignores legacy unscoped cache rows on failed refresh and preparation checks', async () => {
+    const opened = await storage()
+    const legacy: CachedBalance = {
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '500',
+      spendableAmount: '500',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    }
+    await opened.repos.cache.put(legacy)
+
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: client({
+        getNodeInfo: vi.fn(async () => {
+          throw new HelmTransportError('offline')
+        }),
+      }),
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result.cache).toBeUndefined()
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toEqual(legacy)
+    expect(isPreparationEnabled(legacy, 0)).toBe(false)
+    expect(isPreparationEnabled(legacy, 0, NETWORK_ID)).toBe(false)
+  })
+
+  it('replaces a legacy unscoped cache row with scoped network data on refresh', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '500',
+      spendableAmount: '500',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    })
+
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: client(),
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result.cache).toMatchObject({
+      networkId: NETWORK_ID,
+      amount: '150',
+    })
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
+    ).resolves.toMatchObject({
+      networkId: NETWORK_ID,
+      amount: '150',
+      stale: false,
+    })
+  })
+
+  it('does not reuse a cache row after the same profile ID is rebound to another network', async () => {
+    const opened = await storage()
+    const oldNetwork = 'ff'.repeat(32)
+    await opened.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      networkId: oldNetwork,
+      amount: '500',
+      spendableAmount: '500',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    })
+    const rebound = {
+      ...NODE_PROFILE,
+      network: {
+        networkId: NETWORK_ID,
+        genesisHash: NODE_PROFILE.network.genesisHash,
+      },
+    }
+
+    const result = await refreshAccount(ACCOUNT, rebound, {
+      client: client(),
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result.cache).toMatchObject({
+      networkId: NETWORK_ID,
+      amount: '150',
+    })
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, oldNetwork),
+    ).resolves.toBeUndefined()
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
+    ).resolves.toMatchObject({ networkId: NETWORK_ID, amount: '150' })
   })
 
   it('propagates BALANCE_TOO_LARGE instead of calling the node incompatible', async () => {
@@ -1151,15 +1576,17 @@ describe('balance components and paging', () => {
     ).rejects.toMatchObject({ code: 'BALANCE_TOO_LARGE' })
   })
 
-  it('writes v4 components and only spendable V1 UTXOs', async () => {
+  it('stores network identity, owned V1 outpoints, and only spendable V1 UTXOs for mixed versions', async () => {
     const opened = await storage()
     const spendable = walletEntry(100n, { index: 0 })
+    const mempoolSpent = walletEntry(50n, { index: 1, spent: true })
     const { client: fake } = pageClient([
       {
         items: [
           spendable,
-          walletEntry(50n, { index: 1, spent: true }),
-          walletEntry(30n, { index: 2, version: 2 }),
+          mempoolSpent,
+          walletEntry(30n, { index: 2, version: 3 }),
+          walletEntry(70n, { index: 3, version: 255 }),
         ],
         next_cursor: null,
       },
@@ -1172,12 +1599,13 @@ describe('balance components and paging', () => {
     })
 
     await expect(
-      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id, NETWORK_ID),
     ).resolves.toMatchObject({
-      amount: '180',
+      networkId: NETWORK_ID,
+      amount: '250',
       spendableAmount: '100',
       mempoolSpentAmount: '50',
-      unsupportedAmount: '30',
+      unsupportedAmount: '100',
       componentsKnown: true,
       utxos: [
         {
@@ -1185,6 +1613,7 @@ describe('balance components and paging', () => {
           output: { version: 1, amount: 100n },
         },
       ],
+      ownedV1Outpoints: [spendable.id, mempoolSpent.id],
     })
   })
 
@@ -1194,6 +1623,7 @@ describe('balance components and paging', () => {
         {
           accountId: ACCOUNT.id,
           nodeProfileId: NODE_PROFILE.id,
+          networkId: NETWORK_ID,
           amount: '100',
           spendableAmount: '0',
           mempoolSpentAmount: '0',

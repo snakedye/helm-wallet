@@ -37,10 +37,18 @@ const INFO = {
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 10,
-  available_supply: 1_000_000,
+  profile: 'helm-revised-pilot-v1',
+  network_id: NODE_PROFILE.network.networkId,
+  genesis_hash: NODE_PROFILE.network.genesisHash,
+  initial_supply: '1000000',
+  cumulative_work: '0',
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: '1000000',
+  outside_pool: '0',
+  historical_available_supply: '0',
   public_key: 'bb'.repeat(32),
   peers: ['peer'],
-  cummulative_difficulty: 'dd'.repeat(32),
 }
 
 function outputJson(entry: OutputEntry) {
@@ -130,7 +138,7 @@ function makeSendApp(
     selectedProfileId: NODE_PROFILE.id,
     selectedProfile: NODE_PROFILE,
     online: true,
-    nodeConnection: 'idle',
+    nodeConnection: 'ready',
     ...overrides,
   })
   return app
@@ -425,6 +433,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1235789',
       spendableAmount: '1235789',
       mempoolSpentAmount: '0',
@@ -449,6 +458,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1000000',
       spendableAmount: '1000000',
       mempoolSpentAmount: '0',
@@ -548,6 +558,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1000000',
       spendableAmount: '1000000',
       mempoolSpentAmount: '0',
@@ -574,6 +585,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '2000000',
       spendableAmount: '1000000',
       mempoolSpentAmount: '1000000',
@@ -598,6 +610,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1000000',
       spendableAmount: '1000000',
       mempoolSpentAmount: '0',
@@ -629,6 +642,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1000000',
       spendableAmount: '0',
       mempoolSpentAmount: '0',
@@ -659,6 +673,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1000000',
       spendableAmount: '1000000',
       mempoolSpentAmount: '0',
@@ -704,6 +719,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1000000',
       spendableAmount: '1000000',
       mempoolSpentAmount: '0',
@@ -748,17 +764,19 @@ describe('send form', () => {
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
   })
 
-  it('allows reads and review while the node is syncing', async () => {
+  it('blocks review while the node is syncing', async () => {
+    const user = userEvent.setup()
     stubNode([makeUtxo(1_000_000n)])
     renderSend(
       makeSendApp({ nodeConnection: 'ready', nodeSyncing: true }),
     )
 
     expect(screen.queryByText(/node requires a reindex/i)).toBeNull()
-    await prepareReview(userEvent.setup())
-    expect(
-      screen.getByRole('heading', { name: 'You send' }),
-    ).toBeInTheDocument()
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+    })
   })
 
   it('rejects the highest fee when amount plus fee exceeds the balance', async () => {
@@ -767,6 +785,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '1000000',
       spendableAmount: '1000000',
       mempoolSpentAmount: '0',
@@ -889,6 +908,7 @@ describe('send form', () => {
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
+      networkId: NODE_PROFILE.network.networkId,
       amount: '0',
       spendableAmount: '0',
       mempoolSpentAmount: '0',

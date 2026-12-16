@@ -7,18 +7,20 @@ import {
 import { MAX_U64, assertHex } from '../helm/hex'
 import { planPayment, type SenderAddress } from '../helm/payment'
 import { normalizeNodeProfile } from '../helm/profile'
-import type { NodeInfo } from '../helm/schemas'
+import type { RevisedNodeInfo } from '../helm/schemas'
 import type {
   Amount,
+  BoundNodeProfile,
   Hex32,
+  NetworkBinding,
   NodeProfile,
   Output,
   OutputEntry,
+  OutputId,
   TransactionPlan,
   UtxoPage,
   WalletOutputEntry,
 } from '../helm/types'
-import { isNodeRequiresReindex } from '../helm/errors'
 import {
   accountAddresses,
   type AccountAddressRecord,
@@ -27,11 +29,11 @@ import {
   type CacheRepository,
   type CachedBalance,
 } from '../storage/db'
-import { UtxoSweepCache } from './sweep-cache'
+import { UtxoSweepCache, type SweepCacheScope } from './sweep-cache'
 
 /** The subset of the Helm client used by the wallet workflow. */
 export interface WalletHelmClient {
-  getInfo(options?: { signal?: AbortSignal }): Promise<NodeInfo>
+  getNodeInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
   getAddressUtxos(
     address: string,
     query?: { limit?: number; cursor?: string },
@@ -40,15 +42,21 @@ export interface WalletHelmClient {
 }
 
 export type NodeConnectionState =
+  | 'ready'
+  | 'syncing'
+  | 'unbound'
+  | 'mismatch'
   | 'unreachable'
   | 'incompatible'
-  | 'quarantined'
-  | 'ready'
+
+type FailedNodeState = Exclude<NodeConnectionState, 'ready'>
 
 export type WalletWorkflowErrorCode =
   | 'NODE_UNREACHABLE'
   | 'NODE_INCOMPATIBLE'
-  | 'NODE_REQUIRES_REINDEX'
+  | 'NODE_SYNCING'
+  | 'NODE_UNBOUND'
+  | 'NODE_MISMATCH'
   | 'BALANCE_TOO_LARGE'
   | 'STORAGE_FAILURE'
   | 'PREPARATION_DISABLED'
@@ -102,6 +110,8 @@ export interface BalanceBreakdown {
   mempoolSpent: bigint
   unsupported: bigint
   spendableUtxos: OutputEntry[]
+  /** All owned V1 outpoints, including those spent in the mempool. */
+  ownedV1Outpoints: OutputId[]
 }
 
 export interface PaymentReview {
@@ -136,7 +146,7 @@ export interface PreparePaymentInput {
   recipientData?: Hex32
   amount: Amount | string
   fee?: Amount | string
-  client: Pick<WalletHelmClient, 'getAddressUtxos'>
+  client: Pick<WalletHelmClient, 'getNodeInfo' | 'getAddressUtxos'>
   cache?: CacheRepository
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
@@ -146,7 +156,7 @@ export interface PreparePaymentInput {
 }
 
 export interface RefetchPlanOptions {
-  client: Pick<WalletHelmClient, 'getAddressUtxos'>
+  client: Pick<WalletHelmClient, 'getNodeInfo' | 'getAddressUtxos'>
   cache?: CacheRepository
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
@@ -155,10 +165,11 @@ export interface RefetchPlanOptions {
 }
 
 interface UtxoFetchOptions {
-  client: Pick<WalletHelmClient, 'getAddressUtxos'>
+  client: Pick<WalletHelmClient, 'getNodeInfo' | 'getAddressUtxos'>
   accountId: string
-  nodeProfileId: string
+  nodeProfile: BoundNodeProfile
   cache?: CacheRepository
+  reconciliation?: BalanceReconciliationRepository
   epoch: number
   now: () => number
   signal?: AbortSignal
@@ -172,28 +183,55 @@ function isTransportFailure(error: unknown): boolean {
   return isHelmTransportError(error) || isHelmAbortError(error)
 }
 
-function nodeErrorMessage(
-  state: Exclude<NodeConnectionState, 'ready'>,
-): string {
-  if (state === 'unreachable') {
-    return 'The Helm node could not be reached; cached state is stale.'
+function isAbortFailure(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted === true) {
+    return true
   }
-  if (state === 'quarantined') {
-    return 'The node requires a reindex before balances can be read.'
+  if (isHelmAbortError(error)) {
+    return true
   }
-  return 'The Helm node response is incompatible; cached state is stale.'
+  return error instanceof WalletWorkflowError && isHelmAbortError(error.cause)
 }
 
-function nodeErrorCode(
-  state: Exclude<NodeConnectionState, 'ready'>,
-): WalletWorkflowErrorCode {
-  if (state === 'unreachable') {
-    return 'NODE_UNREACHABLE'
+function nodeErrorMessage(state: FailedNodeState): string {
+  switch (state) {
+    case 'unreachable':
+      return 'The Helm node could not be reached; cached state is stale.'
+    case 'unbound':
+      return "Confirm this node profile's network before continuing."
+    case 'mismatch':
+      return 'The node reports a different network than this profile; cached state is stale.'
+    case 'syncing':
+      return 'The Helm node is syncing; cached state is stale.'
+    case 'incompatible':
+      return 'The Helm node response is incompatible; cached state is stale.'
   }
-  if (state === 'quarantined') {
-    return 'NODE_REQUIRES_REINDEX'
+}
+
+function nodeErrorCode(state: FailedNodeState): WalletWorkflowErrorCode {
+  switch (state) {
+    case 'unreachable':
+      return 'NODE_UNREACHABLE'
+    case 'unbound':
+      return 'NODE_UNBOUND'
+    case 'mismatch':
+      return 'NODE_MISMATCH'
+    case 'syncing':
+      return 'NODE_SYNCING'
+    case 'incompatible':
+      return 'NODE_INCOMPATIBLE'
   }
-  return 'NODE_INCOMPATIBLE'
+}
+
+function nodeError(
+  state: FailedNodeState,
+  cause?: unknown,
+): WalletWorkflowError {
+  return new WalletWorkflowError(
+    nodeErrorMessage(state),
+    nodeErrorCode(state),
+    cause === undefined ? undefined : { cause },
+  )
 }
 
 function connectionFlags(state: NodeConnectionState): {
@@ -202,10 +240,81 @@ function connectionFlags(state: NodeConnectionState): {
   ready: boolean
 } {
   return {
-    reachable: state !== 'unreachable',
-    compatible: state === 'ready' || state === 'quarantined',
+    reachable: state !== 'unreachable' && state !== 'unbound',
+    compatible:
+      state === 'ready' || state === 'syncing' || state === 'mismatch',
     ready: state === 'ready',
   }
+}
+
+function normalizeBoundProfile(profile: NodeProfile): BoundNodeProfile {
+  let normalized: NodeProfile
+  try {
+    normalized = normalizeNodeProfile(profile)
+  } catch (error) {
+    throw new WalletWorkflowError('The node profile is invalid.', 'INVALID_PAYMENT', {
+      cause: error,
+    })
+  }
+  if (normalized.network === undefined) {
+    throw nodeError('unbound')
+  }
+  return { ...normalized, network: normalized.network }
+}
+
+function profileNetwork(profile: NodeProfile): NetworkBinding | undefined {
+  let normalized: NodeProfile
+  try {
+    normalized = normalizeNodeProfile(profile)
+  } catch (error) {
+    throw new WalletWorkflowError('The node profile is invalid.', 'INVALID_PAYMENT', {
+      cause: error,
+    })
+  }
+  return normalized.network
+}
+
+function signalOptions(signal: AbortSignal | undefined): {
+  signal?: AbortSignal
+} {
+  return signal === undefined ? {} : { signal }
+}
+
+export interface BoundNodeInfoRead {
+  profile: BoundNodeProfile
+  info: RevisedNodeInfo
+}
+
+/**
+ * Fetches fresh revised `/info` and requires it to match the profile's accepted
+ * network binding and report a nonsyncing node before financial reads proceed.
+ */
+export async function readBoundNodeInfo(
+  client: Pick<WalletHelmClient, 'getNodeInfo'>,
+  profileInput: NodeProfile,
+  options: { signal?: AbortSignal } = {},
+): Promise<BoundNodeInfoRead> {
+  const profile = normalizeBoundProfile(profileInput)
+  const network = profile.network
+  let info: RevisedNodeInfo
+  try {
+    info = await client.getNodeInfo(signalOptions(options.signal))
+  } catch (error) {
+    throw nodeError(
+      isTransportFailure(error) ? 'unreachable' : 'incompatible',
+      error,
+    )
+  }
+  if (
+    info.network_id !== network.networkId ||
+    info.genesis_hash !== network.genesisHash
+  ) {
+    throw nodeError('mismatch')
+  }
+  if (info.syncing) {
+    throw nodeError('syncing')
+  }
+  return { profile, info }
 }
 
 async function readEpoch(
@@ -235,8 +344,9 @@ async function storeStale(
   cache: CacheRepository,
   accountId: string,
   nodeProfileId: string,
+  networkId: Hex32,
 ): Promise<CachedBalance | undefined> {
-  const existing = await cache.get(accountId, nodeProfileId)
+  const existing = await cache.get(accountId, nodeProfileId, networkId)
   if (existing === undefined) {
     return undefined
   }
@@ -275,6 +385,16 @@ function isBalanceTooLargeError(
   )
 }
 
+function isNodeWorkflowError(error: WalletWorkflowError): boolean {
+  return (
+    error.code === 'NODE_UNREACHABLE' ||
+    error.code === 'NODE_INCOMPATIBLE' ||
+    error.code === 'NODE_SYNCING' ||
+    error.code === 'NODE_UNBOUND' ||
+    error.code === 'NODE_MISMATCH'
+  )
+}
+
 function toSpendableEntry(entry: WalletOutputEntry): OutputEntry {
   return {
     id: entry.id,
@@ -287,11 +407,30 @@ function toSpendableEntry(entry: WalletOutputEntry): OutputEntry {
   }
 }
 
+function sweepScopeForOptions(
+  options: ReadAccountBalanceOptions,
+): SweepCacheScope {
+  if (options.scope !== undefined) {
+    return options.scope
+  }
+  return {
+    ...(options.profileId === undefined ? {} : { profileId: options.profileId }),
+    ...(options.nodeIdentity === undefined
+      ? {}
+      : { nodeIdentity: options.nodeIdentity }),
+    ...(options.network === undefined ? {} : { network: options.network }),
+  }
+}
+
 export interface ReadAccountBalanceOptions {
   /** Shares a recent sweep within one send draft. Never used by verification. */
   sweepCache?: UtxoSweepCache
-  /** Identifies the node, so a sweep can never be shared across profiles. */
+  /** Profile/network scope; profiles or networks must never share a sweep. */
+  scope?: SweepCacheScope
+  /** Legacy scope inputs retained for direct callers. */
   nodeIdentity?: string
+  network?: NetworkBinding
+  profileId?: string
 }
 
 /**
@@ -308,14 +447,19 @@ export async function readAccountBalance(
   signal?: AbortSignal,
   options: ReadAccountBalanceOptions = {},
 ): Promise<BalanceBreakdown> {
+  const sweepCache = options.sweepCache
   const sweepKey =
-    options.sweepCache === undefined
+    sweepCache === undefined
       ? null
-      : UtxoSweepCache.keyFor(addresses, options.nodeIdentity ?? '')
-  if (options.sweepCache !== undefined && sweepKey !== null) {
-    const shared = options.sweepCache.read(sweepKey)
+      : UtxoSweepCache.keyFor(addresses, sweepScopeForOptions(options))
+  if (sweepCache !== undefined && sweepKey !== null) {
+    const shared = sweepCache.read(sweepKey)
     if (shared !== null) {
-      return { ...shared, spendableUtxos: [...shared.spendableUtxos] }
+      return {
+        ...shared,
+        spendableUtxos: [...shared.spendableUtxos],
+        ownedV1Outpoints: [...(shared.ownedV1Outpoints ?? [])],
+      }
     }
   }
 
@@ -324,6 +468,7 @@ export async function readAccountBalance(
   let mempoolSpent = 0n
   let unsupported = 0n
   const spendableUtxos: OutputEntry[] = []
+  const ownedV1Outpoints: OutputId[] = []
   const seen = new Set<string>()
 
   for (const address of addresses) {
@@ -351,11 +496,17 @@ export async function readAccountBalance(
         balance += entry.output.amount
         if (entry.output.version !== 1) {
           unsupported += entry.output.amount
-        } else if (entry.spent_in_mempool) {
-          mempoolSpent += entry.output.amount
         } else {
-          spendable += entry.output.amount
-          spendableUtxos.push(toSpendableEntry(entry))
+          ownedV1Outpoints.push({
+            tx_hash: entry.id.tx_hash,
+            index: entry.id.index,
+          })
+          if (entry.spent_in_mempool) {
+            mempoolSpent += entry.output.amount
+          } else {
+            spendable += entry.output.amount
+            spendableUtxos.push(toSpendableEntry(entry))
+          }
         }
       }
       if (page.next_cursor === null) {
@@ -378,19 +529,20 @@ export async function readAccountBalance(
     mempoolSpent,
     unsupported,
     spendableUtxos,
+    ownedV1Outpoints,
   }
-  if (options.sweepCache !== undefined && sweepKey !== null) {
+  if (sweepCache !== undefined && sweepKey !== null) {
     // The whole breakdown is cached, so a later hit reports the same Mempool-spent
     // and Unsupported components this network read just measured.
-    options.sweepCache.write(sweepKey, breakdown)
+    sweepCache.write(sweepKey, breakdown)
   }
   return breakdown
 }
 
 /**
- * Refreshes one account against a node through the AW-003 client. Any transport
- * failure leaves the previously cached amounts stale and disables preparation.
- * No direct node fetch is performed here.
+ * Refreshes one account against a bound node profile through the Helm client.
+ * Any transport or identity failure leaves only matching cached amounts stale
+ * and disables preparation. No direct node fetch is performed here.
  */
 export async function refreshAccount(
   account: Pick<AccountRecord, 'id' | 'address' | 'additionalAddresses'>,
@@ -398,25 +550,87 @@ export async function refreshAccount(
   options: RefreshAccountOptions,
 ): Promise<RefreshResult> {
   const now = options.now ?? Date.now
+  const network = profileNetwork(nodeProfile)
+  if (network === undefined) {
+    return {
+      state: 'unbound',
+      ...connectionFlags('unbound'),
+      invalidatedDuringRead: false,
+      cache: undefined,
+      error: nodeError('unbound'),
+    }
+  }
   const epoch = await readEpoch(
     options.reconciliation,
     account.id,
     nodeProfile.id,
   )
 
+  let info: RevisedNodeInfo
   try {
-    const info = await options.client.getInfo({ signal: options.signal })
-    if (info.status === 'quarantined') {
-      return await failedRefresh(
-        options,
+    info = await options.client.getNodeInfo(signalOptions(options.signal))
+  } catch (error) {
+    const state: FailedNodeState = isTransportFailure(error)
+      ? 'unreachable'
+      : 'incompatible'
+    if (isAbortFailure(error, options.signal)) {
+      const cache = await options.cache.get(
         account.id,
         nodeProfile.id,
-        'quarantined',
+        network.networkId,
       )
+      return {
+        state,
+        ...connectionFlags(state),
+        invalidatedDuringRead: false,
+        cache,
+        error: nodeError(state, error),
+      }
     }
-  } catch (error) {
-    const state = isTransportFailure(error) ? 'unreachable' : 'incompatible'
-    return await failedRefresh(options, account.id, nodeProfile.id, state, error)
+    return await failedRefresh(
+      options,
+      account.id,
+      nodeProfile.id,
+      state,
+      network.networkId,
+      error,
+    )
+  }
+  if (isAbortFailure(undefined, options.signal)) {
+    const cache = await options.cache.get(
+      account.id,
+      nodeProfile.id,
+      network.networkId,
+    )
+    return {
+      state: 'ready',
+      reachable: true,
+      compatible: true,
+      ready: false,
+      invalidatedDuringRead: true,
+      cache,
+    }
+  }
+  if (
+    info.network_id !== network.networkId ||
+    info.genesis_hash !== network.genesisHash
+  ) {
+    return await failedRefresh(
+      options,
+      account.id,
+      nodeProfile.id,
+      'mismatch',
+      network.networkId,
+    )
+  }
+  if (info.syncing) {
+    return await failedRefresh(
+      options,
+      account.id,
+      nodeProfile.id,
+      'syncing',
+      network.networkId,
+    )
   }
 
   try {
@@ -424,22 +638,64 @@ export async function refreshAccount(
       options.client,
       accountAddresses(account),
       options.signal,
-      options.sweepCache === undefined
-        ? { nodeIdentity: nodeProfile.baseUrl }
-        : {
-            sweepCache: options.sweepCache,
-            nodeIdentity: nodeProfile.baseUrl,
-          },
+      {
+        ...(options.sweepCache === undefined
+          ? {}
+          : { sweepCache: options.sweepCache }),
+        scope: {
+          profileId: nodeProfile.id,
+          baseUrl: nodeProfile.baseUrl,
+          network,
+        },
+      },
     )
-    let cache: CachedBalance = {
+    if (isAbortFailure(undefined, options.signal)) {
+      const cache = await options.cache.get(
+        account.id,
+        nodeProfile.id,
+        network.networkId,
+      )
+      return {
+        state: 'ready',
+        reachable: true,
+        compatible: true,
+        ready: false,
+        invalidatedDuringRead: true,
+        cache,
+      }
+    }
+    const invalidated = await isInvalidated(
+      options.reconciliation,
+      account.id,
+      nodeProfile.id,
+      epoch,
+    )
+    if (invalidated) {
+      const cache = await options.cache.get(
+        account.id,
+        nodeProfile.id,
+        network.networkId,
+      )
+      return {
+        state: 'ready',
+        reachable: true,
+        compatible: true,
+        ready: false,
+        invalidatedDuringRead: true,
+        cache,
+      }
+    }
+    const cache: CachedBalance = {
       accountId: account.id,
       nodeProfileId: nodeProfile.id,
+      networkId: network.networkId,
       amount: breakdown.balance.toString(),
       spendableAmount: breakdown.spendable.toString(),
       mempoolSpentAmount: breakdown.mempoolSpent.toString(),
       unsupportedAmount: breakdown.unsupported.toString(),
       componentsKnown: true,
       utxos: breakdown.spendableUtxos,
+      ownedV1Outpoints: breakdown.ownedV1Outpoints,
       fetchedAt: new Date(now()).toISOString(),
       stale: false,
       epoch,
@@ -464,47 +720,28 @@ export async function refreshAccount(
         ),
       }
     }
-    const invalidated = await isInvalidated(
-      options.reconciliation,
-      account.id,
-      nodeProfile.id,
-      epoch,
-    )
-    if (invalidated) {
-      cache = { ...cache, stale: true }
-      try {
-        await options.cache.put(cache)
-      } catch (error) {
-        return {
-          state: 'ready',
-          reachable: true,
-          compatible: true,
-          ready: false,
-          invalidatedDuringRead: true,
-          cache,
-          error: new WalletWorkflowError(
-            'The wallet could not mark the invalidated balance stale.',
-            'STORAGE_FAILURE',
-            { cause: error },
-          ),
-        }
-      }
-    }
     return {
       state: 'ready',
       reachable: true,
       compatible: true,
       ready: true,
-      invalidatedDuringRead: invalidated,
+      invalidatedDuringRead: false,
       cache,
     }
   } catch (error) {
     if (isBalanceTooLargeError(error)) {
-      const cache = await storeStale(
-        options.cache,
-        account.id,
-        nodeProfile.id,
-      )
+      const cache = isAbortFailure(error, options.signal)
+        ? await options.cache.get(
+            account.id,
+            nodeProfile.id,
+            network.networkId,
+          )
+        : await storeStale(
+            options.cache,
+            account.id,
+            nodeProfile.id,
+            network.networkId,
+          )
       return {
         state: 'ready',
         reachable: true,
@@ -515,18 +752,29 @@ export async function refreshAccount(
         error,
       }
     }
-    const state: Exclude<NodeConnectionState, 'ready'> = isNodeRequiresReindex(
-      error,
-    )
-      ? 'quarantined'
-      : isTransportFailure(error)
-        ? 'unreachable'
-        : 'incompatible'
+    const state: FailedNodeState = isTransportFailure(error)
+      ? 'unreachable'
+      : 'incompatible'
+    if (isAbortFailure(error, options.signal)) {
+      const cache = await options.cache.get(
+        account.id,
+        nodeProfile.id,
+        network.networkId,
+      )
+      return {
+        state,
+        ...connectionFlags(state),
+        invalidatedDuringRead: false,
+        cache,
+        error: nodeError(state, error),
+      }
+    }
     return await failedRefresh(
       options,
       account.id,
       nodeProfile.id,
       state,
+      network.networkId,
       error,
     )
   }
@@ -536,34 +784,44 @@ async function failedRefresh(
   options: RefreshAccountOptions,
   accountId: string,
   nodeProfileId: string,
-  state: Exclude<NodeConnectionState, 'ready'>,
+  state: FailedNodeState,
+  networkId: Hex32,
   cause?: unknown,
 ): Promise<RefreshResult> {
-  const cache = await storeStale(options.cache, accountId, nodeProfileId)
+  const cache = await storeStale(
+    options.cache,
+    accountId,
+    nodeProfileId,
+    networkId,
+  )
   return {
     state,
     ...connectionFlags(state),
     invalidatedDuringRead: false,
     cache,
-    error: new WalletWorkflowError(
-      nodeErrorMessage(state),
-      nodeErrorCode(state),
-      cause === undefined ? undefined : { cause },
-    ),
+    error: nodeError(state, cause),
   }
 }
 
-/** Cached data permits preparation only after a successful ready refresh. */
+/**
+ * Cached data permits preparation only after a successful ready refresh. The
+ * row must carry a network binding, and any supplied expected network must match.
+ */
 export function isPreparationEnabled(
   cache: CachedBalance | undefined,
   epoch: number,
+  networkId?: Hex32,
 ): boolean {
-  return (
-    cache !== undefined &&
-    cache.stale === false &&
-    cache.componentsKnown === true &&
-    cache.epoch === epoch
-  )
+  if (
+    cache === undefined ||
+    cache.stale !== false ||
+    cache.componentsKnown !== true ||
+    cache.epoch !== epoch ||
+    cache.networkId === undefined
+  ) {
+    return false
+  }
+  return networkId === undefined || cache.networkId === networkId
 }
 
 function normalizeAmount(value: Amount | string): Amount {
@@ -619,51 +877,76 @@ async function fetchFreshUtxos(
 ): Promise<OutputEntry[]> {
   let breakdown: BalanceBreakdown
   try {
+    await readBoundNodeInfo(options.client, options.nodeProfile, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    })
+    if (isAbortFailure(undefined, options.signal)) {
+      throw nodeError('unreachable')
+    }
     breakdown = await readAccountBalance(
       options.client,
       addresses,
       options.signal,
-      options.sweepCache === undefined
-        ? {}
-        : {
-            sweepCache: options.sweepCache,
-            nodeIdentity: options.nodeProfileId,
-          },
+      {
+        ...(options.sweepCache === undefined
+          ? {}
+          : { sweepCache: options.sweepCache }),
+        scope: {
+          profileId: options.nodeProfile.id,
+          baseUrl: options.nodeProfile.baseUrl,
+          network: options.nodeProfile.network,
+        },
+      },
     )
   } catch (error) {
-    if (options.cache !== undefined && !isHelmAbortError(error)) {
+    if (options.cache !== undefined && !isAbortFailure(error, options.signal)) {
       await storeStale(
         options.cache,
         options.accountId,
-        options.nodeProfileId,
+        options.nodeProfile.id,
+        options.nodeProfile.network.networkId,
       )
     }
-    const state: Exclude<NodeConnectionState, 'ready'> = isNodeRequiresReindex(
-      error,
-    )
-      ? 'quarantined'
-      : isTransportFailure(error)
-        ? 'unreachable'
-        : 'incompatible'
     if (isBalanceTooLargeError(error)) {
       throw error
     }
-    throw new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
-      cause: error,
-    })
+    if (error instanceof WalletWorkflowError && isNodeWorkflowError(error)) {
+      throw error
+    }
+    const state: FailedNodeState = isTransportFailure(error)
+      ? 'unreachable'
+      : 'incompatible'
+    throw nodeError(state, error)
   }
-
+  if (isAbortFailure(undefined, options.signal)) {
+    throw nodeError('unreachable')
+  }
+  if (
+    await isInvalidated(
+      options.reconciliation,
+      options.accountId,
+      options.nodeProfile.id,
+      options.epoch,
+    )
+  ) {
+    throw new WalletWorkflowError(
+      'The balance changed while node data was loading. Review the payment again.',
+      'BALANCE_INVALIDATED',
+    )
+  }
   if (options.cache !== undefined) {
     try {
       const next: CachedBalance = {
         accountId: options.accountId,
-        nodeProfileId: options.nodeProfileId,
+        nodeProfileId: options.nodeProfile.id,
+        networkId: options.nodeProfile.network.networkId,
         amount: breakdown.balance.toString(),
         spendableAmount: breakdown.spendable.toString(),
         mempoolSpentAmount: breakdown.mempoolSpent.toString(),
         unsupportedAmount: breakdown.unsupported.toString(),
         componentsKnown: true,
         utxos: breakdown.spendableUtxos,
+        ownedV1Outpoints: breakdown.ownedV1Outpoints,
         fetchedAt: new Date(options.now()).toISOString(),
         stale: false,
         epoch: options.epoch,
@@ -704,20 +987,20 @@ function reviewOf(
 }
 
 /**
- * Fetches fresh UTXOs and builds the reviewable payment plan. A stale cache
- * from a failed refresh blocks preparation until the node is refreshed.
+ * Fetches fresh bound UTXOs and builds the reviewable payment plan. A stale
+ * cache from a failed refresh blocks preparation until the node is refreshed.
  */
 export async function preparePayment(
   input: PreparePaymentInput,
 ): Promise<PreparedPayment> {
   const now = input.now ?? Date.now
-  let nodeProfile: NodeProfile
+  let nodeProfile: BoundNodeProfile
   let senderAddress: Hex32
   let recipient: Hex32
   let recipientData: Hex32
   let addresses: AccountAddressRecord[]
   try {
-    nodeProfile = normalizeNodeProfile(input.nodeProfile)
+    const normalized = normalizeNodeProfile(input.nodeProfile)
     senderAddress = assertHex(input.account.address, 32, 'sender address')
     recipient = assertHex(input.recipient, 32, 'recipient')
     recipientData =
@@ -725,7 +1008,14 @@ export async function preparePayment(
         ? ZERO_ADDRESS_DATA
         : assertHex(input.recipientData, 32, 'recipient data')
     addresses = accountAddresses(input.account)
+    if (normalized.network === undefined) {
+      throw nodeError('unbound')
+    }
+    nodeProfile = { ...normalized, network: normalized.network }
   } catch (error) {
+    if (error instanceof WalletWorkflowError) {
+      throw error
+    }
     throw new WalletWorkflowError(
       'The account, node profile, or recipient is invalid.',
       'INVALID_PAYMENT',
@@ -742,10 +1032,15 @@ export async function preparePayment(
     input.account.id,
     nodeProfile.id,
   )
+  const networkId = nodeProfile.network.networkId
 
   if (input.cache !== undefined) {
-    const cached = await input.cache.get(input.account.id, nodeProfile.id)
-    if (cached !== undefined && !isPreparationEnabled(cached, epoch)) {
+    const cached = await input.cache.get(
+      input.account.id,
+      nodeProfile.id,
+      networkId,
+    )
+    if (cached !== undefined && !isPreparationEnabled(cached, epoch, networkId)) {
       throw new WalletWorkflowError(
         'Refresh the node before preparing another payment.',
         'PREPARATION_DISABLED',
@@ -759,8 +1054,9 @@ export async function preparePayment(
     {
       client: input.client,
       accountId: input.account.id,
-      nodeProfileId: nodeProfile.id,
+      nodeProfile,
       cache: input.cache,
+      reconciliation: input.reconciliation,
       epoch,
       now,
       signal: input.signal,
@@ -768,22 +1064,6 @@ export async function preparePayment(
     },
     addresses,
   )
-  if (
-    await isInvalidated(
-      input.reconciliation,
-      input.account.id,
-      nodeProfile.id,
-      epoch,
-    )
-  ) {
-    if (input.cache !== undefined) {
-      await storeStale(input.cache, input.account.id, nodeProfile.id)
-    }
-    throw new WalletWorkflowError(
-      'The balance changed while node data was loading. Review the payment again.',
-      'BALANCE_INVALIDATED',
-    )
-  }
 
   let plan: TransactionPlan
   try {
@@ -818,8 +1098,8 @@ export async function preparePayment(
 }
 
 /**
- * Refetches UTXOs before signing and replans the same payment. Any change to
- * the selected inputs produces a different fingerprint and invalidates review.
+ * Refetches bound UTXOs before signing and replans the same payment. Any change
+ * to the selected inputs produces a different fingerprint and invalidates review.
  */
 export async function refetchAndVerifyPlan(
   prepared: PreparedPayment,
@@ -827,7 +1107,7 @@ export async function refetchAndVerifyPlan(
 ): Promise<PreparedPayment> {
   const now = options.now ?? Date.now
   const { plan } = prepared
-  let nextProfile = plan.nodeProfile
+  let nextProfile: BoundNodeProfile = plan.nodeProfile
   if (options.currentProfile !== undefined) {
     let current: NodeProfile
     try {
@@ -869,30 +1149,15 @@ export async function refetchAndVerifyPlan(
     {
       client: options.client,
       accountId: plan.accountId,
-      nodeProfileId: plan.nodeProfile.id,
+      nodeProfile: nextProfile,
       cache: options.cache,
+      reconciliation: options.reconciliation,
       epoch,
       now,
       signal: options.signal,
     },
     prepared.senderAddresses,
   )
-  if (
-    await isInvalidated(
-      options.reconciliation,
-      plan.accountId,
-      plan.nodeProfile.id,
-      epoch,
-    )
-  ) {
-    if (options.cache !== undefined) {
-      await storeStale(options.cache, plan.accountId, plan.nodeProfile.id)
-    }
-    throw new WalletWorkflowError(
-      'The balance changed while node data was loading. Review the payment again.',
-      'BALANCE_INVALIDATED',
-    )
-  }
 
   let nextPlan: TransactionPlan
   try {
@@ -952,4 +1217,7 @@ export async function refetchFingerprint(
 
 // Keep the concrete client type in the public surface without requiring an
 // import at call sites that only accept the narrow workflow interface.
-export type HelmClientLike = Pick<HelmClient, 'getInfo' | 'getAddressUtxos'>
+export type HelmClientLike = Pick<
+  HelmClient,
+  'getNodeInfo' | 'getAddressUtxos'
+>

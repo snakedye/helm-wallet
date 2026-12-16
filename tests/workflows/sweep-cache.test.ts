@@ -4,14 +4,31 @@ import {
   DEFAULT_SWEEP_TTL_MS,
   UtxoSweepCache,
   type SweepBreakdown,
+  type SweepCacheScope,
 } from '../../src/lib/workflows/sweep-cache'
 import { readAccountBalance } from '../../src/lib/workflows/wallet'
-import type { OutputEntry, WalletOutputEntry } from '../../src/lib/helm/types'
+import type {
+  OutputEntry,
+  OutputId,
+  WalletOutputEntry,
+} from '../../src/lib/helm/types'
+import { NODE_PROFILE } from './fixtures'
 
 const ADDRESSES = [
   { address: 'aa'.repeat(32), data: '00'.repeat(32) },
   { address: 'bb'.repeat(32), data: '01'.repeat(32) },
 ]
+
+const NETWORK_A = { ...NODE_PROFILE.network }
+const NETWORK_B = {
+  ...NODE_PROFILE.network,
+  networkId: 'ff'.repeat(32),
+}
+const NODE_SCOPE: SweepCacheScope = {
+  profileId: NODE_PROFILE.id,
+  baseUrl: NODE_PROFILE.baseUrl,
+  network: NETWORK_A,
+}
 
 function entry(
   index: number,
@@ -36,6 +53,7 @@ function breakdown(utxos: OutputEntry[]): SweepBreakdown {
     mempoolSpent: 0n,
     unsupported: 0n,
     spendableUtxos: utxos,
+    ownedV1Outpoints: utxos.map((utxo) => utxo.id),
   }
 }
 
@@ -53,6 +71,29 @@ function utxoClient(utxos: (address: string) => OutputEntry[]) {
     page(utxos(address).map(listed)),
   )
   return { getAddressUtxos }
+}
+
+function walletEntry(
+  address: { address: string; data: string },
+  index: number,
+  txByte: string,
+  amount: bigint,
+  overrides: {
+    version?: number
+    spent?: boolean
+  } = {},
+): WalletOutputEntry {
+  return {
+    id: { tx_hash: txByte.repeat(32), index },
+    output: {
+      version: overrides.version ?? 1,
+      amount,
+      data: address.data,
+      commitment: address.address,
+    },
+    spent_in_mempool: overrides.spent ?? false,
+    pending: false,
+  }
 }
 
 describe('UtxoSweepCache', () => {
@@ -77,6 +118,42 @@ describe('UtxoSweepCache', () => {
     expect(cache.read(second)).toBe(null)
     // The same addresses on a different node must never share a sweep.
     expect(cache.read(otherNode)).toBe(null)
+  })
+
+  it('includes profile, node, network binding, and ownership in keys', () => {
+    const key = UtxoSweepCache.keyFor(ADDRESSES, NODE_SCOPE)
+    const same = UtxoSweepCache.keyFor(
+      ADDRESSES,
+      { ...NODE_SCOPE, network: { ...NETWORK_A } },
+    )
+    const otherNetwork = UtxoSweepCache.keyFor(ADDRESSES, {
+      ...NODE_SCOPE,
+      network: NETWORK_B,
+    })
+    const otherProfile = UtxoSweepCache.keyFor(ADDRESSES, {
+      ...NODE_SCOPE,
+      profileId: 'another-profile',
+    })
+    const otherNode = UtxoSweepCache.keyFor(ADDRESSES, {
+      ...NODE_SCOPE,
+      baseUrl: 'http://127.0.0.1:4444',
+    })
+    const otherOwnership = UtxoSweepCache.keyFor(
+      [{ ...ADDRESSES[0]!, data: 'ff'.repeat(32) }, ADDRESSES[1]!],
+      NODE_SCOPE,
+    )
+
+    expect(key).toBe(same)
+    expect(key).not.toBe(otherNetwork)
+    expect(key).not.toBe(otherProfile)
+    expect(key).not.toBe(otherNode)
+    expect(key).not.toBe(otherOwnership)
+  })
+
+  it('includes an explicitly passed network binding for string identities', () => {
+    expect(UtxoSweepCache.keyFor(ADDRESSES, 'node-a', NETWORK_A)).not.toBe(
+      UtxoSweepCache.keyFor(ADDRESSES, 'node-a', NETWORK_B),
+    )
   })
 
   it('drops everything on clear', () => {
@@ -106,13 +183,100 @@ describe('readAccountBalance sweep sharing', () => {
 
     expect(first.spendable).toBe(second.spendable)
     expect(first.spendableUtxos).toHaveLength(2)
+    expect(second.ownedV1Outpoints).toEqual(first.ownedV1Outpoints)
     // Two addresses but only one sweep: the second read never hit the network.
     expect(client.getAddressUtxos).toHaveBeenCalledTimes(ADDRESSES.length)
   })
 
+  it('records owned V1 outpoints including mempool-spent and excludes higher versions', async () => {
+    const cache = new UtxoSweepCache({ ttlMs: 10_000 })
+    const items = [
+      walletEntry(ADDRESSES[0]!, 0, '11', 100n),
+      walletEntry(ADDRESSES[0]!, 1, '12', 40n, { spent: true }),
+      walletEntry(ADDRESSES[0]!, 2, '13', 300n, { version: 3 }),
+      walletEntry(ADDRESSES[0]!, 3, '14', 500n, { version: 255 }),
+      walletEntry(ADDRESSES[1]!, 0, '21', 20n),
+      walletEntry(ADDRESSES[1]!, 1, '22', 10n, { spent: true }),
+    ]
+    const client = {
+      getAddressUtxos: vi.fn(async (address: string) =>
+        page(items.filter((_item, index) =>
+          address === ADDRESSES[0]!.address ? index < 4 : index >= 4,
+        )),
+      ),
+    }
+    const expectedOwned: OutputId[] = [
+      { tx_hash: '11'.repeat(32), index: 0 },
+      { tx_hash: '12'.repeat(32), index: 1 },
+      { tx_hash: '21'.repeat(32), index: 0 },
+      { tx_hash: '22'.repeat(32), index: 1 },
+    ]
+
+    const first = await readAccountBalance(client, ADDRESSES, undefined, {
+      sweepCache: cache,
+      scope: NODE_SCOPE,
+    })
+    const second = await readAccountBalance(client, ADDRESSES, undefined, {
+      sweepCache: cache,
+      scope: NODE_SCOPE,
+    })
+
+    expect(first).toMatchObject({
+      balance: 970n,
+      spendable: 120n,
+      mempoolSpent: 50n,
+      unsupported: 800n,
+    })
+    expect(first.spendableUtxos.map((utxo) => utxo.id)).toEqual([
+      { tx_hash: '11'.repeat(32), index: 0 },
+      { tx_hash: '21'.repeat(32), index: 0 },
+    ])
+    expect(first.ownedV1Outpoints).toEqual(expectedOwned)
+    expect(second.ownedV1Outpoints).toEqual(expectedOwned)
+    expect(client.getAddressUtxos).toHaveBeenCalledTimes(ADDRESSES.length)
+  })
+
+  it('does not share a sweep across network bindings or profiles', async () => {
+    const cache = new UtxoSweepCache({ ttlMs: 10_000 })
+    const client = utxoClient((address) => [
+      entry(
+        0,
+        address,
+        ADDRESSES.find((item) => item.address === address)?.data ??
+          '00'.repeat(32),
+      ),
+    ])
+    const otherNetworkScope: SweepCacheScope = {
+      ...NODE_SCOPE,
+      profileId: 'node-2',
+      network: NETWORK_B,
+    }
+
+    await readAccountBalance(client, ADDRESSES, undefined, {
+      sweepCache: cache,
+      scope: NODE_SCOPE,
+    })
+    await readAccountBalance(client, ADDRESSES, undefined, {
+      sweepCache: cache,
+      scope: NODE_SCOPE,
+    })
+    expect(client.getAddressUtxos).toHaveBeenCalledTimes(ADDRESSES.length)
+
+    await readAccountBalance(client, ADDRESSES, undefined, {
+      sweepCache: cache,
+      scope: otherNetworkScope,
+    })
+    expect(client.getAddressUtxos).toHaveBeenCalledTimes(ADDRESSES.length * 2)
+  })
+
   it('reads the node whenever no cache is passed', async () => {
     const client = utxoClient((address) => [
-      entry(0, address, ADDRESSES.find((item) => item.address === address)?.data ?? '00'.repeat(32)),
+      entry(
+        0,
+        address,
+        ADDRESSES.find((item) => item.address === address)?.data ??
+          '00'.repeat(32),
+      ),
     ])
     await readAccountBalance(client, ADDRESSES)
     await readAccountBalance(client, ADDRESSES)
@@ -122,7 +286,12 @@ describe('readAccountBalance sweep sharing', () => {
   it('never reuses a sweep after clear', async () => {
     const cache = new UtxoSweepCache({ ttlMs: 10_000 })
     const client = utxoClient((address) => [
-      entry(0, address, ADDRESSES.find((item) => item.address === address)?.data ?? '00'.repeat(32)),
+      entry(
+        0,
+        address,
+        ADDRESSES.find((item) => item.address === address)?.data ??
+          '00'.repeat(32),
+      ),
     ])
     await readAccountBalance(client, ADDRESSES, undefined, { sweepCache: cache })
     cache.clear()
