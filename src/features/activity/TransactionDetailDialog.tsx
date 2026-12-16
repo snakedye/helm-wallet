@@ -11,8 +11,20 @@ import {
   ZERO_ADDRESS_DATA,
   formatPaymentAddress,
 } from '../../lib/helm/address'
+import { HelmClient } from '../../lib/helm/client'
+import { isHelmAbortError, isHelmHttpError } from '../../lib/helm/errors'
+import { assertWireHex } from '../../lib/helm/hex'
+import type { Hex32, NodeProfile } from '../../lib/helm/types'
 import { copyAddress } from '../receive/copyAddress'
-import { STATUS_CLASS, STATUS_TEXT, isPending } from './status'
+import {
+  LEGACY_NETWORK_LABEL,
+  STATUS_CLASS,
+  STATUS_TEXT,
+  canonicalNetworkId,
+  isLegacyActivityRecord,
+  isPending,
+  resolveOriginatingBoundProfile,
+} from './status'
 import type { WalletActivityItem } from './useWalletActivity'
 
 function DetailRow({
@@ -66,6 +78,104 @@ function HashValue({ value }: { value: string }) {
   )
 }
 
+interface SettlementTarget {
+  baseUrl: string
+  txHash: Hex32
+}
+
+interface SettlementContext {
+  revised: boolean
+  scope: string
+  guardKey: string
+  target: SettlementTarget | null
+}
+
+type SettlementState =
+  | { status: 'idle'; requestKey: string; scope: string }
+  | { status: 'loading'; requestKey: string; scope: string }
+  | {
+      status: 'canonical'
+      requestKey: string
+      scope: string
+      confirmations: bigint
+      creditedWork: bigint
+    }
+  | {
+      status: 'unavailable'
+      requestKey: string
+      scope: string
+      reason: 'noncanonical' | 'conflict' | 'missing' | 'failed'
+    }
+
+function canonicalTransactionHash(value: unknown): Hex32 | undefined {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  try {
+    return assertWireHex(value, 32, 'transaction hash')
+  } catch {
+    return undefined
+  }
+}
+
+function settlementContextFor(
+  item: WalletActivityItem | null,
+  profiles: readonly NodeProfile[],
+): SettlementContext {
+  if (item === null || item.kind === 'mempool') {
+    return { revised: false, scope: '', guardKey: '', target: null }
+  }
+  if (item.kind === 'sent') {
+    const record = item.record
+    if (isLegacyActivityRecord(record)) {
+      return { revised: false, scope: '', guardKey: '', target: null }
+    }
+    const txHash = canonicalTransactionHash(record.transactionHash)
+    const profile = resolveOriginatingBoundProfile(
+      record.nodeProfileId,
+      record.networkId,
+      profiles,
+    )
+    const profileScope =
+      profile === undefined
+        ? ''
+        : `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
+    const scope = `sent|${record.nodeProfileId}|${record.networkId ?? ''}|${txHash ?? ''}|${profileScope}`
+    return {
+      revised: true,
+      scope,
+      guardKey: `${scope}|${record.status}`,
+      target:
+        profile !== undefined && txHash !== undefined
+          ? { baseUrl: profile.baseUrl, txHash }
+          : null,
+    }
+  }
+  if (item.legacy || canonicalNetworkId(item.networkId) === undefined) {
+    return { revised: false, scope: '', guardKey: '', target: null }
+  }
+  const txHash = canonicalTransactionHash(item.txHash)
+  const profile = resolveOriginatingBoundProfile(
+    item.nodeProfileId,
+    item.networkId,
+    profiles,
+  )
+  const profileScope =
+    profile === undefined
+      ? ''
+      : `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
+  const scope = `received|${item.nodeProfileId ?? ''}|${item.networkId ?? ''}|${txHash ?? ''}|${profileScope}`
+  return {
+    revised: true,
+    scope,
+    guardKey: `${scope}|${item.current ? 'current' : 'spent'}|${item.outputIndex}`,
+    target:
+      profile !== undefined && txHash !== undefined
+        ? { baseUrl: profile.baseUrl, txHash }
+        : null,
+  }
+}
+
 /**
  * Full record for one activity row. Lists the transaction fields the wallet
  * knows locally without sending the reader through the Activity list.
@@ -83,6 +193,137 @@ export function TransactionDetailDialog({
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const open = item !== null
+  const openKey = item === null ? null : `${item.kind}|${item.id}`
+  const settlementContext = settlementContextFor(item, app.profiles)
+  const settlementTargetRef = useRef<SettlementTarget | null>(null)
+  const settlementScopeRef = useRef('')
+  const settlementGuardRef = useRef('')
+  settlementTargetRef.current = settlementContext.target
+  settlementScopeRef.current = settlementContext.scope
+  settlementGuardRef.current = settlementContext.guardKey
+
+  const [settlement, setSettlement] = useState<SettlementState>({
+    status: 'idle',
+    requestKey: '',
+    scope: '',
+  })
+  const activeSettlementRef = useRef<{
+    token: number
+    guardKey: string
+    controller: AbortController
+  } | null>(null)
+  const settlementTokenRef = useRef(0)
+
+  useEffect(() => {
+    if (openKey === null) {
+      setSettlement({ status: 'idle', requestKey: '', scope: '' })
+      return
+    }
+    const requestKey = openKey
+    const target = settlementTargetRef.current
+    const scope = settlementScopeRef.current
+    const guardKey = settlementGuardRef.current
+    const token = ++settlementTokenRef.current
+    const controller = new AbortController()
+
+    if (target === null) {
+      setSettlement({
+        status: 'unavailable',
+        requestKey,
+        scope,
+        reason: 'missing',
+      })
+      return () => {
+        controller.abort()
+      }
+    }
+
+    activeSettlementRef.current = { token, guardKey, controller }
+    setSettlement({ status: 'loading', requestKey, scope })
+    let cancelled = false
+    void Promise.resolve().then(async () => {
+      if (cancelled || activeSettlementRef.current?.token !== token) {
+        return
+      }
+      try {
+        const client = new HelmClient({ nodeUrl: target.baseUrl })
+        const result = await client.getTransactionSettlement(target.txHash, {
+          signal: controller.signal,
+        })
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          activeSettlementRef.current?.token !== token ||
+          settlementGuardRef.current !== guardKey
+        ) {
+          return
+        }
+        activeSettlementRef.current = null
+        if (result.canonical) {
+          setSettlement({
+            status: 'canonical',
+            requestKey,
+            scope,
+            confirmations: result.confirmations,
+            creditedWork: result.credited_work,
+          })
+        } else {
+          setSettlement({
+            status: 'unavailable',
+            requestKey,
+            scope,
+            reason: 'noncanonical',
+          })
+        }
+      } catch (error) {
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          activeSettlementRef.current?.token !== token ||
+          settlementGuardRef.current !== guardKey ||
+          isHelmAbortError(error)
+        ) {
+          return
+        }
+        activeSettlementRef.current = null
+        setSettlement({
+          status: 'unavailable',
+          requestKey,
+          scope,
+          reason:
+            isHelmHttpError(error) && error.status === 404
+              ? 'missing'
+              : 'failed',
+        })
+      }
+    })
+
+    return () => {
+      cancelled = true
+      controller.abort()
+      if (activeSettlementRef.current?.token === token) {
+        activeSettlementRef.current = null
+      }
+    }
+  }, [openKey])
+
+  useEffect(() => {
+    if (openKey === null) {
+      return
+    }
+    const active = activeSettlementRef.current
+    if (active === null || active.guardKey === settlementContext.guardKey) {
+      return
+    }
+    active.controller.abort()
+    activeSettlementRef.current = null
+    setSettlement({
+      status: 'unavailable',
+      requestKey: openKey,
+      scope: settlementContext.scope,
+      reason: 'conflict',
+    })
+  }, [openKey, settlementContext.guardKey, settlementContext.scope])
 
   useEffect(() => {
     if (!open) {
@@ -125,9 +366,19 @@ export function TransactionDetailDialog({
   const sentRecord = item.kind === 'sent' ? item.record : null
   const received = item.kind === 'received' ? item : null
   const sent = sentRecord !== null || mempool?.direction === 'sent'
+  const legacy =
+    received !== null
+      ? received.legacy || canonicalNetworkId(received.networkId) === undefined
+      : sentRecord !== null
+        ? isLegacyActivityRecord(sentRecord)
+        : false
   const status = sentRecord === null ? null : sentRecord.status
   const accountId = sentRecord?.accountId ?? mempool?.accountId ?? null
-  const profileId = sentRecord?.nodeProfileId ?? mempool?.nodeProfileId ?? null
+  const profileId =
+    sentRecord?.nodeProfileId ??
+    received?.nodeProfileId ??
+    mempool?.nodeProfileId ??
+    null
   const account =
     accountId === null
       ? null
@@ -163,6 +414,25 @@ export function TransactionDetailDialog({
           })
         : ''
   const observedAt = mempool?.at ?? received?.at ?? ''
+  const currentSettlement =
+    settlementContext.revised
+      ? settlement.requestKey === openKey
+        ? settlement.scope === settlementContext.scope
+          ? settlement
+          : ({
+              status: 'unavailable',
+              requestKey: openKey ?? '',
+              scope: settlementContext.scope,
+              reason: 'conflict',
+            } as const)
+        : ({
+            status: 'loading',
+            requestKey: openKey ?? '',
+            scope: settlementContext.scope,
+          } as const)
+      : null
+  const canonicalSettlement =
+    currentSettlement?.status === 'canonical' ? currentSettlement : null
 
   return createPortal(
     <div
@@ -226,7 +496,7 @@ export function TransactionDetailDialog({
           </div>
         </div>
 
-        <div className="mt-3 text-[13px]">
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
           {mempool !== null || (status !== null && isPending(status)) ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[12px] font-semibold text-warning">
               <span
@@ -237,8 +507,8 @@ export function TransactionDetailDialog({
             </span>
           ) : status === null ? (
             <span className="text-muted">
-              {received?.legacy === true
-                ? 'Legacy network'
+              {legacy
+                ? LEGACY_NETWORK_LABEL
                 : received?.current === true
                   ? 'In balance'
                   : 'Spent'}
@@ -246,6 +516,14 @@ export function TransactionDetailDialog({
           ) : (
             <span className={STATUS_CLASS[status]}>{STATUS_TEXT[status]}</span>
           )}
+          {legacy && sentRecord !== null ? (
+            <>
+              <span aria-hidden="true" className="text-muted">
+                ·
+              </span>
+              <span className="text-muted">{LEGACY_NETWORK_LABEL}</span>
+            </>
+          ) : null}
         </div>
 
         <dl className="mt-4 border-t border-line">
@@ -313,7 +591,8 @@ export function TransactionDetailDialog({
                   <DetailRow label="Last updated">
                     {formatExactTime(sentRecord.updatedAt)}
                   </DetailRow>
-                  {sentRecord.status === 'confirmed' ? (
+                  {sentRecord.status === 'confirmed' &&
+                  canonicalSettlement === null ? (
                     <DetailRow label="Confirmations">
                       <span className="tabular-nums">
                         {sentRecord.confirmations}
@@ -328,6 +607,30 @@ export function TransactionDetailDialog({
               {formatExactTime(observedAt)}
             </DetailRow>
           )}
+          {settlementContext.revised && currentSettlement !== null ? (
+            <>
+              {canonicalSettlement === null ? null : (
+                <DetailRow label="Confirmations">
+                  <span className="tabular-nums">
+                    {canonicalSettlement.confirmations.toString()}
+                  </span>
+                </DetailRow>
+              )}
+              <DetailRow label="Credited work">
+                {canonicalSettlement !== null ? (
+                  <span className="font-mono text-[12px] leading-5 break-all tabular-nums">
+                    {canonicalSettlement.creditedWork.toString()}
+                  </span>
+                ) : currentSettlement.status === 'unavailable' ? (
+                  <span className="text-muted">Unavailable</span>
+                ) : (
+                  <span role="status" className="text-muted">
+                    Checking settlement…
+                  </span>
+                )}
+              </DetailRow>
+            </>
+          ) : null}
           {app.advancedMode && profileId !== null ? (
             <DetailRow label="Node">
               {profile?.name ?? profileId}

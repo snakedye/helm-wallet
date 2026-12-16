@@ -10,6 +10,10 @@ import { formatExactTime, useNow } from '../../app/time'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityRecord } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
+import {
+  LEGACY_NETWORK_LABEL,
+  isLegacyActivityRecord,
+} from '../activity/status'
 import { TransactionDetailDialog } from '../activity/TransactionDetailDialog'
 import { useWalletActivity } from '../activity/useWalletActivity'
 import type { WalletActivityItem } from '../activity/useWalletActivity'
@@ -70,6 +74,8 @@ function ActivityRow({
   const mempool = item.kind === 'mempool'
   const sent = item.kind === 'sent' || (mempool && item.direction === 'sent')
   const status = item.kind === 'sent' ? statusLabel(item.record) : null
+  const legacySent =
+    item.kind === 'sent' && isLegacyActivityRecord(item.record)
   const pending = mempool || (sent && status?.tone === 'pending')
   const amount = item.kind === 'sent' ? item.record.amount : item.amount
   const address =
@@ -116,6 +122,12 @@ function ActivityRow({
               </span>
             )}
             <span aria-hidden="true">·</span>
+            {legacySent ? (
+              <>
+                <span className="text-muted">{LEGACY_NETWORK_LABEL}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            ) : null}
             {pending ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 py-0.5 text-[12px] font-semibold text-warning">
                 <span aria-hidden="true" className="size-1 rounded-full bg-current" />
@@ -136,7 +148,7 @@ function ActivityRow({
             ) : (
               <span className="text-muted">
                 {item.kind === 'received' && item.legacy
-                  ? 'Legacy network'
+                  ? LEGACY_NETWORK_LABEL
                   : item.kind === 'received' && item.current
                     ? 'In balance'
                     : item.kind === 'received'
@@ -207,6 +219,18 @@ export function HomeView() {
   useEffect(() => {
     refreshRef.current = balance.refresh
   }, [balance.refresh])
+
+  useEffect(() => {
+    if (detail === null) {
+      return
+    }
+    const current = walletActivity.items.find(
+      (item) => item.id === detail.id,
+    )
+    if (current !== undefined && current !== detail) {
+      setDetail(current)
+    }
+  }, [detail, walletActivity.items])
 
   useEffect(() => {
     if (services === null || vaultStatus?.locked === true) {
@@ -376,9 +400,11 @@ export function HomeView() {
       : 'accent'
   const errorMessage = !online
     ? 'You’re offline. Showing the last known balance.'
-    : serviceIssue
+    : nodeConnection === 'unreachable'
       ? "Can't reach the wallet service."
-      : balance.error
+      : nodeConnection === 'incompatible'
+        ? 'The wallet service sent an unexpected response.'
+        : balance.error
 
   async function copyOwnAddress(): Promise<void> {
     try {
@@ -420,17 +446,29 @@ export function HomeView() {
         </div>
       ) : null}
 
-      {nodeConnection === 'quarantined' ? (
+      {nodeConnection === 'mismatch' ? (
         <div className="rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
-          <p className="font-medium">The node needs a reindex</p>
+          <p className="font-medium">Network mismatch</p>
           <p className="mt-0.5">
-            Balances are stale and sending is blocked until the node finishes a
-            manual reindex. Your keys and vault are unaffected.
+            This node reports a different network than this profile expects.
+            Balances and sending are blocked until you reconnect to the expected
+            network or choose a matching profile in Settings.
           </p>
         </div>
-      ) : nodeSyncing ? (
+      ) : nodeConnection === 'unbound' ||
+        (selectedProfile !== null &&
+          selectedProfile.network === undefined) ? (
+        <div className="rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+          <p className="font-medium">Network not confirmed</p>
+          <p className="mt-0.5">
+            This profile&rsquo;s network is not confirmed. Go to Settings and
+            choose Confirm network before reading balances or sending.
+          </p>
+        </div>
+      ) : nodeConnection === 'syncing' || nodeSyncing ? (
         <div className="rounded-[10px] border border-line bg-surface px-3.5 py-3 text-[13px] leading-5 text-muted">
-          The node is syncing. Balances may lag until it reaches the chain tip.
+          The node is syncing. Balances may lag until it reaches the chain tip,
+          and sending is paused until sync finishes.
         </div>
       ) : null}
 

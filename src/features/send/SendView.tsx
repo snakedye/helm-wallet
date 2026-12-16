@@ -48,6 +48,32 @@ function FieldError({
   )
 }
 
+function BlockedNotice({
+  message,
+  showSettings,
+  className,
+}: {
+  message: string
+  showSettings: boolean
+  className?: string
+}) {
+  return (
+    <InlineNotice tone="warning" className={className}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span>{message}</span>
+        {showSettings ? (
+          <a
+            href="#/settings"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-[8px] px-1 text-[13px] font-semibold text-warning underline underline-offset-2 hover:text-ink"
+          >
+            Settings
+          </a>
+        ) : null}
+      </div>
+    </InlineNotice>
+  )
+}
+
 export function SendView() {
   const app = useApp()
   const recipients = useRecipients(app)
@@ -59,12 +85,15 @@ export function SendView() {
     selectedProfile,
     online,
     nodeConnection,
+    nodeSyncing,
     vaultStatus,
     unit,
+    checkConnection,
   } = app
   const recipientRef = useRef<HTMLInputElement>(null)
   const amountRef = useRef<HTMLInputElement>(null)
   const feeRef = useRef<HTMLInputElement>(null)
+  const idleCheckRef = useRef<string | null>(null)
   const [focusAfterReset, setFocusAfterReset] = useState(0)
   const [scanOpen, setScanOpen] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
@@ -128,6 +157,38 @@ export function SendView() {
     return () => window.clearTimeout(timer)
   }, [draft.balance.fetchedAt, draft.balance.freshness])
 
+  // Opening Send directly, or returning after selecting or confirming a
+  // profile, can leave the connection in its initial idle state. Start the
+  // normal provider connection check once so the view cannot stay stuck on
+  // "Checking the connection" until a manual refresh.
+  useEffect(() => {
+    if (
+      selectedAccount === null ||
+      selectedProfile === null ||
+      !online ||
+      vaultStatus?.locked === true ||
+      nodeConnection !== 'idle'
+    ) {
+      if (nodeConnection !== 'idle') {
+        idleCheckRef.current = null
+      }
+      return
+    }
+    const key = `${selectedProfile.id}|${selectedProfile.baseUrl}|${selectedProfile.network?.networkId ?? ''}|${selectedProfile.network?.genesisHash ?? ''}`
+    if (idleCheckRef.current === key) {
+      return
+    }
+    idleCheckRef.current = key
+    void checkConnection(selectedProfile)
+  }, [
+    checkConnection,
+    nodeConnection,
+    online,
+    selectedAccount,
+    selectedProfile,
+    vaultStatus?.locked,
+  ])
+
   if (selectedAccount === null) {
     return (
       <div className="py-6">
@@ -190,6 +251,18 @@ export function SendView() {
     )
   }
 
+  const settingsConnection =
+    nodeSyncing ||
+    selectedProfile.network === undefined ||
+    nodeConnection === 'idle' ||
+    nodeConnection === 'unbound' ||
+    nodeConnection === 'mismatch' ||
+    nodeConnection === 'syncing' ||
+    nodeConnection === 'checking' ||
+    nodeConnection === 'unreachable' ||
+    nodeConnection === 'incompatible'
+  const showSettingsLink = online && settingsConnection
+
   if (draft.prepared !== null) {
     return (
       <PaymentReview
@@ -203,10 +276,10 @@ export function SendView() {
         actions={
           <>
             {draft.blockedReason === null ? null : (
-              <p className="flex gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
-                <Icon name="alert" size={15} className="mt-0.5" />
-                {draft.blockedReason}
-              </p>
+              <BlockedNotice
+                message={draft.blockedReason}
+                showSettings={showSettingsLink}
+              />
             )}
             {submission.error === null ? null : (
               <p
@@ -219,6 +292,9 @@ export function SendView() {
             <button
               type="button"
               onClick={() => {
+                if (draft.blockedReason !== null) {
+                  return
+                }
                 void submission.submit(draft.prepared!)
               }}
               disabled={submission.submitting || draft.blockedReason !== null}
@@ -246,10 +322,10 @@ export function SendView() {
 
   const available = draft.balance.spendableAmount
   const maxAmount = draft.maxAmount
-  const nodeBlocked =
-    nodeConnection === 'unreachable' ||
-    nodeConnection === 'incompatible' ||
-    nodeConnection === 'quarantined'
+  const connectionBlocked =
+    nodeConnection !== 'ready' ||
+    nodeSyncing === true ||
+    selectedProfile.network === undefined
   const stale = draft.balance.freshness === 'stale'
   const selectedFeeTier =
     draft.feeTiers[draft.feeTierIndex] ?? null
@@ -268,13 +344,13 @@ export function SendView() {
       : `${selectedFeeTier.label}, ${formatAmount(selectedFeeTier.micro, unit)} ${amountUnitSymbol(unit)} at ${selectedFeeTier.rate} per vB`
   const showBlockedNotice =
     draft.blockedReason !== null &&
-    !stale &&
-    !(
-      online &&
-      !nodeBlocked &&
-      nodeConnection !== 'checking' &&
-      draft.balance.freshness === 'loading'
-    )
+    (connectionBlocked ||
+      (!stale &&
+        !(
+          online &&
+          !connectionBlocked &&
+          draft.balance.freshness === 'loading'
+        )))
 
   function chooseRecipient(value: string): void {
     draft.setRecipient(value)
@@ -315,9 +391,11 @@ export function SendView() {
         noValidate
       >
         {showBlockedNotice ? (
-          <InlineNotice tone="warning" className="notice-in">
-            <span>{draft.blockedReason}</span>
-          </InlineNotice>
+          <BlockedNotice
+            message={draft.blockedReason!}
+            showSettings={showSettingsLink}
+            className="notice-in"
+          />
         ) : null}
 
         {draft.error === null ? null : (

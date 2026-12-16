@@ -11,7 +11,13 @@ import { Button } from '../../app/ui'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityStatus } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
-import { STATUS_CLASS, STATUS_TEXT, isPending } from './status'
+import {
+  LEGACY_NETWORK_LABEL,
+  STATUS_CLASS,
+  STATUS_TEXT,
+  isLegacyActivityRecord,
+  isPending,
+} from './status'
 import { TransactionDetailDialog } from './TransactionDetailDialog'
 import { useWalletActivity } from './useWalletActivity'
 import type { WalletActivityItem } from './useWalletActivity'
@@ -57,6 +63,18 @@ export function ActivityView() {
   useEffect(() => {
     activityRetryRef.current = walletActivity.retry
   }, [walletActivity.retry])
+
+  useEffect(() => {
+    if (detail === null) {
+      return
+    }
+    const current = walletActivity.items.find(
+      (item) => item.id === detail.id,
+    )
+    if (current !== undefined && current !== detail) {
+      setDetail(current)
+    }
+  }, [detail, walletActivity.items])
 
   useEffect(() => {
     const sent = walletActivity.items.filter(
@@ -260,7 +278,7 @@ export function ActivityView() {
                           <span aria-hidden="true">·</span>
                           <span className="text-muted">
                             {item.legacy
-                              ? 'Legacy network'
+                              ? LEGACY_NETWORK_LABEL
                               : item.current
                                 ? 'In balance'
                                 : 'Spent'}
@@ -329,6 +347,7 @@ export function ActivityView() {
               }
 
               const record = item.record
+              const legacySent = isLegacyActivityRecord(record)
               const reorgWarning = reorgWarningIds.includes(record.id)
               return (
                 <li key={item.id} className="border-b border-line py-4">
@@ -366,6 +385,14 @@ export function ActivityView() {
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
                         <RelativeTime value={record.createdAt} now={now} />
                         <span aria-hidden="true">·</span>
+                        {legacySent ? (
+                          <>
+                            <span className="text-muted">
+                              {LEGACY_NETWORK_LABEL}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        ) : null}
                         {isPending(record.status) ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 py-0.5 text-[12px] font-semibold text-warning">
                             <span

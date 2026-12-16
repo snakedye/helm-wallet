@@ -50,9 +50,11 @@ const PRIMARY_TABS: readonly ViewId[] = [
 const CONNECTION_FAILURE: Partial<
   Record<AppContextValue['nodeConnection'], string>
 > = {
-  quarantined: 'The node needs a reindex',
+  syncing: 'The node is syncing',
+  unbound: 'Network not confirmed in Settings',
+  mismatch: 'Network mismatch: the node reports a different network',
   unreachable: "Can't reach the wallet service",
-  incompatible: 'The wallet service is unavailable',
+  incompatible: 'The wallet service is unavailable or incompatible',
 }
 
 function connectionFailureLabel(
@@ -520,7 +522,11 @@ function ShellBody({ app }: { app: AppContextValue }) {
               <HeaderRefresh
                 view={effectiveView}
                 online={app.online}
-                connection={app.nodeConnection}
+                connection={
+                  app.nodeConnection === 'ready' && app.nodeSyncing
+                    ? 'syncing'
+                    : app.nodeConnection
+                }
               />
             ) : null}
             {unlocked ? (

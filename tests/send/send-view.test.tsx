@@ -501,7 +501,7 @@ describe('send form', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('selects the suggested fee and shows Fee and Total in review', async () => {
+  it('selects the suggested fee and shows Fee, Total, and the network label in review', async () => {
     const user = userEvent.setup()
     stubNode([makeUtxo(1_000_000n)])
     const app = makeSendApp()
@@ -513,6 +513,8 @@ describe('send form', () => {
     expect(screen.getAllByText('0.0003').length).toBeGreaterThan(0)
     expect(screen.getAllByText('0.4003').length).toBeGreaterThan(0)
     expect(screen.getAllByText('To').length).toBeGreaterThan(0)
+    expect(screen.getByText('Network')).toBeInTheDocument()
+    expect(screen.getByText(NODE_PROFILE.networkLabel)).toBeInTheDocument()
     expect(screen.getByText(/can.t be undone/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
     expect(screen.getByText('Signed on this device')).toBeInTheDocument()
@@ -754,15 +756,54 @@ describe('send form', () => {
     ).toHaveAccessibleName('0.00 helm')
   })
 
-  it('blocks sending and explains a quarantined node', async () => {
-    stubNode([makeUtxo(1_000_000n)])
-    renderSend(makeSendApp({ nodeConnection: 'quarantined' }))
+  it.each([
+    [
+      'unbound',
+      { nodeConnection: 'unbound' as const },
+      /confirm this profile.s network/i,
+    ],
+    [
+      'mismatch',
+      { nodeConnection: 'mismatch' as const },
+      /different network than this profile expects/i,
+    ],
+    [
+      'syncing',
+      { nodeConnection: 'syncing' as const, nodeSyncing: true },
+      /node is syncing/i,
+    ],
+    [
+      'checking',
+      { nodeConnection: 'checking' as const },
+      /checking the connection/i,
+    ],
+    [
+      'unreachable',
+      { nodeConnection: 'unreachable' as const },
+      /can.t reach the wallet service/i,
+    ],
+    [
+      'incompatible',
+      { nodeConnection: 'incompatible' as const },
+      /unexpected response/i,
+    ],
+  ])(
+    'blocks sending, explains %s, and links to Settings',
+    async (_state, overrides, reason) => {
+      stubNode([makeUtxo(1_000_000n)])
+      renderSend(makeSendApp(overrides))
 
-    expect(
-      await screen.findByText(/wallet service is updating/i),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
-  })
+      expect(await screen.findByText(reason)).toBeInTheDocument()
+      expect(
+        screen.getByRole('link', { name: 'Settings' }),
+      ).toHaveAttribute('href', '#/settings')
+      expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+      expect(screen.queryByText(/quarantine|reindex/i)).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /retry/i }),
+      ).not.toBeInTheDocument()
+    },
+  )
 
   it('blocks review while the node is syncing', async () => {
     const user = userEvent.setup()
@@ -771,12 +812,155 @@ describe('send form', () => {
       makeSendApp({ nodeConnection: 'ready', nodeSyncing: true }),
     )
 
+    expect(
+      await screen.findByText(/node is syncing/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '#/settings',
+    )
     expect(screen.queryByText(/node requires a reindex/i)).toBeNull()
     await user.type(screen.getByLabelText('To'), RECIPIENT)
     await user.type(screen.getByLabelText('Amount'), '0.4')
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
     })
+  })
+
+  it('starts a connection check when Send loads with an idle connection', async () => {
+    const checkConnection = vi.fn(async () => undefined)
+    stubNode([makeUtxo(1_000_000n)])
+    renderSend(
+      makeSendApp({
+        nodeConnection: 'idle',
+        nodeSyncing: false,
+        checkConnection,
+      }),
+    )
+
+    await waitFor(() =>
+      expect(checkConnection).toHaveBeenCalledTimes(1),
+    )
+    expect(checkConnection).toHaveBeenCalledWith(NODE_PROFILE)
+    expect(
+      screen.getByText(/checking the connection/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '#/settings',
+    )
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+  })
+
+  it('checks a newly selected profile when Send returns to idle after a profile change', async () => {
+    const firstCheck = vi.fn(async () => undefined)
+    const secondCheck = vi.fn(async () => undefined)
+    stubNode([makeUtxo(1_000_000n)])
+    const app = makeSendApp({
+      nodeConnection: 'ready',
+      checkConnection: firstCheck,
+    })
+    const view = renderSend(app)
+    expect(firstCheck).not.toHaveBeenCalled()
+
+    const nextProfile = {
+      ...NODE_PROFILE,
+      id: 'node-next',
+      name: 'Next node',
+      baseUrl: 'http://127.0.0.1:4444',
+      dedicated: false,
+    }
+    view.rerender(
+      <AppContextHarness
+        value={{
+          ...app,
+          profiles: [nextProfile],
+          selectedProfileId: nextProfile.id,
+          selectedProfile: nextProfile,
+          nodeConnection: 'idle',
+          checkConnection: secondCheck,
+        }}
+      >
+        <SendView />
+      </AppContextHarness>,
+    )
+
+    await waitFor(() => expect(secondCheck).toHaveBeenCalledTimes(1))
+    expect(secondCheck).toHaveBeenCalledWith(nextProfile)
+    expect(firstCheck).not.toHaveBeenCalled()
+  })
+
+  it('keeps the typed draft across a temporary connection block', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
+    const app = makeSendApp()
+    const view = renderSend(app)
+
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await waitForSuggestedFee()
+
+    view.rerender(
+      <AppContextHarness value={{ ...app, nodeConnection: 'mismatch' }}>
+        <SendView />
+      </AppContextHarness>,
+    )
+    expect(screen.getByLabelText('To')).toHaveValue(RECIPIENT)
+    expect(screen.getByLabelText('Amount')).toHaveValue('0.4')
+    expect(
+      await screen.findByText(/different network than this profile expects/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+
+    view.rerender(
+      <AppContextHarness value={app}>
+        <SendView />
+      </AppContextHarness>,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled(),
+    )
+    expect(screen.getByLabelText('To')).toHaveValue(RECIPIENT)
+    expect(screen.getByLabelText('Amount')).toHaveValue('0.4')
+  })
+
+  it('keeps a prepared review across a connection block and blocks Send', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
+    const app = makeSendApp()
+    const view = renderSend(app)
+    await prepareReview(user)
+
+    view.rerender(
+      <AppContextHarness
+        value={{ ...app, nodeConnection: 'unbound' }}
+      >
+        <SendView />
+      </AppContextHarness>,
+    )
+    expect(
+      screen.getByRole('heading', { name: 'You send' }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/confirm this profile.s network/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '#/settings',
+    )
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+
+    view.rerender(
+      <AppContextHarness value={app}>
+        <SendView />
+      </AppContextHarness>,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled(),
+    )
+    expect(
+      screen.getByRole('heading', { name: 'You send' }),
+    ).toBeInTheDocument()
   })
 
   it('rejects the highest fee when amount plus fee exceeds the balance', async () => {

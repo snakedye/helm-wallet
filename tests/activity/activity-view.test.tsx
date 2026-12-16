@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -5,7 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue, MempoolReader } from '../../src/app/appContext'
 import { ActivityView } from '../../src/features/activity/ActivityView'
-import type { LegacyIncomingObservationMap } from '../../src/features/activity/useWalletActivity'
+import { TransactionDetailDialog } from '../../src/features/activity/TransactionDetailDialog'
+import type {
+  LegacyIncomingObservationMap,
+  WalletActivityItem,
+} from '../../src/features/activity/useWalletActivity'
 import type { MempoolEntry } from '../../src/lib/helm/types'
 import {
   INCOMING_ACTIVITY_KEY,
@@ -81,6 +86,8 @@ function renderActivity(app: AppContextValue) {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('activity view list window', () => {
@@ -746,5 +753,608 @@ describe('incoming activity', () => {
     expect(within(dialog).getByText('Legacy network')).toBeInTheDocument()
     expect(within(dialog).queryByText('In balance')).not.toBeInTheDocument()
     expect(within(dialog).queryByText('Spent')).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByText(/credited work|settlement/i),
+    ).not.toBeInTheDocument()
+  })
+})
+
+const REVISED_TX = 'bb'.repeat(32)
+const CREDITED_WORK =
+  '123456789012345678901234567890123456789012345678901234567890'
+
+function revisedRecord(
+  overrides: Partial<ActivityRecord> = {},
+): ActivityRecord {
+  return activityRecord({
+    networkId: NODE_PROFILE.network.networkId,
+    transactionHash: REVISED_TX,
+    ...overrides,
+  })
+}
+
+function revisedItem(record: ActivityRecord): WalletActivityItem {
+  return {
+    kind: 'sent',
+    id: `sent|${record.id}`,
+    at: record.createdAt,
+    record,
+  }
+}
+
+function settlementResponse(
+  txHash: string,
+  overrides: Record<string, unknown> = {},
+): Response {
+  return new Response(
+    JSON.stringify({
+      tx_hash: txHash,
+      canonical: true,
+      block_hash: 'dd'.repeat(32),
+      confirmations: 5,
+      credited_work: CREDITED_WORK,
+      included_height: 12,
+      ...overrides,
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )
+}
+
+function settlementFetch(
+  txHash: string,
+  responder: () => Response | Promise<Response>,
+  expectedBaseUrl: string = NODE_PROFILE.baseUrl,
+) {
+  const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input)).toBe(
+      `/api/helm/transactions/${txHash}/settlement`,
+    )
+    expect(init?.method).toBe('GET')
+    expect(new Headers(init?.headers ?? {}).get('X-Helm-Node-URL')).toBe(
+      expectedBaseUrl,
+    )
+    return responder()
+  })
+  vi.stubGlobal('fetch', handler)
+  return handler
+}
+
+describe('legacy activity labeling', () => {
+  it('labels a legacy sent record and leaves its details without live settlement controls', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const record = activityRecord({ networkId: undefined })
+
+    renderActivity(makeActivityApp([record]))
+
+    expect(await screen.findByText('Legacy network')).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText('Legacy network')).toBeInTheDocument()
+    expect(
+      within(dialog).queryByText(/credited work|settlement/i),
+    ).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('transaction detail settlement', () => {
+  it('requests canonical settlement once on open and shows exact credited work with confirmations', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    renderActivity(makeActivityApp([record]))
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
+    expect(within(dialog).getByText('Confirmations')).toBeInTheDocument()
+    expect(within(dialog).getByText('5')).toBeInTheDocument()
+    expect(within(dialog).getByText('Credited work')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('requests settlement once under StrictMode', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    const app = makeActivityApp([record])
+    render(
+      <StrictMode>
+        <AppContextHarness value={app}>
+          <ActivityView />
+        </AppContextHarness>
+      </StrictMode>,
+    )
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    expect(
+      await within(
+        screen.getByRole('dialog', { name: 'Transaction details' }),
+      ).findByText(CREDITED_WORK),
+    ).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows settlement checking while the request is pending', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    let release!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    settlementFetch(REVISED_TX, () => pending)
+    renderActivity(makeActivityApp([record]))
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(await within(dialog).findByText(/checking/i)).toBeInTheDocument()
+    release(settlementResponse(REVISED_TX))
+    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
+  })
+
+  it('shows credited work from settlement for a revised incoming observation', async () => {
+    const user = userEvent.setup()
+    const txHash = '55'.repeat(32)
+    const fetchMock = settlementFetch(txHash, () =>
+      settlementResponse(txHash, {
+        confirmations: 7,
+        credited_work: CREDITED_WORK,
+      }),
+    )
+    renderActivity(
+      makeIncomingApp({ balances: [incomingBalance(5_000_000n)] }),
+    )
+
+    await user.click(
+      await screen.findByRole('link', { name: /Received into/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
+    expect(within(dialog).getByText('7')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('requests settlement once under StrictMode when mounted open', async () => {
+    const record = revisedRecord()
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    const app = makeAppContext({
+      profiles: [NODE_PROFILE],
+      selectedProfileId: NODE_PROFILE.id,
+      selectedProfile: NODE_PROFILE,
+    }).app
+    render(
+      <StrictMode>
+        <AppContextHarness value={app}>
+          <TransactionDetailDialog
+            item={revisedItem(record)}
+            onClose={vi.fn()}
+          />
+        </AppContextHarness>
+      </StrictMode>,
+    )
+
+    expect(
+      await within(
+        screen.getByRole('dialog', { name: 'Transaction details' }),
+      ).findByText(CREDITED_WORK),
+    ).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves credited work unavailable without requesting when the originating profile is unbound', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const record = revisedRecord()
+    const unbound = { ...NODE_PROFILE, network: undefined }
+    renderActivity(
+      makeActivityApp([record], {
+        profiles: [unbound],
+        selectedProfileId: unbound.id,
+        selectedProfile: unbound,
+      }),
+    )
+
+    await userEvent.setup().click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('targets the originating bound profile rather than the selected profile', async () => {
+    const user = userEvent.setup()
+    const originating = {
+      ...NODE_PROFILE,
+      id: 'node-origin',
+      name: 'Origin node',
+      baseUrl: 'http://127.0.0.1:4444',
+      dedicated: false,
+    }
+    const selected = {
+      ...NODE_PROFILE,
+      id: 'node-selected',
+      name: 'Selected node',
+      baseUrl: 'http://127.0.0.1:5555',
+      dedicated: false,
+    }
+    const record = revisedRecord({ nodeProfileId: originating.id })
+    const fetchMock = settlementFetch(
+      REVISED_TX,
+      () => settlementResponse(REVISED_TX),
+      originating.baseUrl,
+    )
+    renderActivity(
+      makeActivityApp([record], {
+        profiles: [originating, selected],
+        selectedProfileId: selected.id,
+        selectedProfile: selected,
+      }),
+    )
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [
+      'deleted',
+      (record: ActivityRecord) => ({
+        profiles: [{ ...NODE_PROFILE, id: 'node-other' }],
+        selectedProfileId: 'node-other',
+        selectedProfile: { ...NODE_PROFILE, id: 'node-other' },
+        record,
+      }),
+    ],
+    [
+      'rebound',
+      (record: ActivityRecord) => {
+        const rebound = {
+          ...NODE_PROFILE,
+          id: record.nodeProfileId,
+          network: {
+            networkId: 'cc'.repeat(32),
+            genesisHash: NODE_PROFILE.network.genesisHash,
+          },
+        }
+        return {
+          profiles: [rebound],
+          selectedProfileId: rebound.id,
+          selectedProfile: rebound,
+          record,
+        }
+      },
+    ] as const,
+  ])(
+    'requests nothing when the originating profile is %s',
+    async (_name, buildCase) => {
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      const record = revisedRecord({ nodeProfileId: 'node-origin' })
+      const testCase = buildCase(record)
+      renderActivity(
+        makeActivityApp([testCase.record], {
+          profiles: testCase.profiles,
+          selectedProfileId: testCase.selectedProfileId,
+          selectedProfile: testCase.selectedProfile,
+        }),
+      )
+
+      await userEvent.setup().click(
+        await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+      )
+      const dialog = screen.getByRole('dialog', {
+        name: 'Transaction details',
+      })
+      expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps displayed canonical settlement when lifecycle confirmations advance', async () => {
+    const record = revisedRecord({ status: 'confirmed', confirmations: '2' })
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    const app = makeAppContext({
+      profiles: [NODE_PROFILE],
+      selectedProfileId: NODE_PROFILE.id,
+      selectedProfile: NODE_PROFILE,
+    }).app
+    const onClose = vi.fn()
+    const view = render(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
+
+    view.rerender(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog
+          item={revisedItem(
+            revisedRecord({
+              status: 'confirmed',
+              confirmations: '6',
+              updatedAt: '2026-12-02T12:00:00.000Z',
+            }),
+          )}
+          onClose={onClose}
+        />
+      </AppContextHarness>,
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText(CREDITED_WORK)).toBeInTheDocument()
+    expect(within(dialog).getByText('5')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Unavailable')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps displayed canonical settlement when an unrelated profile version changes', async () => {
+    const record = revisedRecord({ status: 'confirmed', confirmations: '2' })
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    const app = makeAppContext({
+      profiles: [NODE_PROFILE],
+      selectedProfileId: NODE_PROFILE.id,
+      selectedProfile: NODE_PROFILE,
+    }).app
+    const onClose = vi.fn()
+    const view = render(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
+
+    view.rerender(
+      <AppContextHarness value={{ ...app, profileVersion: 7 }}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText(CREDITED_WORK)).toBeInTheDocument()
+    expect(within(dialog).queryByText('Unavailable')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [
+      'pending',
+      () =>
+        settlementResponse(REVISED_TX, {
+          canonical: false,
+          block_hash: null,
+          included_height: null,
+          confirmations: 0,
+          credited_work: '0',
+        }),
+      /unavailable/i,
+    ],
+    [
+      'orphaned',
+      () =>
+        settlementResponse(REVISED_TX, {
+          canonical: false,
+          block_hash: 'ee'.repeat(32),
+          included_height: 4,
+          confirmations: 0,
+          credited_work: '0',
+        }),
+      /unavailable/i,
+    ],
+    [
+      'missing',
+      () =>
+        new Response(
+          JSON.stringify({
+            code: 'transaction_not_found',
+            message: 'transaction_not_found',
+            details: null,
+            request_id: '',
+          }),
+          { status: 404, headers: { 'content-type': 'application/json' } },
+        ),
+      /unavailable/i,
+    ],
+    [
+      'failed',
+      () => new Response('settlement exploded', { status: 500 }),
+      /unavailable/i,
+    ],
+  ])(
+    'leaves credited work unavailable for a %s settlement',
+    async (_name, responder, expected) => {
+      const user = userEvent.setup()
+      const record = revisedRecord()
+      settlementFetch(REVISED_TX, responder)
+      renderActivity(makeActivityApp([record]))
+
+      await user.click(
+        await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+      )
+      const dialog = screen.getByRole('dialog', {
+        name: 'Transaction details',
+      })
+      expect(within(dialog).getByText('Credited work')).toBeInTheDocument()
+      expect(await within(dialog).findByText(expected)).toBeInTheDocument()
+      expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+      expect(
+        within(dialog).queryByText(/settlement exploded|transaction_not_found/),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  it('cancels and ignores a settlement reply after the dialog closes', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    let release!: (response: Response) => void
+    let signal: AbortSignal | null | undefined
+    const handler = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) => {
+        signal = init?.signal
+        return new Promise<Response>((resolve) => {
+          release = resolve
+        })
+      },
+    )
+    vi.stubGlobal('fetch', handler)
+    renderActivity(makeActivityApp([record]))
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+    await user.click(
+      screen.getByRole('button', { name: 'Close transaction details' }),
+    )
+    expect(signal?.aborted).toBe(true)
+    release(settlementResponse(REVISED_TX))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(
+      screen.queryByRole('dialog', { name: 'Transaction details' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('ignores a settlement reply after the originating profile scope changes', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    let release!: (response: Response) => void
+    let signal: AbortSignal | null | undefined
+    const handler = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) => {
+        signal = init?.signal
+        return new Promise<Response>((resolve) => {
+          release = resolve
+        })
+      },
+    )
+    vi.stubGlobal('fetch', handler)
+    const app = makeActivityApp([record])
+    const view = renderActivity(app)
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+    const changedProfile = {
+      ...NODE_PROFILE,
+      baseUrl: 'http://127.0.0.1:4444',
+    }
+    view.rerender(
+      <AppContextHarness
+        value={{
+          ...app,
+          profiles: [changedProfile],
+          selectedProfile: changedProfile,
+        }}
+      >
+        <ActivityView />
+      </AppContextHarness>,
+    )
+    await waitFor(() => expect(signal?.aborted).toBe(true))
+    release(settlementResponse(REVISED_TX))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores an old settlement reply after a conflicting status update', async () => {
+    const record = revisedRecord({ status: 'submitted' })
+    let release!: (response: Response) => void
+    let signal: AbortSignal | null | undefined
+    const handler = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) => {
+        signal = init?.signal
+        return new Promise<Response>((resolve) => {
+          release = resolve
+        })
+      },
+    )
+    vi.stubGlobal('fetch', handler)
+    const app = makeAppContext({
+      profiles: [NODE_PROFILE],
+      selectedProfileId: NODE_PROFILE.id,
+      selectedProfile: NODE_PROFILE,
+    }).app
+    const onClose = vi.fn()
+    const view = render(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+
+    view.rerender(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog
+          item={revisedItem(
+            revisedRecord({
+              status: 'orphaned',
+              confirmations: '0',
+              updatedAt: '2026-12-02T12:00:00.000Z',
+            }),
+          )}
+          onClose={onClose}
+        />
+      </AppContextHarness>,
+    )
+    await waitFor(() => expect(signal?.aborted).toBe(true))
+    release(settlementResponse(REVISED_TX))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
+    expect(handler).toHaveBeenCalledTimes(1)
   })
 })
