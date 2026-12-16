@@ -188,6 +188,7 @@ export function TransactionDetailDialog({
   onClose: () => void
 }) {
   const app = useApp()
+  const panelRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
@@ -334,9 +335,48 @@ export function TransactionDetailDialog({
         ? document.activeElement
         : null
     const timer = window.setTimeout(() => closeRef.current?.focus(), 0)
+    const focusable = (): HTMLElement[] => {
+      const panel = panelRef.current
+      if (panel === null) {
+        return []
+      }
+      return Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      )
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') {
+        return
+      }
+      const items = focusable()
+      const panel = panelRef.current
+      if (items.length === 0 || panel === null) {
+        event.preventDefault()
+        panel?.focus()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      const activeIndex =
+        active instanceof HTMLElement ? items.indexOf(active) : -1
+      const outside = activeIndex === -1
+      if (event.shiftKey) {
+        if (outside || activeIndex === 0) {
+          event.preventDefault()
+          last?.focus()
+        }
+        return
+      }
+      if (outside || activeIndex === items.length - 1) {
+        event.preventDefault()
+        first?.focus()
       }
     }
     document.addEventListener('keydown', onKey)
@@ -445,9 +485,11 @@ export function TransactionDetailDialog({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="transaction-detail-title"
+        tabIndex={-1}
         className="pop-in max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[18px] border border-line bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:max-h-[calc(100dvh-2rem)] sm:rounded-[16px] sm:pb-5"
       >
         <div className="flex items-start justify-between gap-3">

@@ -126,6 +126,54 @@ describe('dialog keyboard behavior', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('moves focus into the first or last control when the panel itself is focused', async () => {
+    const user = userEvent.setup()
+    const { app } = makeAppContext()
+    const item: WalletActivityItem = {
+      kind: 'sent',
+      id: 'sent|legacy-panel-focus',
+      at: '2026-12-01T10:00:00.000Z',
+      record: {
+        id: 'legacy-panel-focus',
+        planFingerprint: 'aa'.repeat(32),
+        transactionHash: 'bb'.repeat(32),
+        accountId: 'account-1',
+        nodeProfileId: 'node-1',
+        recipient: 'cc'.repeat(32),
+        amount: '400',
+        fee: '0',
+        status: 'submitted',
+        confirmations: '0',
+        createdAt: '2026-12-01T10:00:00.000Z',
+        updatedAt: '2026-12-01T10:00:00.000Z',
+      },
+    }
+    render(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog item={item} onClose={vi.fn()} />
+      </AppContextHarness>,
+    )
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(dialog).toHaveAttribute('tabindex', '-1')
+    dialog.focus()
+    expect(dialog).toHaveFocus()
+
+    await user.tab()
+    expect(
+      screen.getByRole('button', { name: 'Close transaction details' }),
+    ).toHaveFocus()
+
+    dialog.focus()
+    expect(dialog).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(
+      screen.getByRole('button', { name: 'Copy hash' }),
+    ).toHaveFocus()
+  })
+
   it('wraps a long credited work value with break-all', async () => {
     const work = (1n << 300n).toString()
     expect(work.length).toBeGreaterThan(64)

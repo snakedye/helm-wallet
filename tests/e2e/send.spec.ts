@@ -279,6 +279,15 @@ test('invalidates a review when the connection profile is switched', async ({
   await page.getByLabel('Node URL').fill(STUB_URL)
   await page.getByLabel('Network label', { exact: true }).fill('helm-e2e-2')
   await page.getByRole('button', { name: 'Add profile' }).click()
+  await expect(
+    page.getByRole('group', { name: 'Review network' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Confirm and save' }).click()
+  await expect(
+    page.locator('li').filter({ hasText: 'Second node' }).getByText(
+      'Network confirmed',
+    ),
+  ).toBeVisible()
 
   await navLink(page, 'Send').click()
   await expect(
@@ -288,6 +297,84 @@ test('invalidates a review when the connection profile is switched', async ({
     page.getByRole('heading', { name: 'You send' }),
   ).toHaveCount(0)
 })
+
+test('shows settlement credited work through confirmation and a status reorg', async ({
+  page,
+  request,
+}) => {
+  await createAndUnlock(page)
+  await preparePayment(page, '0.25')
+  await confirmPayment(page)
+  await expect(
+    page.getByRole('heading', { name: 'Payment sent' }),
+  ).toBeVisible()
+  expect((await getStubState(request)).transactionPosts).toBe(1)
+
+  await navLink(page, 'Activity').click()
+  await expect(
+    page.getByRole('heading', { name: 'Activity', level: 1 }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
+  const pendingRow = page.getByRole('link', { name: /To cccccc…cccccc/ })
+  await expect(pendingRow).toContainText('Pending')
+  await pendingRow.focus()
+  await page.keyboard.press('Enter')
+
+  const dialog = page.getByRole('dialog', { name: 'Transaction details' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('Credited work')).toBeVisible()
+  await expect(dialog.getByText('Unavailable')).toBeVisible()
+  await expect
+    .poll(async () => (await getStubState(request)).settlementRequests)
+    .toBe(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(pendingRow).toBeFocused()
+
+  await setConfirmations(request, 2)
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
+  await expect(page.getByText('Confirmed', { exact: true })).toBeVisible()
+  await expect(page.getByText(/2 confirmations/)).toBeVisible()
+  await pendingRow.click()
+  const canonicalDialog = page.getByRole('dialog', {
+    name: 'Transaction details',
+  })
+  await expect(canonicalDialog).toBeVisible()
+  const { creditedWork } = await getStubState(request)
+  await expect(canonicalDialog.getByText(creditedWork)).toBeVisible()
+  await expect(
+    canonicalDialog
+      .locator('dt', { hasText: 'Confirmations' })
+      .locator('..')
+      .locator('dd'),
+  ).toHaveText('2')
+  await expect
+    .poll(async () => (await getStubState(request)).settlementRequests)
+    .toBe(2)
+  await page.keyboard.press('Escape')
+  await expect(canonicalDialog).toHaveCount(0)
+
+  await setStubMode(request, 'orphaned')
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
+  await expect(page.getByText('Orphaned', { exact: true })).toBeVisible()
+  await expect(
+    page.getByText(/This payment is not on the canonical chain/),
+  ).toBeVisible()
+  await pendingRow.click()
+  const reorgDialog = page.getByRole('dialog', {
+    name: 'Transaction details',
+  })
+  await expect(reorgDialog).toBeVisible()
+  await expect(reorgDialog.getByText('Credited work')).toBeVisible()
+  await expect(reorgDialog.getByText('Unavailable')).toBeVisible()
+  await expect(
+    reorgDialog.getByText(/This payment is not on the canonical chain/),
+  ).toBeVisible()
+  await expect
+    .poll(async () => (await getStubState(request)).settlementRequests)
+    .toBe(3)
+})
+
 
 test('requires the vault password before signing after a lock', async ({
   page,
