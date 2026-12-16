@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
 import type { SettingsRepository } from '../../src/lib/storage/db'
+import type { NodeProfile } from '../../src/lib/helm/types'
 import {
   DEDICATED_PROFILE_ID,
   NODE_PROFILES_KEY,
   SELECTED_PROFILE_KEY,
   dedicatedProfileFromConfig,
+  deleteCustomProfile,
   loadCustomProfiles,
   loadSelectedProfileId,
+  networkBindingFromInfo,
+  networkBindingsEqual,
   newProfileId,
+  saveCustomProfile,
   saveCustomProfiles,
   saveSelectedProfileId,
 } from '../../src/features/settings/profileStore'
@@ -33,7 +38,16 @@ function fakeSettings(): SettingsRepository {
   }
 }
 
-const CUSTOM = {
+const PILOT_NETWORK =
+  '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
+const PILOT_GENESIS =
+  'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
+const PILOT_BINDING = {
+  networkId: PILOT_NETWORK,
+  genesisHash: PILOT_GENESIS,
+}
+
+const CUSTOM: NodeProfile = {
   id: 'custom-1',
   name: 'My Node',
   baseUrl: 'http://127.0.0.1:3333',
@@ -58,13 +72,36 @@ describe('node profile storage', () => {
       baseUrl: 'http://helm-node:3333',
       networkLabel: 'helm-testnet',
       dedicated: true,
+      network: PILOT_BINDING,
     })
+  })
+
+  it('extracts and compares network bindings from /info', () => {
+    expect(
+      networkBindingFromInfo({
+        network_id: PILOT_NETWORK,
+        genesis_hash: PILOT_GENESIS,
+      }),
+    ).toEqual(PILOT_BINDING)
+    expect(networkBindingsEqual(PILOT_BINDING, { ...PILOT_BINDING })).toBe(
+      true,
+    )
+    expect(
+      networkBindingsEqual(PILOT_BINDING, {
+        ...PILOT_BINDING,
+        networkId: 'ff'.repeat(32),
+      }),
+    ).toBe(false)
+    expect(networkBindingsEqual(PILOT_BINDING, undefined)).toBe(false)
   })
 
   it('round-trips custom profiles and rejects invalid or dedicated entries on save', async () => {
     const settings = fakeSettings()
-    await expect(saveCustomProfiles(settings, [CUSTOM])).resolves.toBeUndefined()
-    expect(await loadCustomProfiles(settings)).toEqual([CUSTOM])
+    const bound = { ...CUSTOM, id: 'custom-2', network: PILOT_BINDING }
+    await expect(
+      saveCustomProfiles(settings, [CUSTOM, bound]),
+    ).resolves.toBeUndefined()
+    expect(await loadCustomProfiles(settings)).toEqual([CUSTOM, bound])
 
     await expect(
       saveCustomProfiles(settings, [{ ...CUSTOM, dedicated: true }]),
@@ -76,10 +113,15 @@ describe('node profile storage', () => {
     ).rejects.toBeTruthy()
   })
 
-  it('skips malformed, dedicated, and duplicate stored profiles', async () => {
+  it('skips malformed bindings, dedicated, and duplicate stored profiles', async () => {
     const settings = fakeSettings()
     await settings.put(NODE_PROFILES_KEY, [
       CUSTOM,
+      {
+        ...CUSTOM,
+        id: 'custom-bad-binding',
+        network: { networkId: 'bad', genesisHash: PILOT_GENESIS },
+      },
       { ...CUSTOM, id: 'custom-2', name: '', baseUrl: 'http://x' },
       { ...CUSTOM, id: 'custom-3', dedicated: true },
       { ...CUSTOM },
@@ -89,6 +131,96 @@ describe('node profile storage', () => {
     expect(await loadCustomProfiles(settings)).toEqual([CUSTOM])
     await settings.put(NODE_PROFILES_KEY, { not: 'an array' })
     expect(await loadCustomProfiles(settings)).toEqual([])
+  })
+
+  it('merges concurrent adds/edits and rejects stale edit snapshots', async () => {
+    const settings = fakeSettings()
+    await saveCustomProfile(settings, CUSTOM)
+    const other: NodeProfile = {
+      ...CUSTOM,
+      id: 'custom-2',
+      name: 'Other Node',
+      baseUrl: 'http://127.0.0.1:4444',
+    }
+    await saveCustomProfile(settings, other)
+
+    const renamed = await saveCustomProfile(
+      settings,
+      { ...CUSTOM, name: 'Renamed Node' },
+      CUSTOM,
+    )
+    expect(renamed.map((profile) => profile.name)).toEqual([
+      'Renamed Node',
+      'Other Node',
+    ])
+
+    await expect(
+      saveCustomProfile(
+        settings,
+        { ...CUSTOM, name: 'Stale Rename' },
+        CUSTOM,
+      ),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    await expect(
+      saveCustomProfile(settings, { ...other }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    await expect(
+      saveCustomProfile(
+        settings,
+        { ...CUSTOM, id: 'other-target', name: 'Wrong target' },
+        CUSTOM,
+      ),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+  })
+
+  it('allows unbound and same-network edits, but rejects network changes', async () => {
+    const settings = fakeSettings()
+    await saveCustomProfile(settings, CUSTOM)
+    await saveCustomProfile(settings, {
+      ...CUSTOM,
+      network: PILOT_BINDING,
+    }, CUSTOM)
+
+    const bound = { ...CUSTOM, network: PILOT_BINDING }
+    const moved = await saveCustomProfile(
+      settings,
+      { ...bound, baseUrl: 'http://127.0.0.1:5555' },
+      bound,
+    )
+    expect(moved[0]).toMatchObject({
+      baseUrl: 'http://127.0.0.1:5555',
+      network: PILOT_BINDING,
+    })
+
+    await expect(
+      saveCustomProfile(
+        settings,
+        {
+          ...moved[0]!,
+          network: { ...PILOT_BINDING, networkId: 'ff'.repeat(32) },
+        },
+        moved[0]!,
+      ),
+    ).rejects.toMatchObject({ code: 'NETWORK_CHANGED' })
+    await expect(
+      saveCustomProfile(
+        settings,
+        { ...moved[0]!, network: undefined },
+        moved[0]!,
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_PROFILE' })
+  })
+
+  it('deletes a custom profile atomically without dropping others', async () => {
+    const settings = fakeSettings()
+    await saveCustomProfiles(settings, [
+      CUSTOM,
+      { ...CUSTOM, id: 'custom-2', name: 'Second' },
+    ])
+
+    const remaining = await deleteCustomProfile(settings, CUSTOM.id)
+    expect(remaining.map((profile) => profile.id)).toEqual(['custom-2'])
+    expect(await loadCustomProfiles(settings)).toEqual(remaining)
   })
 
   it('round-trips the selected profile id', async () => {

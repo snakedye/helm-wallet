@@ -29,6 +29,36 @@ const EXPECTED_HASH = '5a'.repeat(32)
 
 const INFO_BODY = `{"status":"ok","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":9007199254740993,"available_supply":18446744073709551615,"public_key":"${PUBLIC_KEY}","peers":["127.0.0.1:3333"],"cummulative_difficulty":"${DIFFICULTY}"}`
 
+const PILOT_GENESIS = 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
+const PILOT_NETWORK = '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
+const REVISED_INFO_BODY = JSON.stringify({
+  status: 'ok',
+  syncing: false,
+  tip_hash: TIP_HASH,
+  tip_height: 0,
+  profile: 'helm-revised-pilot-v1',
+  network_id: PILOT_NETWORK,
+  genesis_hash: PILOT_GENESIS,
+  initial_supply: '1000000',
+  cumulative_work: '0',
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: '1000000',
+  outside_pool: '0',
+  historical_available_supply: '0',
+  public_key: PUBLIC_KEY,
+  peers: ['127.0.0.1:3333'],
+}).replace('"tip_height":0', '"tip_height":9007199254740993')
+
+const SETTLEMENT_BODY = JSON.stringify({
+  tx_hash: TIP_HASH,
+  canonical: true,
+  block_hash: BLOCK_HASH,
+  confirmations: 6,
+  credited_work: (1n << 300n).toString(),
+  included_height: 12,
+})
+
 const UTXO_PAGE_BODY = `{"items":[{"id":{"tx_hash":"${TIP_HASH}","index":0},"output":{"version":1,"amount":9007199254740993,"data":"${ZERO_HASH}","commitment":"${ADDRESS}"},"spent_in_mempool":false,"pending":false}],"next_cursor":"${TIP_HASH}:0"}`
 
 const QUARANTINE_BODY = `{"status":"quarantined","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":42,"available_supply":0,"public_key":"${PUBLIC_KEY}","peers":[],"cummulative_difficulty":"${DIFFICULTY}"}`
@@ -180,7 +210,75 @@ describe('HelmClient.getInfo', () => {
   })
 })
 
-describe('HelmClient read routes', () => {
+describe('HelmClient.getNodeInfo', () => {
+  it('decodes only the strict revised /info response', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(REVISED_INFO_BODY))
+    const client = createClient(fetchMock)
+
+    const info = await client.getNodeInfo()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/info')
+    expect(initAt(fetchMock)).toMatchObject({
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { 'X-Helm-Node-URL': NODE_URL },
+    })
+    expect(info).toEqual({
+      status: 'ok',
+      syncing: false,
+      tip_hash: TIP_HASH,
+      tip_height: 9007199254740993n,
+      profile: 'helm-revised-pilot-v1',
+      network_id: PILOT_NETWORK,
+      genesis_hash: PILOT_GENESIS,
+      initial_supply: 1000000n,
+      cumulative_work: 0n,
+      tip_solved_difficulty: 0,
+      tip_announced_difficulty: 4,
+      locked_supply: 1000000n,
+      outside_pool: 0n,
+      historical_available_supply: 0n,
+      public_key: PUBLIC_KEY,
+      peers: ['127.0.0.1:3333'],
+    })
+  })
+
+  it('rejects legacy /info shapes and legacy structured 503 responses', async () => {
+    for (const [body, status, errorClass] of [
+      [INFO_BODY, 200, HelmIncompatibleResponseError],
+      [QUARANTINE_BODY, 200, HelmIncompatibleResponseError],
+      [QUARANTINE_BODY, 503, HelmNodeUnavailableError],
+      ['{"status":"ok"}', 200, HelmIncompatibleResponseError],
+    ] as const) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(jsonResponse(body, status))
+      const client = createClient(fetchMock)
+
+      await expect(client.getNodeInfo()).rejects.toBeInstanceOf(errorClass)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('maps revised non-2xx responses through the HTTP error envelope', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        '{"code":"node_busy","message":"try later","details":null,"request_id":"req-1"}',
+        503,
+      ),
+    )
+    const client = createClient(fetchMock)
+
+    const error = await client.getNodeInfo().catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(HelmNodeUnavailableError)
+    expect((error as HelmNodeUnavailableError).apiCode).toBe('node_busy')
+  })
+})
+
+describe('HelmClient getNodeInfo read route compatibility', () => {
   it('resolves a quarantined 503 info body instead of a generic error', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(jsonResponse(QUARANTINE_BODY, 503))
@@ -691,6 +789,100 @@ describe('HelmClient.broadcastTransaction', () => {
       client.broadcastTransaction(TRANSACTION, EXPECTED_HASH.toUpperCase()),
     ).rejects.toBeInstanceOf(HelmRequestError)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('HelmClient.getTransactionSettlement', () => {
+  it('gets canonical settlement from the exact route and decodes exact work', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(SETTLEMENT_BODY))
+    const client = createClient(fetchMock)
+
+    await expect(client.getTransactionSettlement(TIP_HASH)).resolves.toEqual({
+      tx_hash: TIP_HASH,
+      canonical: true,
+      block_hash: BLOCK_HASH,
+      confirmations: 6n,
+      credited_work: 1n << 300n,
+      included_height: 12,
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `/api/helm/transactions/${TIP_HASH}/settlement`,
+    )
+    expect(initAt(fetchMock)).toMatchObject({
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { 'X-Helm-Node-URL': NODE_URL },
+    })
+  })
+
+  it('validates the requested hash locally before fetching', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const client = createClient(fetchMock)
+
+    for (const hash of [
+      TIP_HASH.toUpperCase(),
+      `0x${TIP_HASH}`,
+      TIP_HASH.slice(2),
+    ]) {
+      await expect(client.getTransactionSettlement(hash)).rejects.toBeInstanceOf(
+        HelmRequestError,
+      )
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects a settlement response for a different transaction hash', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      jsonResponse(SETTLEMENT_BODY.replace(TIP_HASH, EXPECTED_HASH)),
+    )
+    const client = createClient(fetchMock)
+
+    await expect(client.getTransactionSettlement(TIP_HASH)).rejects.toBeInstanceOf(
+      HelmIncompatibleResponseError,
+    )
+  })
+
+  it('maps an unknown hash to the typed 404 transaction_not_found error', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        JSON.stringify({
+          code: 'transaction_not_found',
+          message: 'transaction not found',
+          details: null,
+          request_id: 'req-1',
+        }),
+        404,
+      ),
+    )
+    const client = createClient(fetchMock)
+
+    const error = (await client
+      .getTransactionSettlement(TIP_HASH)
+      .catch((reason: unknown) => reason)) as HelmHttpError
+    expect(error).toBeInstanceOf(HelmHttpError)
+    expect(error.status).toBe(404)
+    expect(error.apiCode).toBe('transaction_not_found')
+  })
+
+  it('rejects a malformed settlement body as incompatible', async () => {
+    for (const body of [
+      '{"tx_hash":"' + TIP_HASH + '"}',
+      SETTLEMENT_BODY.replace('"confirmations":6', '"confirmations":"6"'),
+      SETTLEMENT_BODY.replace('"canonical":true', '"canonical":false'),
+      'not json',
+    ]) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(jsonResponse(body))
+      const client = createClient(fetchMock)
+
+      await expect(
+        client.getTransactionSettlement(TIP_HASH),
+      ).rejects.toBeInstanceOf(HelmIncompatibleResponseError)
+    }
   })
 })
 

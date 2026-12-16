@@ -12,10 +12,16 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  isLosslessNumber,
+  parse as parseLosslessJson,
+  stringify as stringifyLosslessJson,
+} from 'lossless-json'
 
-import type { Output, OutputId } from '../../src/lib/helm/types'
+import type { OrdinaryOutput, OutputId } from '../../src/lib/helm/types'
 
-export const HELM_COMMIT = '6d695d0eb96af84a1e0346c31205b029287e8c47'
+export const HELM_COMMIT = '05a11642ef1e509bcdb920bfae75e18c26c4f15e'
+export const HASH_COUNT_WIDTH_BYTES = 8
 export const HELM_REPO_URL =
   process.env.HELM_REPO_URL?.trim() || 'https://github.com/snakedye/helm.git'
 
@@ -66,10 +72,17 @@ export interface CliRunResult {
   readonly stderr: string
 }
 
+export interface RustV1OutputRequest {
+  readonly publicKey: string
+  readonly amount: bigint
+  readonly data: string
+}
+
 export interface RustFixtureRequest {
   readonly outpoints: readonly OutputId[]
-  readonly outputs: readonly Output[]
+  readonly outputs: readonly OrdinaryOutput[]
   readonly secrets: readonly string[]
+  readonly v1Outputs?: readonly RustV1OutputRequest[]
 }
 
 export interface RustFixtureInputWire {
@@ -81,7 +94,7 @@ export interface RustFixtureInputWire {
 
 export interface RustFixtureOutputWire {
   readonly version: number
-  readonly amount: number
+  readonly amount: bigint
   readonly data: string
   readonly commitment: string
 }
@@ -95,7 +108,8 @@ export interface RustFixtureResult {
     readonly inputs: readonly RustFixtureInputWire[]
     readonly outputs: readonly RustFixtureOutputWire[]
   }
-  readonly usize_bytes: number
+  readonly v1_outputs: readonly RustFixtureOutputWire[]
+  readonly hash_count_width_bytes: number
 }
 
 interface CommandOptions {
@@ -356,12 +370,6 @@ async function prepare(): Promise<DifferentialBuild> {
 
   const cargoVersion = runCommand('cargo', ['--version'])
   const rustcVersion = runCommand('rustc', ['--version'])
-  const pointerWidth = runCommand('rustc', ['--print', 'cfg']).match(
-    /target_pointer_width="(\d+)"/u,
-  )?.[1]
-  if (pointerWidth === undefined) {
-    throw new Error('Rust pointer width could not be determined')
-  }
   const build: DifferentialBuild = {
     revision,
     sourceMode,
@@ -374,21 +382,20 @@ async function prepare(): Promise<DifferentialBuild> {
   }
 
   mkdirSync(CACHE_ROOT, { recursive: true })
-  writeFileSync(
-    path.join(CACHE_ROOT, 'build-info.json'),
-    `${JSON.stringify(
-      {
-        ...build,
-        repoUrl: HELM_REPO_URL,
-        nodeVersion: process.version,
-        targetArch: process.arch,
-        usizeBytes: Number(pointerWidth) / 8,
-        generatedAt: new Date().toISOString(),
-      },
-      null,
-      2,
-    )}\n`,
-  )
+  const buildInfo = `${JSON.stringify(
+    {
+      ...build,
+      repoUrl: HELM_REPO_URL,
+      nodeVersion: process.version,
+      targetArch: process.arch,
+      hashCountWidthBytes: HASH_COUNT_WIDTH_BYTES,
+      generatedAt: new Date().toISOString(),
+    },
+    null,
+    2,
+  )}\n`
+  writeFileSync(path.join(CACHE_ROOT, 'build-info.json'), buildInfo)
+  writeFileSync(path.join(CACHE_ROOT, `build-info-${revision}.json`), buildInfo)
 
   prepared = build
   return build
@@ -427,14 +434,6 @@ export async function runCli(options: CliRunOptions): Promise<CliRunResult> {
   }
 }
 
-function amountToJson(amount: bigint): number {
-  const value = Number(amount)
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error('Rust fixture amounts must be safe non-negative integers')
-  }
-  return value
-}
-
 export async function runFixture(
   request: RustFixtureRequest,
 ): Promise<RustFixtureResult> {
@@ -445,15 +444,20 @@ export async function runFixture(
     })),
     outputs: request.outputs.map((output) => ({
       version: output.version,
-      amount: amountToJson(output.amount),
+      amount: output.amount,
       data: output.data,
       commitment: output.commitment,
     })),
     secrets: [...request.secrets],
+    v1_outputs: (request.v1Outputs ?? []).map((output) => ({
+      public_key: output.publicKey,
+      amount: output.amount,
+      data: output.data,
+    })),
   }
 
   const result = await runProcess(requirePrepared().fixturePath, [], {
-    input: JSON.stringify(payload),
+    input: stringifyLosslessJson(payload),
   })
 
   if (result.status !== 0) {
@@ -463,7 +467,20 @@ export async function runFixture(
   }
 
   try {
-    return JSON.parse(result.stdout) as RustFixtureResult
+    return parseLosslessJson(result.stdout, (key, value) => {
+      if (!isLosslessNumber(value)) {
+        return value
+      }
+      const token = value.toString()
+      if (key === 'amount') {
+        return BigInt(token)
+      }
+      const numeric = Number(token)
+      if (!Number.isFinite(numeric)) {
+        throw new Error(`invalid fixture number for ${key}`)
+      }
+      return numeric
+    }) as RustFixtureResult
   } catch (error) {
     throw new Error(`Rust fixture helper returned invalid JSON: ${result.stdout}`, {
       cause: error,

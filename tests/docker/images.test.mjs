@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const HELM_COMMIT = '6d695d0eb96af84a1e0346c31205b029287e8c47'
+const HELM_COMMIT = '05a11642ef1e509bcdb920bfae75e18c26c4f15e'
 const HELM_VERSION = '0.2.3'
 
 const frontend = readFileSync(resolve(root, 'docker/frontend/Dockerfile'), 'utf8')
@@ -88,10 +88,17 @@ describe('helm node image', () => {
     assert.match(node, /healthcheck/iu)
   })
 
-  it('treats a quarantined /info response as process-alive', () => {
+  it('defaults to the revised pilot network profile', () => {
+    assert.match(node, /HELM_NETWORK_PROFILE=helm-revised-pilot-v1/u)
+    assert.match(node, /HELM_NETWORK_NAME=helm-exp-pilot/u)
+    assert.ok(!node.includes('helm-testnet'))
+  })
+
+  it('treats only a successful revised /info response as healthy', () => {
     const healthcheck = node.slice(node.indexOf('HEALTHCHECK'))
     assert.match(healthcheck, /\/info/u)
-    assert.match(healthcheck, /quarantined/u)
+    assert.match(healthcheck, /--fail/u)
+    assert.doesNotMatch(healthcheck, /quarantined|needs_reindex|grep/i)
     assert.ok(!healthcheck.includes('/health '))
   })
 
@@ -118,13 +125,20 @@ describe('node entrypoint', () => {
     assert.match(entrypoint, /if \[ -f "\$KEY_FILE" \]/u)
   })
 
-  it('sets the documented paths, ports, network, and execs helm', () => {
-    assert.match(entrypoint, /HELM_NETWORK_NAME:=helm-testnet/u)
+  it('sets the documented revised profile, paths, ports, and execs helm', () => {
+    assert.match(entrypoint, /HELM_NETWORK_PROFILE:=helm-revised-pilot-v1/u)
+    assert.match(entrypoint, /HELM_NETWORK_NAME:=helm-exp-pilot/u)
     assert.match(entrypoint, /HELM_API_PORT:=3333/u)
     assert.match(entrypoint, /HELM_P2P_PORT:=9000/u)
     assert.match(entrypoint, /HELM_INDEX_DB_PATH:=\/var\/lib\/helm\/index\.db/u)
     assert.match(entrypoint, /HELM_BLOCK_FILE:=\/var\/lib\/helm\/blocks\.dat/u)
     assert.match(entrypoint, /exec "\$@"/u)
+    assert.ok(!entrypoint.includes('helm-testnet'))
+  })
+
+  it('does not enable mining or a legacy bootstrap peer by default', () => {
+    assert.ok(!/HELM_MINING_DIFFICULTY:=/u.test(entrypoint))
+    assert.ok(!/HELM_BOOTSTRAP_MULTIADDR:=/u.test(entrypoint))
   })
 
   it('never echoes or logs the secret', () => {

@@ -1,5 +1,6 @@
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { stringify as stringifyLosslessJson } from 'lossless-json'
 
 import type { OutputEntry } from '../../src/lib/helm/types'
 
@@ -24,20 +25,19 @@ export interface RecordingStubOptions {
 }
 
 function serializeOutputEntry(entry: OutputEntry): string {
-  const amount = Number(entry.output.amount)
-  if (!Number.isSafeInteger(amount) || amount < 0) {
-    throw new Error('stub amounts must be safe non-negative integers')
-  }
-
-  return JSON.stringify({
+  const serialized = stringifyLosslessJson({
     id: { tx_hash: entry.id.tx_hash, index: entry.id.index },
     output: {
       version: entry.output.version,
-      amount,
+      amount: entry.output.amount,
       data: entry.output.data,
       commitment: entry.output.commitment,
     },
   })
+  if (serialized === undefined) {
+    throw new Error('stub output could not be serialized as JSON')
+  }
+  return serialized
 }
 
 function serializeOutputs(outputs: readonly OutputEntry[]): string {

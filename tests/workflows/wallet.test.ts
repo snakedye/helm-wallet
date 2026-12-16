@@ -799,6 +799,27 @@ describe('preparePayment', () => {
     for (const currentProfile of [
       { ...NODE_PROFILE, name: 'Renamed node' },
       { ...NODE_PROFILE, dedicated: false },
+      {
+        ...NODE_PROFILE,
+        network: {
+          ...NODE_PROFILE.network,
+          networkId: 'bb'.repeat(32),
+        },
+      },
+      {
+        ...NODE_PROFILE,
+        network: {
+          ...NODE_PROFILE.network,
+          genesisHash: 'cc'.repeat(32),
+        },
+      },
+      {
+        ...NODE_PROFILE,
+        network: {
+          ...NODE_PROFILE.network,
+          networkId: 'invalid',
+        },
+      },
     ]) {
       await expect(
         refetchAndVerifyPlan(prepared, {

@@ -7,7 +7,6 @@ import {
   toBytes,
   toHex,
   u64be,
-  usizeBe,
 } from '../../src/lib/helm/hex'
 
 const HASH_UPPER = `0X${'AB'.repeat(32)}`
@@ -62,10 +61,8 @@ describe('big-endian protocol integers', () => {
     expect(() => u64be(18446744073709551616n)).toThrow(HexError)
   })
 
-  it('encodes counts using the supported eight-byte x86_64 usize layout', () => {
-    expect(usizeBe(1)).toEqual(new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]))
-    expect(() => usizeBe(-1)).toThrow(HexError)
-    expect(() => usizeBe(1.5)).toThrow(HexError)
-    expect(() => usizeBe(Number.MAX_SAFE_INTEGER + 1)).toThrow(HexError)
+  it('encodes fixed-width count vectors without a host-width helper', () => {
+    expect(u64be(1n)).toEqual(new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]))
+    expect(toHex(u64be(256n))).toBe('0000000000000100')
   })
 })

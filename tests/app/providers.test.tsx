@@ -14,6 +14,8 @@ import {
   openWalletDatabase,
 } from '../../src/lib/storage/db'
 import type { ActivityRecord } from '../../src/lib/storage/db'
+import { createVaultSync } from '../../src/lib/storage/sync'
+import { saveCustomProfile } from '../../src/features/settings/profileStore'
 import { newAccountRecord } from '../../src/lib/vault/accounts'
 import { VaultService } from '../../src/lib/vault/service'
 
@@ -117,6 +119,251 @@ function ProfileProbe() {
         }}
       >
         Switch
+      </button>
+    </div>
+  )
+}
+
+const REVISED_INFO = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: 'aa'.repeat(32),
+  tip_height: 1,
+  profile: 'helm-revised-pilot-v1',
+  network_id:
+    '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296',
+  genesis_hash:
+    'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc',
+  initial_supply: '1000000',
+  cumulative_work: '0',
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: '1000000',
+  outside_pool: '0',
+  historical_available_supply: '0',
+  public_key: 'bb'.repeat(32),
+  peers: [],
+}
+const PILOT_BINDING = {
+  networkId: REVISED_INFO.network_id,
+  genesisHash: REVISED_INFO.genesis_hash,
+}
+
+function stubConfigAndInfo(
+  infoOverrides:
+    | Partial<typeof REVISED_INFO>
+    | ((nodeUrl: string) => Partial<typeof REVISED_INFO>) = {},
+  options: { rejectInfo?: boolean } = {},
+): ReturnType<typeof vi.fn<typeof fetch>> {
+  const configBody = JSON.stringify({
+    dedicatedNode: {
+      name: 'Dedicated Node',
+      baseUrl: 'http://helm-node:3333',
+      networkLabel: 'helm-testnet',
+    },
+  })
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/config') {
+      return new Response(configBody, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url === '/api/helm/info') {
+      if (options.rejectInfo === true) {
+        throw new TypeError('fetch failed')
+      }
+      const nodeUrl = new Headers(init?.headers).get('X-Helm-Node-URL') ?? ''
+      const overrides =
+        typeof infoOverrides === 'function'
+          ? infoOverrides(nodeUrl)
+          : infoOverrides
+      return new Response(JSON.stringify({ ...REVISED_INFO, ...overrides }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response('not found', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function NetworkProbe() {
+  const app = useApp()
+  const [probeResult, setProbeResult] = useState('')
+  const [boundResult, setBoundResult] = useState('')
+  const [networkError, setNetworkError] = useState('')
+  return (
+    <div>
+      <span data-testid="network-status">{app.status}</span>
+      <span data-testid="network-selected-profile">
+        {app.selectedProfileId ?? 'none'}
+      </span>
+      <span data-testid="network-selected-binding">
+        {JSON.stringify(app.selectedProfile?.network ?? null)}
+      </span>
+      <span data-testid="network-selected-url">
+        {app.selectedProfile?.baseUrl ?? 'none'}
+      </span>
+      <span data-testid="network-profiles">
+        {app.profiles.map((profile) => profile.name).join(',')}
+      </span>
+      <span data-testid="network-probe-result">{probeResult}</span>
+      <span data-testid="network-bound-result">{boundResult}</span>
+      <span data-testid="network-error">{networkError}</span>
+      <span data-testid="network-connection">{app.nodeConnection}</span>
+      <button
+        type="button"
+        onClick={() => {
+          const target = app.selectedProfile
+          if (target !== null) {
+            void app.checkConnection(target)
+          }
+        }}
+      >
+        Check selected connection
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void app
+            .probeProfile({ baseUrl: 'http://127.0.0.1:4444/' })
+            .then((probe) =>
+              setProbeResult(
+                `${probe.baseUrl}|${probe.binding.networkId}|${probe.binding.genesisHash}`,
+              ),
+            )
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'probe failed',
+              ),
+            )
+        }}
+      >
+        Probe info
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void app
+            .saveProfile({
+              name: 'Custom node',
+              baseUrl: 'http://127.0.0.1:4444',
+              networkLabel: 'local',
+            })
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'save failed',
+              ),
+            )
+        }}
+      >
+        Add unbound custom
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void app
+            .saveProfile({
+              name: 'Bound node',
+              baseUrl: 'http://127.0.0.1:4444',
+              networkLabel: 'local',
+              network: PILOT_BINDING,
+            })
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'save failed',
+              ),
+            )
+        }}
+      >
+        Save bound custom
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const snapshot = app.selectedProfile
+          if (snapshot === null) {
+            return
+          }
+          void app
+            .saveProfile({
+              id: snapshot.id,
+              name: snapshot.name,
+              baseUrl: 'http://127.0.0.1:5555',
+              networkLabel: snapshot.networkLabel,
+              expectedProfile: snapshot,
+              ...(snapshot.network === undefined
+                ? {}
+                : { network: snapshot.network }),
+            })
+            .then((profile) =>
+              setBoundResult(JSON.stringify(profile.network ?? null)),
+            )
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'edit failed',
+              ),
+            )
+        }}
+      >
+        Edit selected URL
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const snapshot = app.selectedProfile
+          if (snapshot === null) {
+            return
+          }
+          void (async () => {
+            try {
+              await app.saveProfile({
+                id: snapshot.id,
+                name: 'First rename',
+                baseUrl: snapshot.baseUrl,
+                networkLabel: snapshot.networkLabel,
+                expectedProfile: snapshot,
+              })
+              await app.saveProfile({
+                id: snapshot.id,
+                name: 'Stale rename',
+                baseUrl: snapshot.baseUrl,
+                networkLabel: snapshot.networkLabel,
+                expectedProfile: snapshot,
+              })
+            } catch (error) {
+              setNetworkError(
+                error instanceof Error ? error.message : 'stale edit failed',
+              )
+            }
+          })()
+        }}
+      >
+        Test stale edit
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const id = app.selectedProfileId
+          if (id === null) {
+            return
+          }
+          void app
+            .confirmProfileNetwork(id)
+            .then((profile) =>
+              setBoundResult(JSON.stringify(profile.network ?? null)),
+            )
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'confirm failed',
+              ),
+            )
+        }}
+      >
+        Confirm selected network
       </button>
     </div>
   )
@@ -348,6 +595,396 @@ describe('AppProviders', () => {
     await waitFor(() =>
       expect(screen.getByTestId('record-status')).toHaveTextContent(
         'submission_unknown',
+      ),
+    )
+  })
+
+  it('probes a fresh revised /info response and returns its network binding', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Probe info' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('network-probe-result')).toHaveTextContent(
+        `http://127.0.0.1:4444|${REVISED_INFO.network_id}|${REVISED_INFO.genesis_hash}`,
+      ),
+    )
+    const infoCall = fetchMock.mock.calls.find(
+      ([input]) => String(input) === '/api/helm/info',
+    )
+    expect(infoCall).toBeDefined()
+    expect(new Headers(infoCall?.[1]?.headers).get('X-Helm-Node-URL')).toBe(
+      'http://127.0.0.1:4444',
+    )
+  })
+
+  it('checks the selected profile binding and reports ready or mismatch', async () => {
+    const user = userEvent.setup()
+    let fetchMock = stubConfigAndInfo()
+    const first = render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Check selected connection' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-connection')).toHaveTextContent(
+        'ready',
+      ),
+    )
+    const readyCall = fetchMock.mock.calls.find(
+      ([input]) => String(input) === '/api/helm/info',
+    )
+    expect(
+      new Headers(readyCall?.[1]?.headers).get('X-Helm-Node-URL'),
+    ).toBe('http://helm-node:3333')
+    first.unmount()
+
+    fetchMock = stubConfigAndInfo({ network_id: 'cc'.repeat(32) })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Check selected connection' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-connection')).toHaveTextContent(
+        'mismatch',
+      ),
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(true)
+  })
+
+  it('adds an unbound custom profile and confirms its network with a fresh probe', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+    expect(screen.getByTestId('network-selected-binding')).toHaveTextContent(
+      'null',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirm selected network' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-bound-result')).toHaveTextContent(
+        REVISED_INFO.network_id,
+      ),
+    )
+    expect(screen.getByTestId('network-error')).toHaveTextContent('')
+    expect(screen.getByTestId('network-selected-binding')).toHaveTextContent(
+      REVISED_INFO.network_id,
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(true)
+  })
+
+  it('rejects an unconfirmed binding when a fresh probe reports a different network', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo({ network_id: 'ff'.repeat(32) })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /different network/i,
+      ),
+    )
+    expect(screen.getByTestId('network-profiles')).not.toHaveTextContent(
+      'Bound node',
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(true)
+  })
+
+  it('allows a same-network URL edit with a fresh probe', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+        'http://127.0.0.1:4444',
+      ),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Edit selected URL' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+        'http://127.0.0.1:5555',
+      ),
+    )
+    expect(screen.getByTestId('network-error')).toHaveTextContent('')
+    const infoUrls = fetchMock.mock.calls
+      .filter(([input]) => String(input) === '/api/helm/info')
+      .map((call) => new Headers(call[1]?.headers).get('X-Helm-Node-URL'))
+    expect(infoUrls).toContain('http://127.0.0.1:5555')
+  })
+
+  it('rejects a different-network URL edit and preserves the saved binding', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo((nodeUrl) =>
+      nodeUrl.endsWith(':5555')
+        ? { network_id: 'ff'.repeat(32) }
+        : {},
+    )
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+        'http://127.0.0.1:4444',
+      ),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Edit selected URL' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /different network/i,
+      ),
+    )
+    expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+      'http://127.0.0.1:4444',
+    )
+  })
+
+  it('reports a probe transport failure', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo({}, { rejectInfo: true })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Probe info' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /could not be reached/i,
+      ),
+    )
+    expect(screen.getByTestId('network-probe-result')).toHaveTextContent('')
+  })
+
+  it('rejects stale custom profile snapshots across sequential edits', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Test stale edit' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /changed in another tab/i,
+      ),
+    )
+    expect(screen.getByTestId('network-profiles')).toHaveTextContent(
+      /First rename/u,
+    )
+    expect(screen.getByTestId('network-profiles')).not.toHaveTextContent(
+      /Stale rename/u,
+    )
+  })
+
+  it('aborts an in-flight connection check when selection changes', async () => {
+    const user = userEvent.setup()
+    const configBody = JSON.stringify({
+      dedicatedNode: {
+        name: 'Dedicated Node',
+        baseUrl: 'http://helm-node:3333',
+        networkLabel: 'helm-testnet',
+      },
+    })
+    let infoSignal: AbortSignal | null | undefined
+    let resolveInfo: (response: Response) => void = () => undefined
+    const fetchMock = vi.fn<typeof fetch>((input, init) => {
+      const url = String(input)
+      if (url === '/api/config') {
+        return Promise.resolve(
+          new Response(configBody, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      }
+      if (url === '/api/helm/info') {
+        infoSignal = init?.signal
+        return new Promise<Response>((resolve) => {
+          resolveInfo = resolve
+        })
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Check selected connection' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-connection')).toHaveTextContent(
+        'checking',
+      ),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+    expect(infoSignal?.aborted).toBe(true)
+    resolveInfo(
+      new Response(JSON.stringify(REVISED_INFO), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByTestId('network-connection')).toHaveTextContent('idle')
+  })
+
+  it('reloads custom profiles after a cross-tab sync message', async () => {
+    stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    const otherDb = await openWalletDatabase({ name: DB_NAME })
+    try {
+      const repos = createRepositories(otherDb)
+      await saveCustomProfile(repos.settings, {
+        id: 'custom-external',
+        name: 'External Node',
+        baseUrl: 'http://127.0.0.1:7777',
+        networkLabel: 'ext',
+        dedicated: false,
+      })
+    } finally {
+      otherDb.close()
+    }
+    const externalSync = createVaultSync()
+    externalSync.post({ type: 'sync', at: Date.now() })
+    externalSync.close()
+    await waitFor(() =>
+      expect(screen.getByTestId('network-profiles')).toHaveTextContent(
+        'External Node',
       ),
     )
   })

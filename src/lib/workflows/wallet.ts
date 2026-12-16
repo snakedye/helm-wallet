@@ -829,20 +829,33 @@ export async function refetchAndVerifyPlan(
   const { plan } = prepared
   let nextProfile = plan.nodeProfile
   if (options.currentProfile !== undefined) {
-    const current = normalizeNodeProfile(options.currentProfile)
+    let current: NodeProfile
+    try {
+      current = normalizeNodeProfile(options.currentProfile)
+    } catch (error) {
+      throw new WalletWorkflowError(
+        'The node profile changed; review the payment again.',
+        'PROFILE_CHANGED',
+        { cause: error },
+      )
+    }
+    const currentNetwork = current.network
     if (
       current.id !== plan.nodeProfile.id ||
       current.name !== plan.nodeProfile.name ||
       current.baseUrl !== plan.nodeProfile.baseUrl ||
       current.networkLabel !== plan.nodeProfile.networkLabel ||
-      current.dedicated !== plan.nodeProfile.dedicated
+      current.dedicated !== plan.nodeProfile.dedicated ||
+      currentNetwork === undefined ||
+      currentNetwork.networkId !== plan.nodeProfile.network.networkId ||
+      currentNetwork.genesisHash !== plan.nodeProfile.network.genesisHash
     ) {
       throw new WalletWorkflowError(
         'The node profile changed; review the payment again.',
         'PROFILE_CHANGED',
       )
     }
-    nextProfile = current
+    nextProfile = { ...current, network: currentNetwork }
   }
   const epoch =
     options.reconciliation === undefined

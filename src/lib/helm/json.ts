@@ -10,6 +10,7 @@ import { isValidUtxoCursor } from '../../../shared/helm-cursor'
 import type {
   Input,
   MempoolEntry,
+  OrdinaryTransaction,
   Output,
   OutputId,
   Transaction,
@@ -197,8 +198,8 @@ export function decodeWalletOutput(
   }
   assertExactKeys(value, ['version', 'amount', 'data', 'commitment'], label)
   const version = decodeU8(value.version, `${label}.version`)
-  if (version !== 1 && version !== 2 && version !== 3) {
-    throw new HelmJsonError(`${label}.version must be 1, 2, or 3`)
+  if (version === 0) {
+    throw new HelmJsonError(`${label}.version must be a nonzero unsigned byte`)
   }
   if (typeof value.data !== 'string' || typeof value.commitment !== 'string') {
     throw new HelmJsonError(`${label} hexadecimal fields are required`)
@@ -288,6 +289,27 @@ export function decodeTransaction(value: unknown, label = 'transaction'): Transa
   }
 }
 
+export function decodeOrdinaryTransaction(
+  value: unknown,
+  label = 'transaction',
+): OrdinaryTransaction {
+  if (!isRecord(value)) {
+    throw new HelmJsonError(`${label} must be an object`)
+  }
+  assertExactKeys(value, ['inputs', 'outputs'], label)
+  if (!Array.isArray(value.inputs) || !Array.isArray(value.outputs)) {
+    throw new HelmJsonError(`${label} inputs and outputs must be arrays`)
+  }
+  return {
+    inputs: value.inputs.map((input, index) =>
+      decodeInput(input, `${label}.inputs[${index}]`),
+    ),
+    outputs: value.outputs.map((output, index) =>
+      decodeWalletOutput(output, `${label}.outputs[${index}]`),
+    ),
+  }
+}
+
 export function decodeMempoolEntry(
   value: unknown,
   label = 'mempool entry',
@@ -297,7 +319,10 @@ export function decodeMempoolEntry(
   }
   assertExactKeys(value, ['transaction', 'fee'], label)
   return {
-    transaction: decodeTransaction(value.transaction, `${label}.transaction`),
+    transaction: decodeOrdinaryTransaction(
+      value.transaction,
+      `${label}.transaction`,
+    ),
     fee: parseU64(value.fee, `${label}.fee`),
   }
 }

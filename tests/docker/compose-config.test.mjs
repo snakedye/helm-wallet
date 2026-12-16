@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const fixtures = []
-const HELM_COMMIT = '6d695d0eb96af84a1e0346c31205b029287e8c47'
+const HELM_COMMIT = '05a11642ef1e509bcdb920bfae75e18c26c4f15e'
 
 function makeEnvFile(contents) {
   const dir = mkdtempSync(resolve(tmpdir(), 'helm-wallet-compose-'))
@@ -71,7 +71,7 @@ describe('compose default deployment', () => {
     )
   })
 
-  it('builds from the pinned Helm commit that provides /mempool', () => {
+  it('builds from the pinned revised Helm commit', () => {
     assert.equal(node.build.args.HELM_COMMIT, HELM_COMMIT)
     assert.equal(wallet.build.args.HELM_COMMIT, HELM_COMMIT)
   })
@@ -105,21 +105,28 @@ describe('compose default deployment', () => {
     assert.notEqual(String(p2p.host_ip), '127.0.0.1')
   })
 
-  it('persists node state in a named volume', () => {
+  it('persists revised node state in a fresh named volume', () => {
     const mount = (node.volumes ?? []).find(
       (entry) => entry.target === '/var/lib/helm',
     )
     assert.ok(mount, 'node data directory must be mounted')
     assert.equal(mount.type, 'volume')
+    assert.equal(mount.source, 'helm-revised-data')
+    const volumeNames = Object.keys(config.volumes ?? {})
     assert.ok(
-      Object.keys(config.volumes ?? {}).some((name) => name.startsWith('helm-data')),
-      'the node volume must be declared at the top level',
+      volumeNames.includes('helm-revised-data'),
+      'the revised node volume must be declared at the top level',
+    )
+    assert.ok(
+      !volumeNames.includes('helm-data'),
+      'the legacy volume must not be mounted or declared by the revised stack',
     )
   })
 
-  it('uses the documented node configuration and disabled mining', () => {
+  it('uses the revised pilot profile and disabled mining defaults', () => {
     const env = node.environment ?? {}
-    assert.equal(env.HELM_NETWORK_NAME, 'helm-testnet')
+    assert.equal(env.HELM_NETWORK_PROFILE, 'helm-revised-pilot-v1')
+    assert.equal(env.HELM_NETWORK_NAME, 'helm-exp-pilot')
     assert.equal(env.HELM_API_PORT, '3333')
     assert.equal(env.HELM_P2P_PORT, '9000')
     assert.equal(env.HELM_INDEX_DB_PATH, '/var/lib/helm/index.db')
@@ -141,17 +148,18 @@ describe('compose default deployment', () => {
     assert.equal(env.HOST, '0.0.0.0')
     assert.equal(env.PORT, '8080')
     assert.equal(env.HELM_DEDICATED_NODE_URL, 'http://helm-node:3333')
-    assert.equal(env.HELM_DEDICATED_NETWORK_LABEL, 'helm-testnet')
+    assert.equal(env.HELM_DEDICATED_NETWORK_LABEL, 'Helm revised pilot')
     assert.ok(env.HELM_ALLOWED_HOSTS.includes('localhost'))
     assert.ok(env.HELM_ALLOWED_HOSTS.includes('127.0.0.1'))
     assert.ok('HELM_PUBLIC_ORIGIN' in env)
   })
 
-  it('starts the wallet even when the node is quarantined', () => {
+  it('starts the wallet when the node is unavailable and requires successful /info healthchecks', () => {
     assert.equal(wallet.depends_on?.['helm-node']?.condition, 'service_started')
     const nodeHealthcheck = JSON.stringify(node.healthcheck?.test)
     assert.match(nodeHealthcheck, /\/info/u)
-    assert.match(nodeHealthcheck, /quarantined/u)
+    assert.match(nodeHealthcheck, /--fail/u)
+    assert.doesNotMatch(nodeHealthcheck, /quarantined|needs_reindex|grep/i)
     assert.ok(!nodeHealthcheck.includes('/health '))
     assert.match(JSON.stringify(wallet.healthcheck?.test), /\/healthz/)
   })
@@ -171,9 +179,12 @@ describe('compose development override', () => {
   const node = service(config, 'helm-node')
   const wallet = service(config, 'wallet')
 
-  it('leaves mining disabled by default in development', () => {
+  it('keeps revised pilot defaults and mining disabled in development', () => {
+    assert.equal(node.environment.HELM_NETWORK_PROFILE, 'helm-revised-pilot-v1')
+    assert.equal(node.environment.HELM_NETWORK_NAME, 'helm-exp-pilot')
     assert.equal(node.environment.HELM_MINING_DIFFICULTY, '')
     assert.equal(node.environment.HELM_BOOTSTRAP_MULTIADDR, '')
+    assert.equal(wallet.environment.HELM_DEDICATED_NETWORK_LABEL, 'Helm revised pilot')
   })
 
   it('keeps the node API private and wallet on loopback', () => {
@@ -207,6 +218,30 @@ describe('compose publication overrides', () => {
     assert.equal(String(portFor(node, 9000).published), '9123')
     assert.equal(node.environment.HELM_P2P_PORT, '9000')
   })
+
+  it('honors reviewed revised-network settings from an existing environment file', () => {
+    const envFile = makeEnvFile(
+      [
+        'HELM_NETWORK_PROFILE=file:/profiles/custom.json',
+        'HELM_NETWORK_NAME=review-net',
+        'HELM_BOOTSTRAP_MULTIADDR=/ip4/203.0.113.10/tcp/9000',
+        'HELM_MINING_DIFFICULTY=20',
+        'HELM_DEDICATED_NETWORK_LABEL=Reviewed pilot',
+        '',
+      ].join('\n'),
+    )
+    const config = composeConfig({ envFile })
+    const wallet = service(config, 'wallet')
+    const node = service(config, 'helm-node')
+    assert.equal(node.environment.HELM_NETWORK_PROFILE, 'file:/profiles/custom.json')
+    assert.equal(node.environment.HELM_NETWORK_NAME, 'review-net')
+    assert.equal(
+      node.environment.HELM_BOOTSTRAP_MULTIADDR,
+      '/ip4/203.0.113.10/tcp/9000',
+    )
+    assert.equal(node.environment.HELM_MINING_DIFFICULTY, '20')
+    assert.equal(wallet.environment.HELM_DEDICATED_NETWORK_LABEL, 'Reviewed pilot')
+  })
 })
 
 describe('checked-in environment example', () => {
@@ -220,17 +255,24 @@ describe('checked-in environment example', () => {
       'HELM_ALLOWED_HOSTS=',
       'HELM_PUBLIC_ORIGIN=',
       'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
-      'HELM_DEDICATED_NETWORK_LABEL=helm-testnet',
-      'HELM_NETWORK_NAME=helm-testnet',
+      'HELM_DEDICATED_NETWORK_LABEL=Helm revised pilot',
+      'HELM_NETWORK_PROFILE=helm-revised-pilot-v1',
+      'HELM_NETWORK_NAME=helm-exp-pilot',
       'HELM_P2P_PORT=9000',
     ]) {
       assert.ok(example.includes(line), `missing ${line}`)
     }
   })
 
-  it('contains no real node secret or mining default', () => {
+  it('contains no real node secret, legacy bootstrap peer, or mining default', () => {
     assert.match(example, /^HELM_SECRET_KEY=\s*$/mu)
     assert.match(example, /^HELM_MINING_DIFFICULTY=\s*$/mu)
+    assert.match(example, /^HELM_BOOTSTRAP_MULTIADDR=\s*$/mu)
+    assert.doesNotMatch(example, /142\.137\.247\.78|helm-testnet/u)
+    assert.match(example, /helm-revised-data/u)
+    assert.match(example, /actual difficulty[\s\S]{0,80}profile[\s\S]{0,40}parent mask/iu)
+    assert.match(example, /Existing \.env files are never replaced[\s\S]*override the Compose defaults/iu)
+    assert.match(example, /dishonest node can still lie/iu)
   })
 
   it('copies safely when no local environment exists', () => {

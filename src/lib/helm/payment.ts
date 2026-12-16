@@ -16,6 +16,7 @@ import {
 } from './transaction'
 import type {
   Amount,
+  BoundNodeProfile,
   Hex32,
   NodeProfile,
   Output,
@@ -209,7 +210,15 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
   }
 
   const accountId = normalizeAccountId(input.accountId)
-  const nodeProfile = normalizeNodeProfile(input.nodeProfile)
+  const normalizedProfile = normalizeNodeProfile(input.nodeProfile)
+  const network = normalizedProfile.network
+  if (network === undefined) {
+    throw planError(
+      'node profile must include a confirmed network binding',
+      'INVALID_PROFILE',
+    )
+  }
+  const nodeProfile: BoundNodeProfile = { ...normalizedProfile, network }
   const senderAddress = normalizeAddress(input.senderAddress, 'sender address')
   const recipient = normalizeAddress(input.recipient, 'recipient')
   const recipientData = normalizeData(input.recipientData, 'recipient data')

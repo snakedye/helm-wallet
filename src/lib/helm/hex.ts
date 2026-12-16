@@ -97,10 +97,3 @@ export function u64be(value: bigint): Uint8Array {
   }
   return output
 }
-
-export function usizeBe(value: number): Uint8Array {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new HexError('usize must be a non-negative safe integer')
-  }
-  return u64be(BigInt(value))
-}

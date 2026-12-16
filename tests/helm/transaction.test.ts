@@ -11,7 +11,13 @@ import {
   signTransaction,
 } from '../../src/lib/helm/transaction'
 import { toHex } from '../../src/lib/helm/hex'
-import type { Output, OutputId, Transaction } from '../../src/lib/helm/types'
+import type {
+  OrdinaryOutput,
+  OrdinaryTransaction,
+  Output,
+  OutputId,
+  Transaction,
+} from '../../src/lib/helm/types'
 
 // Frozen with Python hashlib.blake2s; signatures frozen with OpenSSL Ed25519.
 const SECRET_A = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'
@@ -92,7 +98,7 @@ function outpointBytes(id: OutputId): Uint8Array {
   return concat([hexBytes(id.tx_hash), Uint8Array.of(id.index)])
 }
 
-function outputBytes(output: Output): Uint8Array {
+function outputBytes(output: Output | OrdinaryOutput): Uint8Array {
   return concat([
     Uint8Array.of(output.version),
     be64(output.amount),
@@ -113,7 +119,7 @@ function independentSighash(outpoints: OutputId[], outputs: Output[]): Uint8Arra
 }
 
 function independentTransactionHash(
-  tx: Transaction,
+  tx: Transaction | OrdinaryTransaction,
   countWidth = 8,
 ): Uint8Array {
   const parts: Uint8Array[] = [countBytes(tx.inputs.length, countWidth)]
@@ -303,6 +309,16 @@ describe('Helm transaction hash', () => {
     expect(computeTransactionHash(maximum)).toEqual(independentTransactionHash(maximum))
   })
 
+  it('hashes read-only ordinary outputs with versions above V1', () => {
+    for (const version of [2, 3, 4, 255]) {
+      const tx: OrdinaryTransaction = {
+        ...signedTransaction(),
+        outputs: [{ ...OUTPUT_1, version }],
+      }
+      expect(computeTransactionHash(tx)).toEqual(independentTransactionHash(tx))
+    }
+  })
+
   it('hashes an empty transaction as two zero counts', () => {
     const hash = computeTransactionHash({ inputs: [], outputs: [] })
 
@@ -330,12 +346,14 @@ describe('Helm transaction hash', () => {
         outputs: [{ ...tx.outputs[0], amount: MAX_U64 + 1n }],
       }),
     ).toThrow(TransactionError)
-    expect(() =>
-      computeTransactionHash({
-        ...tx,
-        outputs: [{ ...tx.outputs[0], version: 0 as unknown as 1 }],
-      }),
-    ).toThrow(TransactionError)
+    for (const version of [0, 256, -1, 1.5]) {
+      expect(() =>
+        computeTransactionHash({
+          ...tx,
+          outputs: [{ ...tx.outputs[0], version }],
+        }),
+      ).toThrow(TransactionError)
+    }
   })
 })
 
@@ -545,6 +563,33 @@ describe('Ed25519 transaction signing', () => {
         secretKey: hexBytes(SECRET_A),
       }),
     ).rejects.toBeInstanceOf(TransactionError)
+
+    for (const version of [2, 4, 255]) {
+      await expect(
+        signTransaction({
+          outpoints: [OUTPOINT_1],
+          outputs: [{ ...OUTPUT_1, version: version as unknown as 1 }],
+          secretKey: hexBytes(SECRET_A),
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_OUTPUT' })
+    }
+
+    const plan = {
+      selectedUtxos: [{ id: OUTPOINT_1, output: OUTPUT_1 }],
+      outputs: [OUTPUT_1],
+      sighash: computeSighash([OUTPOINT_1], [OUTPUT_1]),
+    }
+    for (const version of [2, 4, 255]) {
+      await expect(
+        signPayment(
+          {
+            ...plan,
+            outputs: [{ ...OUTPUT_1, version: version as unknown as 1 }],
+          },
+          hexBytes(SECRET_A),
+        ),
+      ).rejects.toMatchObject({ code: 'INVALID_OUTPUT' })
+    }
   })
 
   it('does not log secret material while rejecting malformed secrets', async () => {

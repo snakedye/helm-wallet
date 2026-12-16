@@ -1,4 +1,5 @@
-import type { NodeProfile } from './types'
+import { assertWireHex } from './hex'
+import type { Hex32, NetworkBinding, NodeProfile } from './types'
 
 /** Every failure raised while normalizing a profile or planning a payment. */
 export type PaymentErrorCode =
@@ -43,6 +44,42 @@ function requiredString(value: unknown, label: string): string {
   return value
 }
 
+function normalizeNetworkHex(value: unknown, label: string): Hex32 {
+  if (typeof value !== 'string') {
+    throw profileError(`node profile ${label} must be 32 bytes of hexadecimal`)
+  }
+  try {
+    return assertWireHex(value, 32, `node profile ${label}`)
+  } catch {
+    throw profileError(
+      `node profile ${label} must be exactly 64 lowercase hexadecimal characters`,
+    )
+  }
+}
+
+function normalizeNetworkBinding(value: unknown): NetworkBinding | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  if (!isRecord(value)) {
+    throw profileError('node profile network binding must be an object')
+  }
+  const keys = Object.keys(value).sort()
+  if (
+    keys.length !== 2 ||
+    keys[0] !== 'genesisHash' ||
+    keys[1] !== 'networkId'
+  ) {
+    throw profileError(
+      'node profile network binding must contain only networkId and genesisHash',
+    )
+  }
+  return {
+    networkId: normalizeNetworkHex(value.networkId, 'networkId'),
+    genesisHash: normalizeNetworkHex(value.genesisHash, 'genesisHash'),
+  }
+}
+
 /**
  * Returns a fresh profile with the display fields normalized for planning and
  * fingerprinting. The generated id and the dedicated flag are preserved.
@@ -70,12 +107,14 @@ export function normalizeNodeProfile(profile: NodeProfile): NodeProfile {
     throw profileError('node profile base URL must not be empty after trimming')
   }
 
+  const network = normalizeNetworkBinding(profile.network)
   return {
     id,
     name,
     baseUrl,
     networkLabel,
     dedicated: profile.dedicated,
+    ...(network === undefined ? {} : { network }),
   }
 }
 

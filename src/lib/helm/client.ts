@@ -24,16 +24,23 @@ import {
   parseFeeEstimate,
   parseNodeErrorEnvelope,
   parseNodeInfo,
+  parseRevisedNodeInfo,
   parseTransactionHashBytes,
+  parseTransactionSettlement,
   parseTransactionStatus,
 } from './schemas'
-import type { NodeErrorEnvelope, NodeInfo } from './schemas'
+import type {
+  NodeErrorEnvelope,
+  NodeInfo,
+  RevisedNodeInfo,
+} from './schemas'
 import type {
   BroadcastOutcome,
   FeeEstimate,
   Hex32,
   MempoolEntry,
   Transaction,
+  TransactionSettlement,
   TransactionStatus,
   UtxoPage,
 } from './types'
@@ -351,9 +358,28 @@ export class HelmClient {
   }
 
   /**
-   * Reads `/info`, which carries the node's status, sync state, and tip. A
-   * quarantined node answers `503` with the same structured body, so that case
-   * resolves to a `NodeInfo` rather than a generic HTTP error.
+   * Reads revised `/info`, which carries the node's reported profile, network
+   * identity, work, supply, sync state, and tip. Only the exact revised shape
+   * is accepted; legacy and structured non-2xx responses fail typed.
+   */
+  async getNodeInfo(options: HelmRequestOptions = {}): Promise<RevisedNodeInfo> {
+    const response = await this.request(INFO_PATH, 'GET', options)
+    if (!response.ok) {
+      throw await httpError(response)
+    }
+    return decodeResponse(
+      response,
+      parseRevisedNodeInfo,
+      'NodeInfo',
+      options.signal,
+    )
+  }
+
+  /**
+   * Temporary compatibility method for unmigrated consumers. New network
+   * binding code uses getNodeInfo; AW-013 removes this legacy path. A
+   * quarantined legacy node answers `503` with the old structured body, so
+   * that case still resolves to a legacy `NodeInfo` here.
    */
   async getInfo(options: HelmRequestOptions = {}): Promise<NodeInfo> {
     const response = await this.request(INFO_PATH, 'GET', options)
@@ -423,6 +449,33 @@ export class HelmClient {
       'transaction status',
       options.signal,
     )
+  }
+
+  async getTransactionSettlement(
+    hash: Hex32,
+    options: HelmRequestOptions = {},
+  ): Promise<TransactionSettlement> {
+    const normalizedHash = normalizeWireHash(hash, 'transaction hash')
+    const response = await this.request(
+      `${TRANSACTIONS_PATH}/${normalizedHash}/settlement`,
+      'GET',
+      options,
+    )
+    if (!response.ok) {
+      throw await httpError(response)
+    }
+    const settlement = await decodeResponse(
+      response,
+      parseTransactionSettlement,
+      'transaction settlement',
+      options.signal,
+    )
+    if (settlement.tx_hash !== normalizedHash) {
+      throw new HelmIncompatibleResponseError(
+        'transaction settlement response does not match the requested transaction hash',
+      )
+    }
+    return settlement
   }
 
   async getFeeEstimate(

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { AppContextHarness } from '../../src/app/appContext'
 import { NodeSettings } from '../../src/features/settings/NodeSettings'
-import type { NodeInfo } from '../../src/lib/helm/schemas'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile } from '../../src/lib/helm/types'
 import { makeAppContext } from '../app/appFixture'
 
@@ -24,15 +24,23 @@ const CUSTOM: NodeProfile = {
   dedicated: false,
 }
 
-const INFO: NodeInfo = {
+const INFO: RevisedNodeInfo = {
   status: 'ok',
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 123n,
-  available_supply: 456n,
+  profile: 'helm-revised-pilot-v1',
+  network_id: '11'.repeat(32),
+  genesis_hash: '22'.repeat(32),
+  initial_supply: 1_000_000n,
+  cumulative_work: 0n,
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: 456n,
+  outside_pool: 0n,
+  historical_available_supply: 0n,
   public_key: 'bb'.repeat(32),
   peers: ['peer'],
-  cummulative_difficulty: 'cc'.repeat(32),
 }
 
 function renderSettings(
@@ -141,6 +149,7 @@ describe('node settings view', () => {
         name: 'Renamed node',
         baseUrl: CUSTOM.baseUrl,
         networkLabel: CUSTOM.networkLabel,
+        expectedProfile: CUSTOM,
       }),
     )
   })

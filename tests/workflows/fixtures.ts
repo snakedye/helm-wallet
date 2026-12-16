@@ -1,4 +1,4 @@
-import type { NodeProfile, OutputEntry } from '../../src/lib/helm/types'
+import type { BoundNodeProfile, OutputEntry } from '../../src/lib/helm/types'
 import {
   createRepositories,
   deleteWalletDatabase,
@@ -43,12 +43,16 @@ export const ACCOUNT: AccountRecord = {
   createdAt: '2026-12-01T00:00:00.000Z',
 }
 
-export const NODE_PROFILE: NodeProfile = {
+export const NODE_PROFILE: BoundNodeProfile = {
   id: 'node-1',
   name: 'Local node',
   baseUrl: 'http://127.0.0.1:3333',
   networkLabel: 'testnet',
   dedicated: true,
+  network: {
+    networkId: '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296',
+    genesisHash: 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc',
+  },
 }
 
 export const ZERO_32 = '00'.repeat(32)

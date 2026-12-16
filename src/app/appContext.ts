@@ -5,8 +5,12 @@ import type { AccountRecord, WalletRepositories } from '../lib/storage/db'
 import type { VaultSyncBus } from '../lib/storage/sync'
 import type { LockReason } from '../lib/vault/lock'
 import type { VaultService, VaultStatus } from '../lib/vault/service'
-import type { NodeInfo } from '../lib/helm/schemas'
-import type { MempoolEntry, NodeProfile } from '../lib/helm/types'
+import type { RevisedNodeInfo } from '../lib/helm/schemas'
+import type {
+  MempoolEntry,
+  NetworkBinding,
+  NodeProfile,
+} from '../lib/helm/types'
 import type { NodeConnectionState } from '../features/settings/connection'
 import type { RuntimeConfig } from './runtimeConfig'
 import type { ThemePreference } from './theme'
@@ -38,6 +42,16 @@ export interface NodeProfileInput {
   name: string
   baseUrl: string
   networkLabel: string
+  /** Binding accepted after reviewing a fresh /info probe. */
+  network?: NetworkBinding
+  /** Snapshot of the profile when an edit began, used for conflict checks. */
+  expectedProfile?: NodeProfile
+}
+
+export interface NodeProfileProbe {
+  baseUrl: string
+  info: RevisedNodeInfo
+  binding: NetworkBinding
 }
 
 export interface AppContextValue {
@@ -61,12 +75,17 @@ export interface AppContextValue {
   selectedProfileId: string | null
   selectedProfile: NodeProfile | null
   selectProfile: (id: string | null) => Promise<void>
+  probeProfile: (
+    input: { baseUrl: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<NodeProfileProbe>
   saveProfile: (input: NodeProfileInput) => Promise<NodeProfile>
+  confirmProfileNetwork: (id: string) => Promise<NodeProfile>
   deleteProfile: (id: string) => Promise<void>
   profileVersion: number
   nodeConnection: NodeConnectionState
   nodeSyncing: boolean
-  nodeInfo: NodeInfo | null
+  nodeInfo: RevisedNodeInfo | null
   nodeError: string | null
   checkConnection: (profile?: NodeProfile) => Promise<void>
   theme: ThemePreference
@@ -128,7 +147,9 @@ export type ProfilesContextValue = Pick<
   | 'selectedProfileId'
   | 'selectedProfile'
   | 'selectProfile'
+  | 'probeProfile'
   | 'saveProfile'
+  | 'confirmProfileNetwork'
   | 'deleteProfile'
   | 'profileVersion'
   | 'nodeConnection'

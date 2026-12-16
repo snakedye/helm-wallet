@@ -1,7 +1,7 @@
 import { Icon } from '../../app/icons'
 import { Badge, InlineNotice } from '../../app/ui'
 import type { NodeConnectionState } from './connection'
-import type { NodeInfo } from '../../lib/helm/schemas'
+import type { RevisedNodeInfo } from '../../lib/helm/schemas'
 import type { NodeProfile } from '../../lib/helm/types'
 import { isInsecureNodeUrl } from './urlValidation'
 
@@ -12,6 +12,9 @@ const STATE_TONE: Record<
   idle: 'neutral',
   checking: 'neutral',
   ready: 'success',
+  syncing: 'neutral',
+  unbound: 'warning',
+  mismatch: 'warning',
   quarantined: 'warning',
   unreachable: 'danger',
   incompatible: 'warning',
@@ -21,6 +24,9 @@ const STATE_LABEL: Record<NodeConnectionState, string> = {
   idle: 'Not checked',
   checking: 'Checking…',
   ready: 'Ready',
+  syncing: 'Syncing',
+  unbound: 'Network not confirmed',
+  mismatch: 'Network mismatch',
   quarantined: 'Reindex required',
   unreachable: 'Unreachable',
   incompatible: 'Incompatible',
@@ -29,7 +35,7 @@ const STATE_LABEL: Record<NodeConnectionState, string> = {
 export interface ConnectionStatusProps {
   profile: NodeProfile | null
   state: NodeConnectionState
-  info: NodeInfo | null
+  info: RevisedNodeInfo | null
   error: string | null
   online: boolean
 }
@@ -86,9 +92,9 @@ export function ConnectionStatus({
         >
           <dt className="text-muted">Tip height</dt>
           <dd className="font-medium tabular">{info.tip_height.toString()}</dd>
-          <dt className="text-muted">Available supply</dt>
+          <dt className="text-muted">Historical available supply</dt>
           <dd className="font-medium tabular">
-            {info.available_supply.toString()}
+            {info.historical_available_supply.toString()}
           </dd>
           <dt className="text-muted">Peers</dt>
           <dd className="font-medium tabular">{info.peers.length}</dd>

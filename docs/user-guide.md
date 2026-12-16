@@ -54,12 +54,14 @@ Home leads with **Spendable Balance**, the amount available for sending. Under i
 
 - **Committed to pending payments** — V1 outputs already spent by a payment still
   in the mempool.
-- **In outputs this wallet cannot spend** — V2/V3 outputs. The wallet lists them
-  but never selects them.
+- **In outputs this wallet cannot spend** — every non-V1 output version. Version
+  0 is excluded from reads; the wallet may list supported nonzero non-V1 rows but
+  never selects them for spending or incoming ownership.
 
-If the last balance was cached before this wallet version, Spendable shows as
-unavailable until the next refresh; the old total stays visible as stale
-Balance. Unknown is never shown as zero.
+Balance data is scoped to the network binding of the selected node profile. If
+the last balance was cached before this wallet version or belongs to a different
+network binding, it is not shown as current; Spendable shows as unavailable until
+the next matching refresh. Unknown is never shown as zero.
 
 The refresh button in the header is the wallet's only refresh control. It
 reloads what the current view shows: the balance and the connection check on
@@ -70,10 +72,10 @@ while the browser is offline.
 
 The same control carries the connection state, so the header has no separate
 status button. It shows the usual sync glyph while the node answers; when the
-node is unreachable, incompatible, or needs a reindex, or the browser is
-offline, the glyph becomes a broken link in the warning colour and its tooltip
-names the problem. The reason also appears on the view itself, and Advanced
-mode keeps the full detail on **Node**.
+node is unreachable, incompatible, syncing, unbound, or mismatched with the
+profile binding, or the browser is offline, the glyph becomes a broken link in
+the warning colour and its tooltip names the problem. The reason also appears on
+the view itself, and Advanced mode keeps the full detail on **Node**.
 
 ## 6. Send
 
@@ -82,10 +84,15 @@ Open **Send**.
 1. Enter the recipient's 64-character address or 128-character data-tagged address, paste it, scan a QR code, or choose a saved name.
 2. Enter an amount, or select **Max** to use the full Spendable Balance. The amount uses the base unit selected in Settings.
 3. Optionally enter a **Fee**. Leave it empty for a zero-fee payment. **Apply suggested fee** asks the node for its current rate, plans on fresh Spendable outputs, and writes the exact absolute fee. It never adds a fee on its own. **Max** subtracts the fee from the amount.
-4. Select **Review**. The wallet fetches current UTXOs and shows the recipient, amount, fee, and total.
+4. Select **Review**. The wallet fetches current UTXOs and shows the recipient, amount, fee, total, and network label.
 5. Select **Send** once. The result screen shows **Pending**, **Confirmed**, **Orphaned**, **Rejected**, or an unknown outcome.
 
-Changing the account, node profile, recipient, or amount invalidates the review. The wallet also refetches UTXOs and rechecks the plan fingerprint before signing. If UTXOs changed, review the payment again.
+Review and sending are blocked until the selected profile has a confirmed network
+binding and a fresh, matching, nonsyncing node response; syncing or an unbound or
+mismatched profile keeps the draft but blocks preparation and signing. Changing
+the account, node profile, recipient, or amount invalidates the review. The
+wallet also refetches UTXOs and rechecks the plan fingerprint before signing. If
+UTXOs changed, review the payment again.
 
 ## 7. Base unit
 
@@ -95,7 +102,7 @@ Open **Settings → Base unit** to choose **Helm** or **Micro-helm** for balance
 - **Micro-helm** shows whole micro-helm (µɛ). One helm is 1,000,000 micro-helm.
 - Both units spend the same funds. Micro-helm accepts whole numbers only; switch to helm to enter decimals.
 
-Only one broadcast is made for a reviewed payment. A matching 201, or a matching duplicate while the payment is still pending, is shown as **Payment sent**. A conflict, `422 invalid_transaction`, invalid request, or a reindex requirement is shown as **Payment not sent** with the node's reason. A timeout, network failure, rate limit, 5xx, or malformed success is shown as **Outcome unknown** and is never retried automatically. A rebroadcast after confirmation is a definitive rejection; the wallet does not offer it.
+Only one broadcast is made for a reviewed payment. A matching 201, or a matching duplicate while the payment is still pending, is shown as **Payment sent**. A conflict, `422 invalid_transaction`, or invalid request is shown as **Payment not sent** with the node's reason. If the selected profile or its binding changes before dispatch, the wallet records a local **Rejected** outcome saying “The connection changed before sending.” and sends nothing. A timeout, network failure, rate limit, 5xx, or malformed success is shown as **Outcome unknown** and is never retried automatically. A rebroadcast after confirmation is a definitive rejection; the wallet does not offer it.
 
 If the browser reloads after the submission record was saved but before a definitive result, startup marks the record unknown. Check Activity for confirmations; if it never confirms, prepare a new payment explicitly.
 
@@ -105,17 +112,18 @@ Activity lists payments sent through this browser, incoming funds this wallet ha
 
 Helm exposes current unspent outputs, not full transaction history. Incoming entries are the first time this wallet saw an output; the displayed time is that observation, not the original chain timestamp. A received output stays listed after it is spent.
 
-A mempool entry is a transaction the node has accepted but not yet mined. The wallet shows entries that spend from one of its accounts or pay one of its addresses, marked **In mempool** and **Pending**. An incoming pending entry is not part of the balance until it confirms; a pending outgoing payment should not be sent again. Mempool contents are node-reported and unordered.
+A mempool entry is a transaction the node has accepted but not yet mined. The wallet shows entries within the current network scope that pay one of its V1 addresses or spend a known owned V1 outpoint, marked **In mempool** and **Pending**. A public key in an arbitrary script input is not ownership evidence, and non-V1 outputs are not treated as owned incoming funds. An incoming pending entry is not part of the balance until it confirms; a pending outgoing payment should not be sent again. Mempool contents are node-reported and unordered.
 
-- **Received**: an output this wallet saw for one of its accounts. **In balance** means it is still unspent; **Spent** means it has left the current UTXO set.
+- **Received**: a V1 output this wallet saw for one of its accounts in the current network scope. **In balance** means it is still unspent; **Spent** means it has left the current UTXO set.
+- **Legacy network**: an older record or observation without network provenance. It remains readable as local history, but it does not contribute to live balance or pending status and its details have no live settlement controls.
 - **Submitting**: the persisted attempt has not reached a final result.
 - **Submitted**: the node returned a matching acceptance (created or pending duplicate).
 - **Confirmed**: the canonical status route reports the transaction in a block.
 - **Orphaned**: the transaction was in a block but is no longer on the canonical chain. Treat it as a warning; do not resend blindly.
 - **Outcome unknown**: no definitive acceptance was observed. Do not retry the signed payload. Confirmation lookup remains available.
-- **Rejected**: the node definitively refused the broadcast. The persisted reason is shown and remains after reload. Prepare a new payment explicitly to try again.
+- **Rejected**: the node definitively refused the broadcast, or the connection changed before dispatch. The persisted reason is shown and remains after reload. Prepare a new payment explicitly to try again.
 
-Select any entry to open **Transaction details** with the amount, status, dates, fee and total, full address, and transaction hash. Received entries show the account, output index, and first-seen time.
+Select any entry to open **Transaction details** with the amount, status, dates, fee and total, full address, and transaction hash. Received entries show the account, output index, and first-seen time. For revised sent payments and incoming observations, opening details requests settlement once from the originating bound profile. When the settlement result is canonical, the dialog shows its confirmation count and exact credited work (the work from the containing block through the tip; Genesis credit is zero) together. Pending, orphaned, missing, or failed settlement responses leave credited work unavailable, and lifecycle reconciliation remains with the status route. Settlement is never polled in the background.
 
 Confirmation polling runs only while a wallet tab is visible and unlocked. Anything still pending is checked every 10 seconds. A settled payment is checked on a slower schedule that grows with its age since the last change: every 10 seconds for the first 5 minutes, then about once a minute up to 30 minutes, every 3 minutes up to 2 hours, every 10 minutes up to 4 hours, and every 15 minutes beyond that. Locking the wallet or hiding the tab stops polling entirely.
 
@@ -131,14 +139,16 @@ Because settled payments are checked less often, a chain reorganization that aff
 
 Open **Settings → Node profiles**.
 
-- **Dedicated Node** is supplied by the deployment's runtime configuration and cannot be edited.
+- **Dedicated Node** is supplied by the deployment's runtime configuration with the compiled-in revised pilot network binding and cannot be edited.
 - **Add node profile** accepts a display name, full `http://` or `https://` URL, and network label. Base paths are allowed.
 - Credentials, query strings, fragments, encoded separators, and dot segments are rejected.
-- The header refresh button on this view checks the connection: it requests `/info` through the same-origin gateway and reports ready, unreachable, or incompatible.
-- Tip height, available supply, peer count, public key, and tip hash are shown when compatible.
-- Switching profiles marks cached data stale and clears any prepared payment.
+- Adding or confirming a custom profile probes `/info` and shows the node-reported profile, network ID, and Genesis hash for review. A profile may be saved unbound when the probe fails or confirmation is deferred, but it remains blocked from financial reads until **Confirm network** succeeds. Review a fresh `/info` result before committing a binding.
+- Editing the URL of a bound profile requires a fresh probe and confirmation on the same network. A different network requires a new profile; the same Genesis with another network ID is still a different network.
+- The header refresh button on this view checks the connection: it requests `/info` through the same-origin gateway and reports **Ready**, **Syncing**, **Unbound**, **Mismatch**, **Unreachable**, or **Incompatible**.
+- On a mismatch, the view shows the expected and reported identity so you can reconnect to the intended network or add a separate profile. Technical details show the reported profile, full network ID and Genesis hash, cumulative work, solved and announced difficulty, tip height, and peers.
+- Switching profiles marks cached data stale, scopes new reads to the profile binding, and clears any prepared payment.
 
-The network label is user-assigned. The Helm API does not prove chain identity. A successful `/info` check does not prove synchronization or honest balances.
+The network label is a user-assigned display label. Revised `/info` reports a network identity assertion that the wallet compares with the profile binding, so accidental switches are visible, but a dishonest node can lie about its reported identity. A successful `/info` check does not prove synchronization or honest balances, and the check and following requests are separate.
 
 ## 10. Backup and restore
 
@@ -170,10 +180,10 @@ Choose **Restore secret** to create a new encrypted vault from one raw 32-byte s
 
 ## 12. Security limits
 
-- A malicious node can lie about balances and confirmations.
-- A node operator can observe queried addresses and submitted transactions.
+- A malicious node can lie about its reported network identity, balances, confirmations, settlement work, and mempool contents.
+- A node operator can observe queried addresses, transaction hashes, and submitted transactions.
 - Helm exposes current UTXOs, not complete transaction history.
-- The wallet cannot verify chain identity or synchronization from the pinned API.
+- Revised `/info` exposes node-reported network identity, which the wallet can only compare with the chosen profile binding; it provides no cryptographic proof of chain identity or synchronization.
 - Keep the wallet on localhost. Remote exposure requires HTTPS, a reverse proxy, an allowed-host list, and access control.
 - No analytics, telemetry, price feeds, or third-party assets are loaded.
 

@@ -25,10 +25,11 @@ function makeDir() {
 
 function baseEnv() {
   const env = { ...process.env }
-  delete env.HELM_SECRET_KEY
-  delete env.SECRET_KEY
-  delete env.HELM_SECRET_KEY_FILE
-  delete env.OUT_FILE
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('HELM_') || key === 'SECRET_KEY' || key === 'OUT_FILE') {
+      delete env[key]
+    }
+  }
   return env
 }
 
@@ -48,6 +49,19 @@ function runEntrypoint({ dir, keyFile, secret, outFile }) {
       timeout: 15_000,
     },
   )
+}
+
+function runEntrypointCommand({ dir, keyFile, env = {}, command }) {
+  return spawnSync('sh', [script, 'sh', '-c', command], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...baseEnv(),
+      HELM_SECRET_KEY_FILE: keyFile,
+      ...env,
+    },
+    timeout: 15_000,
+  })
 }
 
 function readKey(file) {
@@ -137,5 +151,39 @@ describe('helm node entrypoint key lifecycle', () => {
     assert.equal(runEntrypoint({ dir, keyFile, outFile }).status, 0)
     assert.equal(modeOf(keyFile), 0o600)
     assert.equal(readFileSync(outFile, 'utf8'), 'cd'.repeat(32))
+  })
+})
+
+describe('helm node entrypoint revised defaults', () => {
+  it('defaults to the revised pilot profile without enabling mining or bootstrap', () => {
+    const dir = makeDir()
+    const keyFile = resolve(dir, 'secret.key')
+    const result = runEntrypointCommand({
+      dir,
+      keyFile,
+      command:
+        'printf "%s|%s|%s|%s|%s|%s|%s|%s" "$HELM_NETWORK_PROFILE" "$HELM_NETWORK_NAME" "$HELM_API_PORT" "$HELM_P2P_PORT" "$HELM_INDEX_DB_PATH" "$HELM_BLOCK_FILE" "${HELM_BOOTSTRAP_MULTIADDR-}" "${HELM_MINING_DIFFICULTY-}"',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(
+      result.stdout,
+      'helm-revised-pilot-v1|helm-exp-pilot|3333|9000|/var/lib/helm/index.db|/var/lib/helm/blocks.dat||',
+    )
+  })
+
+  it('honors explicit revised profile and network overrides', () => {
+    const dir = makeDir()
+    const keyFile = resolve(dir, 'secret.key')
+    const result = runEntrypointCommand({
+      dir,
+      keyFile,
+      env: {
+        HELM_NETWORK_PROFILE: 'file:/profiles/custom.json',
+        HELM_NETWORK_NAME: 'review-net',
+      },
+      command: 'printf "%s|%s" "$HELM_NETWORK_PROFILE" "$HELM_NETWORK_NAME"',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, 'file:/profiles/custom.json|review-net')
   })
 })

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 ARG HELM_REPOSITORY=https://github.com/snakedye/helm.git
-ARG HELM_COMMIT=6d695d0eb96af84a1e0346c31205b029287e8c47
+ARG HELM_COMMIT=05a11642ef1e509bcdb920bfae75e18c26c4f15e
 
 FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS builder
 ARG HELM_REPOSITORY
@@ -40,7 +40,8 @@ LABEL org.opencontainers.image.title="Helm Node" \
       org.opencontainers.image.revision="${HELM_COMMIT}" \
       org.opencontainers.image.licenses="UNLICENSED"
 
-ENV HELM_NETWORK_NAME=helm-testnet \
+ENV HELM_NETWORK_PROFILE=helm-revised-pilot-v1 \
+    HELM_NETWORK_NAME=helm-exp-pilot \
     HELM_API_PORT=3333 \
     HELM_P2P_PORT=9000 \
     HELM_INDEX_DB_PATH=/var/lib/helm/index.db \
@@ -52,9 +53,9 @@ USER helm
 VOLUME ["/var/lib/helm"]
 EXPOSE 3333 9000
 
-# A quarantined node (503 needs_reindex) is process-alive, not a failed container.
+# Only a successful revised /info response is healthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD curl --fail --silent http://127.0.0.1:3333/info >/dev/null || curl --silent http://127.0.0.1:3333/info | grep -q '"status":"quarantined"'
+  CMD curl --fail --silent http://127.0.0.1:3333/info >/dev/null
 
 ENTRYPOINT ["/usr/local/bin/helm-entrypoint"]
 CMD ["helm"]

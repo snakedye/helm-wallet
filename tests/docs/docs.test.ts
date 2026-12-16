@@ -11,6 +11,7 @@ const DOCS = [
   'docs/user-guide.md',
   'docs/security.md',
   'docs/troubleshooting.md',
+  'docs/glossary.md',
   'docs/release.md',
 ]
 const ENV_EXAMPLE = readFileSync(resolve(ROOT, '.env.example'), 'utf8')
@@ -81,10 +82,64 @@ describe('documentation consistency', () => {
   it('states the node trust, privacy, and local-activity limits', () => {
     const security = read('docs/security.md')
     expect(security).toMatch(/malicious node can lie/i)
-    expect(security).toMatch(/no chain identifier/i)
+    expect(security).toMatch(/no cryptographic network identity proof/i)
+    expect(security).toMatch(/node assertion/i)
     expect(security).toMatch(/analytics/i)
     const guide = read('docs/user-guide.md')
     expect(guide).toMatch(/not a complete chain history/i)
     expect(guide).toMatch(/No confirmations reported/i)
+  })
+
+  it('documents the revised-only contract, identity limits, and storage cutover', () => {
+    const readme = read('README.md')
+    expect(readme).toContain('05a11642ef1e509bcdb920bfae75e18c26c4f15e')
+    expect(readme).toContain('helm-revised-pilot-v1')
+    expect(readme).toContain('helm-revised-data')
+    expect(readme).toMatch(/revised Helm nodes only/i)
+    expect(readme).toMatch(/dishonest node can lie/i)
+    expect(readme).toMatch(/Existing `\.env`/i)
+    expect(readme).toMatch(/legacy quarantine or reindex flow/i)
+
+    const security = read('docs/security.md')
+    expect(security).toMatch(/dishonest node can present the\s+expected identity/i)
+    expect(security).toMatch(/storage_profile_mismatch/)
+    expect(security).toMatch(/no quarantine or manual reindex state/i)
+
+    const guide = read('docs/user-guide.md')
+    expect(guide).toMatch(/Legacy network/)
+    expect(guide).toMatch(/credited work/i)
+    expect(guide).toMatch(/non-V1/i)
+    expect(guide).toMatch(/Confirm network/)
+    expect(guide).toMatch(/Mismatch/)
+
+    const troubleshooting = read('docs/troubleshooting.md')
+    expect(troubleshooting).toContain('storage_profile_mismatch')
+    expect(troubleshooting).toMatch(/no legacy quarantine or reindex flow/i)
+    expect(troubleshooting).toContain('helm-revised-data')
+    expect(troubleshooting).toMatch(/Legacy network/)
+
+    const glossary = read('docs/glossary.md')
+    expect(glossary).toContain('05a11642ef1e509bcdb920bfae75e18c26c4f15e')
+    expect(glossary).toMatch(/credited work/i)
+    expect(glossary).toMatch(/storage_profile_mismatch/)
+    expect(glossary).toMatch(/no legacy quarantine or reindex flow/i)
+
+    const release = read('docs/release.md')
+    expect(release).toContain('helm-revised-data')
+    expect(release).toMatch(/old `helm-data`/i)
+    expect(release).toMatch(/IndexedDB v5|v5 database/i)
+    expect(release).toContain('HELM_NETWORK_PROFILE')
+    expect(release).toMatch(/override Compose defaults/i)
+    expect(release).toMatch(/helm-revised-pilot-v1/)
+  })
+
+  it('does not describe the removed quarantine and reindex flow as current behavior', () => {
+    for (const doc of DOCS) {
+      const contents = read(doc)
+      expect(contents, doc).not.toContain('status: "quarantined"')
+      expect(contents, doc).not.toContain('node_requires_reindex')
+      expect(contents, doc).not.toMatch(/manual reindex path/i)
+      expect(contents, doc).not.toContain('helm-testnet')
+    }
   })
 })

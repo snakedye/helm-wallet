@@ -304,7 +304,7 @@ test(
         '--filter',
         `label=com.docker.compose.project=${project}`,
         '--filter',
-        'label=com.docker.compose.volume=helm-data',
+        'label=com.docker.compose.volume=helm-revised-data',
       ]).stdout.trim()
       assert.ok(volumeName.startsWith(`${project}_`), volumeName)
 

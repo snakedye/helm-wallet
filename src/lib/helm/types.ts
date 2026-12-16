@@ -15,6 +15,9 @@ export interface NodeProfile {
   network?: NetworkBinding
 }
 
+/** A node profile with an accepted network identity binding. */
+export type BoundNodeProfile = NodeProfile & { network: NetworkBinding }
+
 export interface OutputId {
   tx_hash: Hex32
   index: number
@@ -32,8 +35,8 @@ export interface OutputEntry {
   output: Output
 }
 
-/** Output versions the node can return from wallet listings. */
-export type OutputVersion = 1 | 2 | 3
+/** Nonzero output versions returned by read-only node listings. */
+export type OutputVersion = number
 
 /** A wallet-listing output; transaction construction still requires V1. */
 export interface WalletOutput {
@@ -42,6 +45,9 @@ export interface WalletOutput {
   data: Hex32
   commitment: Hex32
 }
+
+/** Read-only ordinary output shape returned in mempool transactions. */
+export type OrdinaryOutput = WalletOutput
 
 export interface WalletOutputEntry {
   id: OutputId
@@ -107,15 +113,21 @@ export interface Transaction {
   outputs: Output[]
 }
 
+/** A read-only ordinary transaction with any nonzero output versions. */
+export interface OrdinaryTransaction {
+  inputs: Input[]
+  outputs: OrdinaryOutput[]
+}
+
 /** A transaction waiting in the node mempool and the fee it pays. */
 export interface MempoolEntry {
-  transaction: Transaction
+  transaction: OrdinaryTransaction
   fee: Amount
 }
 
 export interface TransactionPlan {
   accountId: string
-  nodeProfile: NodeProfile
+  nodeProfile: BoundNodeProfile
   recipient: Hex32
   /** Output data for a data-tagged recipient. */
   recipientData?: Hex32

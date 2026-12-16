@@ -98,9 +98,9 @@ export function NodeView() {
                 </dd>
               </div>
               <div>
-                <dt className="text-muted">Cumulative difficulty</dt>
+                <dt className="text-muted">Cumulative work</dt>
                 <dd className="mt-0.5 font-mono text-[13px] break-all">
-                  {nodeInfo?.cummulative_difficulty ?? 'Not loaded'}
+                  {nodeInfo?.cumulative_work.toString() ?? 'Not loaded'}
                 </dd>
               </div>
             </dl>

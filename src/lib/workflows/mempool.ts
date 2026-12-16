@@ -5,7 +5,7 @@ import type {
   Hex32,
   MempoolEntry,
   NodeProfile,
-  Output,
+  OrdinaryOutput,
 } from '../helm/types'
 import {
   accountAddresses,
@@ -45,14 +45,17 @@ export interface CollectMempoolActivityOptions {
 
 type OwnedAddress = { address: Hex32; data: Hex32 }
 
-function isOwnedOutput(output: Output, addresses: readonly OwnedAddress[]): boolean {
+function isOwnedOutput(
+  output: OrdinaryOutput,
+  addresses: readonly OwnedAddress[],
+): boolean {
   return addresses.some(
     (address) =>
       output.commitment === address.address && output.data === address.data,
   )
 }
 
-function sumOutputs(outputs: readonly Output[]): bigint {
+function sumOutputs(outputs: readonly OrdinaryOutput[]): bigint {
   let total = 0n
   for (const output of outputs) {
     total += output.amount

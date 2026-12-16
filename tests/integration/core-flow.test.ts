@@ -198,6 +198,10 @@ describe('funded real-node flow over the Compose gateway', () => {
       baseUrl: INTERNAL_NODE_URL,
       networkLabel: target.networkName,
       dedicated: true,
+      network: {
+        networkId: '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296',
+        genesisHash: 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc',
+      },
     }
 
     const plan: TransactionPlan = planPayment({

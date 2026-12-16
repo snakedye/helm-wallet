@@ -52,7 +52,11 @@ export function NodeSettings() {
     networkLabel: string
   }): Promise<void> {
     if (mode === 'edit' && editingProfile !== null) {
-      await saveProfile({ id: editingProfile.id, ...input })
+      await saveProfile({
+        id: editingProfile.id,
+        ...input,
+        expectedProfile: editingProfile,
+      })
     } else {
       await saveProfile(input)
     }

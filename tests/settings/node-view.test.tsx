@@ -3,18 +3,26 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { AppContextHarness } from '../../src/app/appContext'
 import { NodeView } from '../../src/features/settings/NodeView'
-import type { NodeInfo } from '../../src/lib/helm/schemas'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import { makeAppContext } from '../app/appFixture'
 
-const INFO: NodeInfo = {
+const INFO: RevisedNodeInfo = {
   status: 'ok',
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 4n,
-  available_supply: 1_000n,
+  profile: 'helm-revised-pilot-v1',
+  network_id: '11'.repeat(32),
+  genesis_hash: '22'.repeat(32),
+  initial_supply: 1_000_000n,
+  cumulative_work: 0n,
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: 1_000n,
+  outside_pool: 0n,
+  historical_available_supply: 0n,
   public_key: 'bb'.repeat(32),
   peers: ['peer-a'],
-  cummulative_difficulty: 'cc'.repeat(32),
 }
 
 function renderNode(overrides: Parameters<typeof makeAppContext>[0] = {}) {
@@ -34,7 +42,7 @@ describe('node view health', () => {
   it('shows the manual reindex path when quarantined', () => {
     renderNode({
       nodeConnection: 'quarantined',
-      nodeInfo: { ...INFO, status: 'quarantined', tip_height: 0n },
+      nodeInfo: { ...INFO, tip_height: 0n },
     })
 
     expect(screen.getByText('Manual reindex required')).toBeInTheDocument()
