@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest'
 
 import { HelmIncompatibleResponseError } from '../../src/lib/helm/errors'
 import {
+  REVISED_PILOT_BINDING,
   decodeFeeEstimate,
   decodeNodeInfo,
   decodeTransactionStatus,
   parseFeeEstimate,
   parseNodeErrorEnvelope,
   parseNodeInfo,
+  parseRevisedNodeInfo,
   parseTransactionHashBytes,
+  parseTransactionSettlement,
   parseTransactionStatus,
 } from '../../src/lib/helm/schemas'
 
@@ -144,6 +147,152 @@ describe('NodeInfo schema', () => {
   it('rejects invalid JSON as an incompatible response', () => {
     expect(() => parseNodeInfo('{')).toThrow(HelmIncompatibleResponseError)
     expect(() => parseNodeInfo('null')).toThrow(HelmIncompatibleResponseError)
+  })
+})
+
+const PILOT_GENESIS = 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
+const PILOT_NETWORK = '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
+const MAX_U64 = '18446744073709551615'
+const MAX_U128 = '340282366920938463463374607431768211455'
+const LARGE_WORK = (1n << 300n).toString()
+
+const revisedInfo = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: PILOT_GENESIS,
+  tip_height: 0,
+  profile: 'helm-revised-pilot-v1',
+  network_id: PILOT_NETWORK,
+  genesis_hash: PILOT_GENESIS,
+  initial_supply: '1000000',
+  cumulative_work: '0',
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: '1000000',
+  outside_pool: '0',
+  historical_available_supply: '0',
+  public_key: PUBLIC_KEY,
+  peers: [],
+}
+
+describe('revised NodeInfo schema', () => {
+  it('decodes the published pilot Genesis and exposes its binding', () => {
+    const info = parseRevisedNodeInfo(JSON.stringify(revisedInfo))
+    expect(info).toEqual({
+      ...revisedInfo,
+      tip_height: 0n,
+      initial_supply: 1000000n,
+      cumulative_work: 0n,
+      locked_supply: 1000000n,
+      outside_pool: 0n,
+      historical_available_supply: 0n,
+    })
+    expect(REVISED_PILOT_BINDING).toEqual({
+      networkId: PILOT_NETWORK,
+      genesisHash: PILOT_GENESIS,
+    })
+  })
+
+  it('preserves exact u64 and u128 values and work above 256 bits', () => {
+    const body = JSON.stringify({
+      ...revisedInfo,
+      initial_supply: MAX_U64,
+      locked_supply: MAX_U64,
+      historical_available_supply: MAX_U128,
+      cumulative_work: LARGE_WORK,
+    }).replace('"tip_height":0', `"tip_height":${MAX_U64}`)
+    expect(parseRevisedNodeInfo(body)).toMatchObject({
+      tip_height: BigInt(MAX_U64),
+      initial_supply: BigInt(MAX_U64),
+      locked_supply: BigInt(MAX_U64),
+      historical_available_supply: BigInt(MAX_U128),
+      cumulative_work: BigInt(LARGE_WORK),
+    })
+  })
+
+  it('requires the revised shape, canonical IDs, and valid unsigned fields', () => {
+    for (const body of [
+      objectBody(infoFields()),
+      JSON.stringify({ ...revisedInfo, available_supply: '2' }),
+      JSON.stringify({ ...revisedInfo, genesis_hash: undefined }),
+      JSON.stringify({ ...revisedInfo, genesis_hash: `0x${PILOT_GENESIS}` }),
+      JSON.stringify({ ...revisedInfo, network_id: PILOT_NETWORK.toUpperCase() }),
+      JSON.stringify({ ...revisedInfo, status: 'quarantined' }),
+      JSON.stringify({ ...revisedInfo, locked_supply: 10 }),
+      JSON.stringify({ ...revisedInfo, outside_pool: '18446744073709551616' }),
+      JSON.stringify({ ...revisedInfo, historical_available_supply: '340282366920938463463374607431768211456' }),
+      JSON.stringify({ ...revisedInfo, cumulative_work: '01' }),
+      JSON.stringify({ ...revisedInfo, cumulative_work: '1'.repeat(129) }),
+      JSON.stringify({ ...revisedInfo, tip_solved_difficulty: 65536 }),
+      JSON.stringify({ ...revisedInfo, tip_announced_difficulty: -1 }),
+      '{',
+    ]) {
+      expect(() => parseRevisedNodeInfo(body)).toThrow(HelmIncompatibleResponseError)
+    }
+  })
+})
+
+describe('transaction settlement schema', () => {
+  const pending = {
+    tx_hash: TIP_HASH,
+    canonical: false,
+    block_hash: null,
+    confirmations: 0,
+    credited_work: '0',
+    included_height: null,
+  }
+
+  it('decodes pending and orphaned settlement with zero work', () => {
+    for (const wire of [
+      pending,
+      { ...pending, block_hash: BLOCK_HASH, included_height: 1 },
+    ]) {
+      expect(parseTransactionSettlement(JSON.stringify(wire))).toEqual({
+        ...wire,
+        confirmations: 0n,
+        credited_work: 0n,
+      })
+    }
+  })
+
+  it('decodes canonical work including zero at Genesis and values above 256 bits', () => {
+    for (const [height, work] of [[0, '0'], [1, LARGE_WORK]] as const) {
+      const wire = {
+        ...pending,
+        canonical: true,
+        block_hash: BLOCK_HASH,
+        confirmations: 1,
+        credited_work: work,
+        included_height: height,
+      }
+      expect(parseTransactionSettlement(JSON.stringify(wire))).toEqual({
+        ...wire,
+        confirmations: 1n,
+        credited_work: BigInt(work),
+      })
+    }
+  })
+
+  it('rejects inconsistent lifecycle combinations and malformed values', () => {
+    for (const wire of [
+      { ...pending, confirmations: 1 },
+      { ...pending, credited_work: '1' },
+      { ...pending, credited_work: '00' },
+      { ...pending, credited_work: 0 },
+      { ...pending, included_height: 1 },
+      { ...pending, block_hash: BLOCK_HASH },
+      { ...pending, block_hash: BLOCK_HASH, included_height: 4294967296 },
+      { ...pending, canonical: true, confirmations: 1 },
+      { ...pending, canonical: true, block_hash: BLOCK_HASH, included_height: 1 },
+      { ...pending, canonical: 'false' },
+      { ...pending, tx_hash: TIP_HASH.toUpperCase() },
+      { ...pending, block_hash: undefined },
+      { ...pending, status: 'pending' },
+    ]) {
+      expect(() => parseTransactionSettlement(JSON.stringify(wire))).toThrow(
+        HelmIncompatibleResponseError,
+      )
+    }
   })
 })
 

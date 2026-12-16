@@ -4,14 +4,16 @@ import { webcrypto } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { importAccountSecret } from '../../src/lib/helm/address'
-import { createVault } from '../../src/lib/vault/crypto'
-import type { VaultEnvelope } from '../../src/lib/vault/types'
+import { importAccountRecord, newAccountAddressRecord } from '../../src/lib/vault/accounts'
+import { createVault, decryptVault } from '../../src/lib/vault/crypto'
+import type { VaultEnvelope, VaultPlaintext } from '../../src/lib/vault/types'
 import {
   ACCOUNTS_STORE,
   ACTIVITY_STORE,
   BACKUP_REMINDER_KEY,
   BALANCE_EPOCH_STORE,
   INCOMING_ACTIVITY_KEY,
+  REVISED_INCOMING_ACTIVITY_KEY,
   CACHE_STORE,
   RECIPIENTS_STORE,
   SETTINGS_STORE,
@@ -90,12 +92,12 @@ afterEach(async () => {
 })
 
 describe('storage migrations', () => {
-  it('creates the version-4 stores and indexes', async () => {
+  it('creates the version-5 stores and indexes', async () => {
     const name = nextDatabaseName()
     const db = await open(name)
 
     expect(db.version).toBe(WALLET_DB_VERSION)
-    expect(WALLET_DB_VERSION).toBe(4)
+    expect(WALLET_DB_VERSION).toBe(5)
     expect(Array.from(db.objectStoreNames).sort()).toEqual(
       [
         VAULT_STORE,
@@ -116,8 +118,11 @@ describe('storage migrations', () => {
       ['address', 'createdAt'],
     )
     expect(Array.from(transaction.objectStore(ACTIVITY_STORE).indexNames).sort()).toEqual(
-      ['accountId', 'planFingerprint', 'status'],
+      ['accountId', 'nodeProfileNetwork', 'planFingerprint', 'status'],
     )
+    expect(
+      transaction.objectStore(ACTIVITY_STORE).index('nodeProfileNetwork').keyPath,
+    ).toEqual(['nodeProfileId', 'networkId'])
     expect(
       Array.from(transaction.objectStore(CACHE_STORE).indexNames).sort(),
     ).toEqual(['accountId', 'nodeProfileId'])
@@ -149,7 +154,7 @@ describe('storage migrations', () => {
     openDatabases.splice(openDatabases.indexOf(versionOne), 1)
 
     const upgraded = await open(name)
-    expect(upgraded.version).toBe(4)
+    expect(upgraded.version).toBe(WALLET_DB_VERSION)
     const transaction = upgraded.transaction(CACHE_STORE, 'readonly')
     expect(
       Array.from(transaction.objectStore(CACHE_STORE).indexNames).sort(),
@@ -178,6 +183,127 @@ describe('storage migrations', () => {
     })
   })
 
+  it('preserves a populated v4 vault and keeps its legacy financial records out of network reads', async () => {
+    const name = nextDatabaseName()
+    const db = await open(name, 4)
+    const legacy = createRepositories(db)
+    const { secretKeyHex, addressSeedHex, ...publicAccount } = await importAccountRecord(
+      'Primary',
+      SECRET,
+      { id: 'account-1', createdAt: '2026-12-01T00:00:00.000Z' },
+    )
+    if (addressSeedHex === undefined) {
+      throw new Error('The imported fixture account is missing its address seed')
+    }
+    const derivedAddress = newAccountAddressRecord(
+      publicAccount.publicKeyHex,
+      addressSeedHex,
+      1,
+      { id: 'derived-1', createdAt: publicAccount.createdAt },
+    )
+    const account = { ...publicAccount, additionalAddresses: [derivedAddress] }
+    const plaintext: VaultPlaintext = {
+      version: 1,
+      accounts: [{ ...account, secretKeyHex, addressSeedHex }],
+    }
+    const envelope = await createVault(plaintext, PASSWORD)
+    const nodeProfileId = 'profile-1'
+    const networkId = 'aa'.repeat(32)
+    const otherNetworkId = 'bb'.repeat(32)
+    const record = {
+      id: 'legacy',
+      accountId: account.id,
+      nodeProfileId,
+      planFingerprint: 'cc'.repeat(32),
+      transactionHash: 'dd'.repeat(32),
+      recipient: derivedAddress.address,
+      amount: '100',
+      fee: '0',
+      status: 'submitting' as const,
+      confirmations: '0',
+      createdAt: account.createdAt,
+      updatedAt: account.createdAt,
+    }
+    const cache = {
+      accountId: account.id,
+      nodeProfileId,
+      amount: '100',
+      spendableAmount: '100',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: account.createdAt,
+      stale: false,
+      epoch: 0,
+    }
+    await legacy.vault.create(envelope, [account])
+    const contact = await legacy.recipients.create({ label: 'Alice', address: account.address })
+    await legacy.activity.create(record)
+    await legacy.cache.put(cache)
+    db.close()
+
+    const upgraded = createRepositories(await open(name))
+    const storedEnvelope = await upgraded.vault.get()
+    expect(storedEnvelope).toEqual(envelope)
+    if (storedEnvelope === undefined) {
+      throw new Error('The upgraded vault is missing')
+    }
+    await expect(decryptVault(storedEnvelope, PASSWORD)).resolves.toEqual(plaintext)
+    await expect(upgraded.accounts.get(account.id)).resolves.toEqual(account)
+    await expect(upgraded.recipients.get(contact.id)).resolves.toEqual(contact)
+    await expect(upgraded.activity.listByAccount(account.id)).resolves.toEqual([record])
+    await expect(upgraded.cache.get(account.id, nodeProfileId)).resolves.toEqual(cache)
+    await expect(upgraded.activity.listByNetwork(nodeProfileId, networkId)).resolves.toEqual([])
+    await expect(upgraded.cache.get(account.id, nodeProfileId, networkId)).resolves.toBeUndefined()
+
+    const scopedRecord = { ...record, id: 'revised', networkId }
+    const scopedCache = {
+      ...cache,
+      networkId,
+      ownedV1Outpoints: [{ tx_hash: record.transactionHash, index: 0 }],
+    }
+    await upgraded.activity.create(scopedRecord)
+    await upgraded.activity.create({ ...record, id: 'other-network', networkId: otherNetworkId })
+    await upgraded.activity.create({ ...scopedRecord, id: 'other-profile', nodeProfileId: 'profile-2' })
+    await upgraded.cache.put(scopedCache)
+
+    await expect(upgraded.activity.listByNetwork(nodeProfileId, networkId)).resolves.toEqual([
+      scopedRecord,
+    ])
+    await expect(upgraded.cache.get(account.id, nodeProfileId, networkId)).resolves.toEqual(
+      scopedCache,
+    )
+    await expect(upgraded.cache.get(account.id, nodeProfileId, otherNetworkId)).resolves.toBeUndefined()
+    await expect(upgraded.cache.listByNetwork(nodeProfileId, networkId)).resolves.toEqual([
+      scopedCache,
+    ])
+    await expect(upgraded.cache.listByNetwork(nodeProfileId, otherNetworkId)).resolves.toEqual([])
+  })
+
+  it('commits settings read-modify-writes atomically across open connections', async () => {
+    const name = nextDatabaseName()
+    const first = createRepositories(await open(name)).settings
+    const second = createRepositories(await open(name)).settings
+    const key = 'helm.nodeProfiles.v1'
+
+    await first.put(key, ['existing'])
+    const [firstResult, secondResult] = await Promise.all([
+      first.update(key, (current) => [...(current as string[]), 'first']),
+      second.update(key, (current) => [...(current as string[]), 'second']),
+    ])
+    expect(firstResult).toEqual(['existing', 'first'])
+    expect(secondResult).toEqual(['existing', 'first', 'second'])
+
+    const conflict = new Error('Profile changed')
+    await expect(
+      second.update(key, () => {
+        throw conflict
+      }),
+    ).rejects.toBe(conflict)
+    await expect(first.get(key)).resolves.toEqual(['existing', 'first', 'second'])
+  })
+
   it('commits a vault and public account metadata through the repositories', async () => {
     const name = nextDatabaseName()
     const db = await open(name)
@@ -201,7 +327,7 @@ describe('storage migrations', () => {
     const failingMigrations = [
       ...MIGRATIONS,
       {
-        version: 5,
+        version: WALLET_DB_VERSION + 1,
         migrate(database: IDBDatabase) {
           database.createObjectStore('partial-migration')
           throw new Error('migration failed')
@@ -209,10 +335,12 @@ describe('storage migrations', () => {
       },
     ]
 
-    await expect(open(name, 5, failingMigrations)).rejects.toThrow('migration failed')
+    await expect(open(name, WALLET_DB_VERSION + 1, failingMigrations)).rejects.toThrow(
+      'migration failed',
+    )
 
     const reopened = await open(name)
-    expect(reopened.version).toBe(4)
+    expect(reopened.version).toBe(WALLET_DB_VERSION)
     expect(Array.from(reopened.objectStoreNames)).not.toContain('partial-migration')
     const repos = createRepositories(reopened)
     await expect(repos.vault.get()).resolves.toEqual(envelope)
@@ -408,6 +536,9 @@ describe('storage migrations', () => {
     await repos.settings.put(INCOMING_ACTIVITY_KEY, {
       'account|tx:0': { firstSeenAt: '2026-12-03T12:00:00.000Z' },
     })
+    await repos.settings.put(REVISED_INCOMING_ACTIVITY_KEY, {
+      'network|account|tx:0': { firstSeenAt: '2026-12-03T12:00:00.000Z' },
+    })
     await repos.cache.put({
       accountId: account.id,
       nodeProfileId: 'node-1',
@@ -449,6 +580,7 @@ describe('storage migrations', () => {
     await expect(
       repos.settings.get(INCOMING_ACTIVITY_KEY),
     ).resolves.toBeUndefined()
+    await expect(repos.settings.get(REVISED_INCOMING_ACTIVITY_KEY)).resolves.toBeUndefined()
     const recipients = db.transaction(RECIPIENTS_STORE, 'readonly')
     await expect(
       new Promise((resolve, reject) => {
@@ -533,7 +665,7 @@ describe('storage migrations', () => {
     })
   })
 
-  it('migrates every cache row and leaves fresh v4 writes intact', async () => {
+  it('migrates every cache row and leaves fresh writes intact', async () => {
     const name = nextDatabaseName()
     const versionThree = await open(name, 3, MIGRATIONS)
     const write = versionThree.transaction(CACHE_STORE, 'readwrite')

@@ -66,7 +66,7 @@ export async function setupFixture(
         new Date(now - minutesAgo * 60_000).toISOString()
 
       return new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open('helm-wallet', 4)
+        const open = indexedDB.open('helm-wallet')
         open.onerror = () => reject(open.error)
         open.onsuccess = () => {
           const db = open.result

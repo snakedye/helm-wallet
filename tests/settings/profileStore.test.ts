@@ -22,6 +22,11 @@ function fakeSettings(): SettingsRepository {
     async put(key, value) {
       values.set(key, value)
     },
+    async update(key, change) {
+      const next = change(values.get(key))
+      values.set(key, next)
+      return next
+    },
     async clear() {
       values.clear()
     },

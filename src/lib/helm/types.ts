@@ -1,12 +1,18 @@
 export type Hex32 = string
 export type Amount = bigint
 
+export interface NetworkBinding {
+  networkId: Hex32
+  genesisHash: Hex32
+}
+
 export interface NodeProfile {
   id: string
   name: string
   baseUrl: string
   networkLabel: string
   dedicated: boolean
+  network?: NetworkBinding
 }
 
 export interface OutputId {
@@ -63,6 +69,15 @@ export interface TransactionStatus {
   height: number | null
   fee: Amount | null
   vsize: bigint | null
+}
+
+export interface TransactionSettlement {
+  tx_hash: Hex32
+  canonical: boolean
+  block_hash: Hex32 | null
+  confirmations: bigint
+  credited_work: bigint
+  included_height: number | null
 }
 
 export interface FeeEstimate {
