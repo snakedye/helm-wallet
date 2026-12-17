@@ -43,11 +43,13 @@ The development override serves the wallet from the mounted source tree, so edit
 docker compose -f compose.yaml -f compose.dev.yaml up --build
 ```
 
+The development override switches both services to host networking with mDNS local discovery enabled (`HELM_MDNS=true`, `HELM_PEER_DISCOVERY=mdns`) so the bundled node can discover and be discovered by another compatible Helm 0.3 node on the same host or LAN. It keeps the node API bound to `127.0.0.1:3333` and the wallet bound to `127.0.0.1:${WALLET_PORT:-8080}` on the host, with the wallet connecting through loopback.
+
 The first start still builds the image and installs dependencies. After that, code changes are picked up automatically; re-run with `--build` only when `package.json` or `package-lock.json` changes.
 
 ### Local peer discovery
 
-To let the bundled node discover and be discovered by another Helm 0.3 node on the same host or LAN using mDNS, add the local-discovery override:
+To let the production stack discover and be discovered by another Helm 0.3 node on the same host or LAN using mDNS, add the local-discovery override:
 
 ```bash
 docker compose -f compose.yaml -f compose.local-discovery.yaml up --build
@@ -57,7 +59,7 @@ This override switches both services to host networking so mDNS multicast is not
 
 - Set a distinct `HELM_P2P_PORT` (for example `9001`) if another local node already uses `9000`; the listener and host port are the same under host networking.
 - Both nodes must use compatible Helm 0.3 network identity and mDNS peer discovery.
-- Use this override with the production stack, not with `compose.dev.yaml`.
+- Use this override with the production stack; `compose.dev.yaml` already enables host networking and local discovery.
 
 ## Local development
 
@@ -129,7 +131,7 @@ The gateway can reach private addresses for local and container nodes. Keep the 
 | Variable | Purpose |
 |---|---|
 | `WALLET_PORT` | Loopback host port for the wallet |
-| `HELM_P2P_PORT` | Published Helm peer-to-peer port |
+| `HELM_P2P_PORT` | Published Helm peer-to-peer port (host listener port with host networking) |
 | `HELM_BLOCK_FILE` | Full block store path. Keep the default for full storage or set it empty on fresh storage for a pruned node. |
 | `HELM_GOSSIP_NAMESPACE` | Optional peer gossip namespace and dedicated wallet network label. An empty value displays `Helm 0.3` in the wallet. Network identity comes from the node build. |
 | `HELM_BOOTSTRAP_MULTIADDR` | Optional peer bootstrap address; empty by default with no legacy peer default |

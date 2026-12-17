@@ -179,22 +179,33 @@ describe('compose development override', () => {
   const node = service(config, 'helm-node')
   const wallet = service(config, 'wallet')
 
-  it('keeps full storage defaults and mining disabled in development', () => {
+  it('keeps full storage defaults, host discovery, and mining disabled in development', () => {
+    assert.equal(node.network_mode, 'host')
+    assert.equal(wallet.network_mode, 'host')
+    assert.equal(node.environment.HELM_MDNS, 'true')
+    assert.equal(node.environment.HELM_PEER_DISCOVERY, 'mdns')
     assert.equal(node.environment.HELM_GOSSIP_NAMESPACE, '')
     assert.equal(node.environment.HELM_MINING_ENABLED, 'false')
     assert.equal(node.environment.HELM_BOOTSTRAP_MULTIADDR, '')
     assert.equal(wallet.environment.HELM_GOSSIP_NAMESPACE, '')
   })
 
-  it('keeps the node API private and wallet on loopback', () => {
-    const walletPort = portFor(wallet, 8080)
-    assert.ok(walletPort)
-    assert.equal(walletPort.host_ip, '127.0.0.1')
+  it('keeps the node API private and the wallet on loopback', () => {
+    assert.equal(node.environment.HELM_API_BIND, '127.0.0.1')
+    assert.equal(wallet.environment.HOST, '127.0.0.1')
+    assert.equal(wallet.environment.PORT, '8081')
+    assert.equal(
+      wallet.environment.HELM_DEDICATED_NODE_URL,
+      'http://127.0.0.1:3333',
+    )
+    assert.equal((node.ports ?? []).length, 0)
+    assert.equal((wallet.ports ?? []).length, 0)
   })
 
   it('serves the wallet from the mounted source tree with hot reload', () => {
     assert.equal(wallet.build.target, 'dev')
     assert.match(wallet.command.join(' '), /npm run dev/u)
+    assert.match(wallet.command.join(' '), /--host 127\.0\.0\.1 --port 8080/u)
     const sourceMount = (wallet.volumes ?? []).find(
       (entry) => entry.target === '/app' && entry.type === 'bind',
     )
@@ -267,6 +278,17 @@ describe('compose publication overrides', () => {
     assert.equal(node.environment.HELM_P2P_PORT, '9000')
   })
 
+  it('honors WALLET_PORT for the development server port', () => {
+    const envFile = makeEnvFile('WALLET_PORT=8181\n')
+    const config = composeConfig({
+      envFile,
+      files: ['compose.yaml', 'compose.dev.yaml'],
+    })
+    const wallet = service(config, 'wallet')
+    assert.equal(wallet.environment.PORT, '8081')
+    assert.match(wallet.command.join(' '), /--host 127\.0\.0\.1 --port 8181/u)
+  })
+
   it('honors reviewed revised-network settings from an existing environment file', () => {
     const envFile = makeEnvFile(
       [
@@ -275,6 +297,7 @@ describe('compose publication overrides', () => {
         'HELM_MINING_ENABLED=true',
         'HELM_MINING_LAZY=false',
         'HELM_BLOCK_FILE=',
+        'HELM_DEDICATED_NODE_URL=http://127.0.0.1:4444',
         '',
       ].join('\n'),
     )
@@ -290,6 +313,10 @@ describe('compose publication overrides', () => {
     assert.equal(node.environment.HELM_MINING_LAZY, 'false')
     assert.equal(node.environment.HELM_BLOCK_FILE, '')
     assert.equal(wallet.environment.HELM_GOSSIP_NAMESPACE, 'review-net')
+    assert.equal(
+      wallet.environment.HELM_DEDICATED_NODE_URL,
+      'http://127.0.0.1:4444',
+    )
   })
 })
 

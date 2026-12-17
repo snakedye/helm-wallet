@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const nodeImage = 'helm-wallet-node:local'
 const walletImage = 'helm-wallet-frontend:local'
-const internalNodeUrl = 'http://helm-node:3333'
+const internalNodeUrl = 'http://127.0.0.1:3333'
 const zero32 = '00'.repeat(32)
 const HELM_03 = {
   networkId: '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253',
@@ -213,34 +213,11 @@ function publishedPorts(inspect) {
   )
 }
 
-function assertOnlyP2pAndLoopbackWalletPorts(
-  nodeInspect,
-  walletInspect,
-  { p2pPort, walletPort },
-) {
-  assert.equal(nodeInspect.NetworkSettings.Ports['3333/tcp'] ?? null, null)
-  const nodePorts = publishedPorts(nodeInspect)
-  assert.deepEqual(
-    nodePorts.map(([port]) => port),
-    ['9000/tcp'],
-  )
-  const p2p = nodePorts[0][1]
-  assert.ok(p2p.some((entry) => entry.HostPort === String(p2pPort)))
-  assert.ok(
-    p2p.every(
-      (entry) => entry.HostIp === '0.0.0.0' || entry.HostIp === '::',
-    ),
-  )
-
-  const walletPorts = publishedPorts(walletInspect)
-  assert.deepEqual(
-    walletPorts.map(([port]) => port),
-    ['8080/tcp'],
-  )
-  const publish = walletPorts[0][1]
-  assert.equal(publish.length, 1)
-  assert.equal(publish[0].HostIp, '127.0.0.1')
-  assert.equal(publish[0].HostPort, String(walletPort))
+function assertHostNetworkingWithoutPublishedPorts(nodeInspect, walletInspect) {
+  assert.equal(nodeInspect.HostConfig?.NetworkMode, 'host')
+  assert.equal(walletInspect.HostConfig?.NetworkMode, 'host')
+  assert.deepEqual(publishedPorts(nodeInspect), [])
+  assert.deepEqual(publishedPorts(walletInspect), [])
 }
 
 function assertNoLeftovers(project) {
@@ -321,7 +298,7 @@ test(
         `HELM_GOSSIP_NAMESPACE=${networkName}`,
         'HELM_BOOTSTRAP_MULTIADDR=',
         'HELM_MINING_ENABLED=true',
-        'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
+        'HELM_DEDICATED_NODE_URL=http://127.0.0.1:3333',
         'HELM_ALLOWED_HOSTS=localhost,127.0.0.1',
         // Deliberately omit HELM_SECRET_KEY so the entrypoint generates it into
         // the named volume; recreation must therefore preserve the same key.
@@ -443,10 +420,7 @@ test(
         [volumeName],
       )
       const walletBefore = inspectService(envFile, project, 'wallet')
-      assertOnlyP2pAndLoopbackWalletPorts(nodeBefore, walletBefore, {
-        p2pPort,
-        walletPort,
-      })
+      assertHostNetworkingWithoutPublishedPorts(nodeBefore, walletBefore)
 
       compose(
         [
@@ -503,10 +477,7 @@ test(
       )
       assert.equal(mountAfter?.Name, volumeName)
       const walletAfter = inspectService(envFile, project, 'wallet')
-      assertOnlyP2pAndLoopbackWalletPorts(nodeAfter, walletAfter, {
-        p2pPort,
-        walletPort,
-      })
+      assertHostNetworkingWithoutPublishedPorts(nodeAfter, walletAfter)
 
       compose(['down', '--volumes', '--remove-orphans', '--timeout', '20'], {
         allowFailure: true,
@@ -532,8 +503,10 @@ test(
           volume: volumeName,
           filesBefore,
           filesAfter,
-          nodeApiPorts: nodeAfter.NetworkSettings.Ports['3333/tcp'] ?? null,
-          walletPorts: walletAfter.NetworkSettings.Ports['8080/tcp'],
+          hostNetworking: {
+            node: nodeAfter.HostConfig?.NetworkMode,
+            wallet: walletAfter.HostConfig?.NetworkMode,
+          },
           containersAndVolumesRemaining: 0,
         })}`,
       )

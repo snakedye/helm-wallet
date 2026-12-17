@@ -60,19 +60,23 @@ describe('backup view', () => {
     renderWithApp(<BackupView />, app)
 
     expect(
-      screen.getByText(/requires both the file and its password/i),
+      screen.getByText(/keep the file and its password/i),
     ).toBeInTheDocument()
-    expect(screen.getByText(/no separate recovery key/i)).toBeInTheDocument()
+    const help = screen.getByRole('button', { name: 'About encrypted backups' })
+    await user.click(help)
+    expect(screen.getByText(/there is no recovery key/i)).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(help).toHaveAttribute('aria-expanded', 'false')
 
     await user.click(
-      screen.getByRole('button', { name: 'Download encrypted backup' }),
+      screen.getByRole('button', { name: 'Download backup' }),
     )
 
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
     expect(vault.exportBackupWithRevision).toHaveBeenCalledTimes(1)
     expect(screen.getByText(/backup download started/i)).toBeInTheDocument()
     expect(
-      screen.getByText(/does not prove the file was stored safely/i),
+      screen.getByText(/check that the file was saved before confirming/i),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'I saved this backup' }),
@@ -88,7 +92,7 @@ describe('backup view', () => {
     renderWithApp(<BackupView />, app)
 
     await user.click(
-      screen.getByRole('button', { name: 'Download encrypted backup' }),
+      screen.getByRole('button', { name: 'Download backup' }),
     )
     await user.click(
       screen.getByRole('button', { name: 'I saved this backup' }),
@@ -104,7 +108,7 @@ describe('backup view', () => {
       ),
     )
     expect(
-      screen.getByText(/backup acknowledged for this vault revision/i),
+      screen.getByText(/backup marked as saved/i),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'I saved this backup' }),
@@ -121,7 +125,7 @@ describe('backup view', () => {
     renderWithApp(<BackupView />, app)
 
     await user.click(
-      screen.getByRole('button', { name: 'Download encrypted backup' }),
+      screen.getByRole('button', { name: 'Download backup' }),
     )
     await user.click(
       screen.getByRole('button', { name: 'I saved this backup' }),
@@ -150,7 +154,7 @@ describe('backup view', () => {
     renderWithApp(<BackupView />, app)
 
     await user.click(
-      screen.getByRole('button', { name: 'Download encrypted backup' }),
+      screen.getByRole('button', { name: 'Download backup' }),
     )
 
     await waitFor(() =>
@@ -178,7 +182,7 @@ describe('backup view', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(/backup reminder: this vault has not been saved/i),
+        screen.getByText(/vault changes need a backup/i),
       ).toBeInTheDocument(),
     )
   })
@@ -197,7 +201,7 @@ describe('backup view', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByText(/backup reminder: this vault has not been saved/i),
+        screen.queryByText(/vault changes need a backup/i),
       ).not.toBeInTheDocument(),
     )
 
@@ -210,7 +214,7 @@ describe('backup view', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(/backup reminder: this vault has not been saved/i),
+        screen.getByText(/vault changes need a backup/i),
       ).toBeInTheDocument(),
     )
   })
@@ -221,7 +225,7 @@ describe('backup view', () => {
     renderWithApp(<VaultSettings />, app)
 
     expect(
-      screen.getByRole('button', { name: 'Download encrypted backup' }),
+      screen.getByRole('button', { name: 'Download backup' }),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Delete vault' }))

@@ -1,6 +1,5 @@
 import { useId } from 'react'
 
-import { Icon } from '../../app/icons'
 import { Badge, InlineNotice } from '../../app/ui'
 import type { NodeConnectionState } from './connection'
 import {
@@ -140,16 +139,6 @@ export function ConnectionStatus({
           The Helm node response is incompatible or returned an error.
         </InlineNotice>
       ) : null}
-
-      <p className="flex gap-2 text-sm text-muted">
-        <Icon name="info" size={13} className="mt-0.5" />
-        <span>
-          A successful check proves the node answered with a compatible
-          <code className="mx-1 rounded bg-surface-muted px-1">/info</code>
-          response. The reported network identity is a node assertion; a
-          dishonest node can claim the expected values and lie about balances.
-        </span>
-      </p>
     </div>
   )
 }

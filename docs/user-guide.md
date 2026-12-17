@@ -137,7 +137,7 @@ Because settled payments are checked less often, a chain reorganization that aff
 
 ## 9. Node profiles
 
-Open **Settings → Node profiles**.
+Turn on **Advanced mode** in Settings, then open the **Node** tab. Select the info button beside **Node details** to read the node trust limits.
 
 - **Dedicated Node** is supplied by the deployment's runtime configuration with the compiled-in Helm 0.3 network binding and cannot be edited.
 - **Add node profile** accepts a display name, full `http://` or `https://` URL, and network label. Base paths are allowed.
@@ -154,7 +154,7 @@ The dedicated network label is set by the deployment. Custom node profiles use y
 
 ### Encrypted backup
 
-Settings downloads `helm-wallet-backup.helm-wallet.json`. It contains the encrypted envelope, not plaintext keys. Keep it offline and remember its password.
+**Download backup** in Settings downloads `helm-wallet-backup.helm-wallet.json`. It contains the encrypted envelope, not plaintext keys. Keep it offline and remember its password.
 
 ### Restore an encrypted backup
 

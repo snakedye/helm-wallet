@@ -64,7 +64,7 @@ describe('node view diagnostics', () => {
     })
 
     const diagnostics = screen.getByRole('region', {
-      name: 'Node technical details',
+      name: 'Node details',
     })
     expect(
       within(diagnostics).getByText('helm-wallet'),
@@ -104,7 +104,7 @@ describe('node view diagnostics', () => {
   it('shows an unset gossip namespace for the default node', () => {
     renderNode({ nodeConnection: 'ready', nodeInfo: { ...INFO, network_name: '' } })
 
-    const diagnostics = screen.getByRole('region', { name: 'Node technical details' })
+    const diagnostics = screen.getByRole('region', { name: 'Node details' })
     expect(within(diagnostics).getByText('Gossip namespace')).toBeInTheDocument()
     expect(within(diagnostics).getByText('Not configured')).toBeInTheDocument()
   })

@@ -213,10 +213,7 @@ export function NodeSettings() {
             </h2>
           </div>
           <p className="mt-2 max-w-xl text-sm text-muted">
-            Choose the dedicated node or add a custom revised Helm node.
-            Profiles are selected at runtime and never compiled into the
-            frontend. Custom profiles must confirm their reported network before
-            use.
+            Confirm the network before using a custom profile.
           </p>
         </div>
         {mode === 'none' ? (
@@ -544,11 +541,6 @@ export function NodeSettings() {
           />
         </div>
       </div>
-
-      <p className="border-t border-line p-5 text-sm text-muted">
-        A node operator can observe the addresses you query and the transactions
-        you submit. A malicious node can lie about balances and confirmations.
-      </p>
     </Card>
   )
 }

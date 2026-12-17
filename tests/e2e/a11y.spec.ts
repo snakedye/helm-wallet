@@ -132,13 +132,13 @@ test('accounts and settings expose deliberate management and recovery-first orde
 
   await page.getByRole('link', { name: 'Settings' }).click()
   await expect(
-    page.getByRole('heading', { name: 'Recovery and backup' }),
+    page.getByRole('heading', { name: 'Encrypted backup' }),
   ).toBeVisible()
 
   const headings = await page
     .locator('main h2')
     .evaluateAll((elements) => elements.map((element) => element.textContent?.trim()))
-  const recovery = headings.indexOf('Recovery and backup')
+  const recovery = headings.indexOf('Encrypted backup')
   const appearance = headings.indexOf('Appearance')
   const advanced = headings.indexOf('Advanced mode')
   const danger = headings.indexOf('Danger zone')
@@ -150,12 +150,24 @@ test('accounts and settings expose deliberate management and recovery-first orde
   await expectNoSeriousViolations(page)
 
   await page.setViewportSize({ width: 320, height: 900 })
+  const backupHelp = page.getByRole('button', { name: 'About encrypted backups' })
+  await backupHelp.focus()
+  await page.keyboard.press('Enter')
+  await expect(backupHelp).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByText(/there is no recovery key/i)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(backupHelp).toHaveAttribute('aria-expanded', 'false')
+  await expect(backupHelp).toBeFocused()
+  await backupHelp.click()
+  await expect(backupHelp).toHaveAttribute('aria-expanded', 'true')
   const reflowsAt320 = await page.evaluate(
     () =>
       document.documentElement.scrollWidth <=
       document.documentElement.clientWidth + 1,
   )
   expect(reflowsAt320).toBe(true)
+  await page.getByRole('main').getByRole('heading', { name: 'Settings', exact: true, level: 2 }).click()
+  await expect(backupHelp).toHaveAttribute('aria-expanded', 'false')
 
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '200%'

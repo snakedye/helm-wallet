@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue, WalletServices } from '../../src/app/appContext'
 import { HomeView } from '../../src/features/home/HomeView'
+import { HelmClient } from '../../src/lib/helm/client'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import {
   BACKUP_REMINDER_KEY,
   type ActivityRecord,
@@ -19,6 +21,7 @@ import { makeVaultMock, type VaultMock } from '../vault/component-fixtures'
 import {
   ACCOUNT,
   NODE_PROFILE,
+  makeUtxo,
   openTestStorage,
   type TestStorage,
 } from '../workflows/fixtures'
@@ -118,6 +121,54 @@ function activity(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
 }
 
 describe('home view', () => {
+  it('refreshes a cached balance automatically when the wallet opens', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(freshCache({ amount: '150' }))
+    const info: RevisedNodeInfo = {
+      status: 'ok',
+      syncing: false,
+      tip_hash: 'aa'.repeat(32),
+      tip_height: 42n,
+      network_name: 'testnet',
+      network_id: NODE_PROFILE.network.networkId,
+      genesis_hash: NODE_PROFILE.network.genesisHash,
+      initial_supply: 1_000_000n,
+      cumulative_work: 0n,
+      tip_solved_difficulty: 0,
+      tip_announced_difficulty: 4,
+      locked_supply: 1_000_000n,
+      outside_pool: 0n,
+      historical_available_supply: 0n,
+      public_key: 'bb'.repeat(32),
+      peers: [],
+    }
+    const getInfo = vi
+      .spyOn(HelmClient.prototype, 'getInfo')
+      .mockResolvedValue(info)
+    const getAddressUtxos = vi
+      .spyOn(HelmClient.prototype, 'getAddressUtxos')
+      .mockResolvedValue({
+        items: [
+          {
+            ...makeUtxo(1_234_567n, ACCOUNT.address),
+            spent_in_mempool: false,
+            pending: false,
+          },
+        ],
+        next_cursor: null,
+      })
+
+    renderHome(homeApp(homeServices(opened)))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(
+        '1.234567',
+      ),
+    )
+    expect(getInfo).toHaveBeenCalled()
+    expect(getAddressUtxos).toHaveBeenCalled()
+  })
+
   it('shows a network mismatch warning and keeps the matching stale balance visible', async () => {
     const opened = await storage()
     await opened.repos.cache.put(freshCache())

@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 
 import { useApp } from '../../app/appContext'
-import { Icon } from '../../app/icons'
+import { HelpTip } from '../../app/HelpTip'
 import { useViewRefresh } from '../../app/refresh'
 import { Card } from '../../app/ui'
 import { CONNECTION_STATE_LABEL } from './connectionPresentation'
@@ -31,19 +31,9 @@ export function NodeView() {
 
   return (
     <div className="grid gap-6">
-      <div className="max-w-3xl">
-        <p className="flex items-center gap-2 text-[12px] font-medium text-muted">
-          <Icon name="node" size={14} />
-          Advanced
-        </p>
-        <h2 className="mt-1 text-[26px] font-semibold tracking-[-0.025em]">
-          Node connection
-        </h2>
-        <p className="mt-2 text-[14px] leading-6 text-muted">
-          Choose the node the wallet reads from and inspect its diagnostics.
-          Wallet screens stay free of this detail unless Advanced mode is on.
-        </p>
-      </div>
+      <h2 className="text-[26px] font-semibold tracking-[-0.025em]">
+        Node connection
+      </h2>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <NodeSettings />
@@ -53,12 +43,17 @@ export function NodeView() {
             role="region"
             aria-labelledby="node-technical-details-heading"
           >
-            <h3
-              id="node-technical-details-heading"
-              className="text-[15px] font-semibold"
-            >
-              Node technical details
-            </h3>
+            <div className="relative flex items-center justify-between">
+              <h3 id="node-technical-details-heading" className="text-[15px] font-semibold">
+                Node details
+              </h3>
+              <HelpTip label="Node trust limits">
+                A connection check verifies that the node returned a compatible
+                response. The node can misreport balances, confirmations, and
+                network identity. It sees queried addresses and submitted payments.
+                Signing stays in this browser. Custom network labels are for display.
+              </HelpTip>
+            </div>
             <dl
               aria-busy={nodeConnection === 'checking'}
               className="mt-3 grid gap-3 text-[13px]"
@@ -157,23 +152,6 @@ export function NodeView() {
                 </dd>
               </div>
             </dl>
-          </Card>
-
-          <Card>
-            <h3 className="text-[15px] font-semibold">Trust limits</h3>
-            <p className="mt-2 text-[13px] leading-5 text-muted">
-              A node can lie about balances and confirmations, and it can see
-              the addresses you query and the payments you submit. Signing stays
-              in this browser. The network label is yours; the reported network
-              identity is the node's assertion.
-            </p>
-            <a
-              href="#/settings"
-              className="mt-3 inline-flex min-h-11 items-center gap-2 text-[13px] font-medium text-accent"
-            >
-              Settings
-              <Icon name="chevron-right" size={14} />
-            </a>
           </Card>
         </aside>
       </div>

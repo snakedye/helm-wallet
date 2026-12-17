@@ -44,7 +44,7 @@ describe('settings view', () => {
 
     expect(headings).toEqual([
       'Settings',
-      'Recovery and backup',
+      'Encrypted backup',
       'Base unit',
       'Appearance',
       'Advanced mode',
@@ -84,15 +84,15 @@ describe('settings view', () => {
     const app = renderSettings({ unit: 'helm' })
 
     expect(
-      screen.getByRole('button', { name: /HelmShow amounts in helm/ }),
+      screen.getByRole('button', { name: 'Helm (ɛ)' }),
     ).toHaveAttribute('aria-pressed', 'true')
     expect(
-      screen.getByRole('button', { name: /Micro-helmShow whole micro-helm/ }),
+      screen.getByRole('button', { name: 'Micro-helm (µɛ)' }),
     ).toHaveAttribute('aria-pressed', 'false')
 
     await user.click(
       screen.getByRole('button', {
-        name: /Micro-helmShow whole micro-helm/,
+        name: 'Micro-helm (µɛ)',
       }),
     )
     expect(app.setUnit).toHaveBeenCalledWith('micro')

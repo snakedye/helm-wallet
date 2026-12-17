@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
 
 import { useAccountBalance } from '../features/accounts/useAccountBalance'
 import { HomeView } from '../features/home/HomeView'
@@ -22,6 +21,7 @@ import { useViewRefreshEntry } from './refresh'
 import { viewMeta } from './router'
 import type { ViewId } from './router'
 import { useHashRoute } from './useHashRoute'
+import { useDismiss } from './useDismiss'
 import { shortAddress } from '../lib/helm/units'
 
 const NAV_ICON: Record<ViewId, IconName> = {
@@ -106,34 +106,6 @@ function StartupFailure({ message }: { message: string }) {
   )
 }
 
-function useDismiss(
-  open: boolean,
-  close: () => void,
-  ref: RefObject<HTMLDivElement | null>,
-) {
-  useEffect(() => {
-    if (!open) {
-      return
-    }
-    const onPointer = (event: PointerEvent) => {
-      if (ref.current !== null && !ref.current.contains(event.target as Node)) {
-        close()
-      }
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        close()
-      }
-    }
-    document.addEventListener('pointerdown', onPointer)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onPointer)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [close, open, ref])
-}
-
 function AccountMenuRow({
   account,
   selected,
@@ -189,37 +161,23 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
   useDismiss(open, () => setOpen(false), ref)
 
   return (
-    <div ref={ref} className="relative order-3 w-full sm:order-none sm:w-auto">
+    <div ref={ref} className="relative min-w-0">
       <button
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="account-switcher"
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-left transition-colors hover:border-control-line/70 hover:bg-surface-muted/40 sm:w-auto"
+        className="flex min-h-11 max-w-full items-center gap-1.5 rounded-[9px] px-2 text-left transition-colors hover:bg-surface-muted aria-expanded:bg-surface-muted"
       >
-        {account === null ? (
-          <span className="grid size-7 place-items-center rounded-[8px] bg-surface-muted text-muted">
-            <Icon name="wallet" size={15} />
-          </span>
-        ) : (
-          <AddressMark address={account.address} size={28} tone="ink" />
-        )}
-        <span className="min-w-0 flex-1 sm:flex-none">
-          <span className="block max-w-[9.5rem] truncate text-[14px] font-medium leading-5 text-ink">
-            {account?.name ?? 'Select account'}
-          </span>
-          {account === null ? null : (
-            <span className="hidden text-[12px] leading-4 text-muted sm:block">
-              {shortAddress(account.address)}
-            </span>
-          )}
+        <span className="max-w-[12rem] truncate text-sm font-medium">
+          {account?.name ?? 'Select account'}
         </span>
         <Icon
           name="chevron-down"
           size={15}
           className={cx(
-            'text-muted transition-transform duration-150',
+            'shrink-0 text-muted transition-transform duration-150',
             open ? 'rotate-180' : '',
           )}
         />
@@ -230,7 +188,7 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
           id="account-switcher"
           role="dialog"
           aria-label="Accounts"
-          className="pop-in absolute left-0 right-0 top-[calc(100%+8px)] z-40 rounded-[14px] border border-line bg-surface p-2 shadow-lift sm:left-0 sm:right-auto sm:w-[320px]"
+          className="pop-in absolute -left-[52px] top-[calc(100%+8px)] z-40 rounded-[14px] border border-line bg-surface p-2 shadow-lift w-[min(320px,calc(100vw-2rem))] sm:left-0"
         >
           {app.accounts.length === 0 ? (
             <div className="px-2 py-3">
@@ -504,20 +462,19 @@ function ShellBody({ app }: { app: AppContextValue }) {
       </a>
 
       <header className="sticky top-0 z-30 border-b border-line bg-surface">
-        <div className="mx-auto flex w-full max-w-[1100px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex w-full max-w-[1100px] items-center gap-2 px-4 py-2 sm:px-6">
           <a
             href="#/"
-            className="flex min-h-11 items-center gap-2 rounded-[9px] text-[16px] font-semibold tracking-[-0.02em]"
+            aria-label="Helm Wallet home"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-[9px] font-semibold tracking-[-0.02em]"
           >
-            <HelmMark size={24} className="text-accent" />
-            <span>
-              Helm&nbsp;<span className="font-medium text-muted">Wallet</span>
-            </span>
+            <HelmMark size={20} className={unlocked ? 'text-muted' : 'text-accent'} />
+            {unlocked ? null : <span>Helm Wallet</span>}
           </a>
 
           {unlocked ? <AccountSwitcher app={app} /> : null}
 
-          <div className="ml-auto flex items-center gap-0.5">
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {unlocked ? (
               <HeaderRefresh
                 view={effectiveView}

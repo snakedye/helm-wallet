@@ -107,9 +107,9 @@ describe('vault lifecycle through the app', () => {
     )
 
     await user.click(screen.getAllByRole('link', { name: 'Settings' })[0])
-    await screen.findByRole('heading', { name: 'Recovery and backup' })
+    await screen.findByRole('heading', { name: 'Encrypted backup' })
     await user.click(
-      screen.getByRole('button', { name: 'Download encrypted backup' }),
+      screen.getByRole('button', { name: 'Download backup' }),
     )
     await screen.findByText(/backup download started/i)
     expect(blobs).toHaveLength(1)
@@ -160,7 +160,7 @@ describe('vault lifecycle through the app', () => {
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
     await screen.findByRole(
       'heading',
-      { name: 'Recovery and backup' },
+      { name: 'Encrypted backup' },
       { timeout: 10_000 },
     )
 

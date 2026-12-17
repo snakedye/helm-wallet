@@ -38,7 +38,7 @@ test('downloads an encrypted backup and restores it after deletion', async ({
 
   const downloadPromise = page.waitForEvent('download')
   await page
-    .getByRole('button', { name: 'Download encrypted backup' })
+    .getByRole('button', { name: 'Download backup' })
     .click()
   const download = await downloadPromise
   const path = await download.path()

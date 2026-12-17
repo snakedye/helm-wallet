@@ -98,7 +98,7 @@ export function ReceiveView() {
           Receive ɛ
         </h2>
         <p className="mt-1 max-w-sm text-[13px] leading-5 text-muted">
-          Share this address with the person sending to you.
+          Share this address to receive ɛ.
         </p>
       </div>
 
@@ -215,8 +215,7 @@ export function ReceiveView() {
       <p className="mt-5 flex gap-2 px-1 text-[12px] leading-5 text-muted">
         <Icon name="shield" size={14} className="mt-0.5" />
         <span>
-          Check the address with the sender before they pay. Only share it with
-          people you trust.
+          Verify the address with the sender before they pay.
         </span>
       </p>
     </div>

@@ -7,19 +7,9 @@ import { DeleteVaultDialog, ResetDialog } from './dialogs'
 
 export function RecoverySettings() {
   return (
-    <Card>
-      <div className="flex items-center gap-2.5">
-        <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
-          <Icon name="download" size={17} />
-        </span>
-        <h2 className="text-lg font-semibold tracking-[-0.01em]">
-          Recovery and backup
-        </h2>
-      </div>
-      <div className="mt-3">
-        <BackupView />
-      </div>
-    </Card>
+    <section className="px-4 py-3 sm:px-5">
+      <BackupView inSettings />
+    </section>
   )
 }
 
@@ -28,26 +18,16 @@ export function DangerZoneSettings() {
   const [resetOpen, setResetOpen] = useState(false)
 
   return (
-    <Card
-      data-testid="danger-zone"
-      className="border-danger/40 bg-danger-soft/25"
-    >
-      <div className="flex items-center gap-2.5">
-        <span className="grid size-8 place-items-center rounded-[9px] bg-danger-soft text-danger">
-          <Icon name="trash" size={17} />
-        </span>
-        <h2 className="text-lg font-semibold tracking-[-0.01em]">Danger zone</h2>
+    <section data-testid="danger-zone" className="grid gap-3 px-4 py-4 sm:px-5">
+      <div>
+        <h2 className="text-base font-semibold text-danger">Danger zone</h2>
+        <p className="text-sm text-muted">Both actions erase the wallet from this browser.</p>
       </div>
-      <p className="mt-3 text-sm text-muted">
-        Delete requires the vault password and removes the encrypted vault,
-        public account records, activity, and cached balance data. Reset is
-        available when the password is forgotten and performs the same local
-        removal without revealing secrets.
-      </p>
-      <div className="mt-4 flex flex-wrap gap-2 border-t border-danger/25 pt-4">
+      <div className="flex flex-wrap gap-2">
         <Button
           type="button"
-          variant="danger"
+          variant="secondary"
+          className="hover:border-danger"
           onClick={() => setDeleteOpen(true)}
         >
           <Icon name="trash" size={15} />
@@ -67,7 +47,7 @@ export function DangerZoneSettings() {
         onClose={() => setDeleteOpen(false)}
       />
       <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} />
-    </Card>
+    </section>
   )
 }
 
@@ -78,9 +58,9 @@ export function DangerZoneSettings() {
  */
 export function VaultSettings() {
   return (
-    <div className="grid gap-5">
+    <Card padding="none" className="divide-y divide-line">
       <RecoverySettings />
       <DangerZoneSettings />
-    </div>
+    </Card>
   )
 }

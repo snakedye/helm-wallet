@@ -1,23 +1,43 @@
 # Development override: serve the wallet from source with hot reload.
 # Usage: docker compose -f compose.yaml -f compose.dev.yaml up --build
+#
+# Both services use host networking so mDNS local discovery works by default in
+# development. The node API and wallet stay loopback-only on the host, and the
+# wallet URL remains configurable via WALLET_PORT. Set a distinct HELM_P2P_PORT
+# when another local node already uses 9000.
 services:
+  helm-node:
+    network_mode: host
+    ports: !reset []
+    environment:
+      # With host networking the listener port is also the host port.
+      HELM_P2P_PORT: "${HELM_P2P_PORT:-9000}"
+      # Keep the node API off host interfaces; only the loopback wallet reaches it.
+      HELM_API_BIND: "127.0.0.1"
+      # Helm enables mDNS by default; state it explicitly for local discovery.
+      HELM_MDNS: "true"
+      HELM_PEER_DISCOVERY: "mdns"
+
   wallet:
     build:
       target: dev
-    # Vite serves the UI on 8080 and proxies /api to the gateway on 8081.
+    network_mode: host
+    ports: !reset []
+    # Vite serves the UI directly on loopback and proxies /api to the gateway
+    # on 8081.
     environment:
-      HOST: "0.0.0.0"
+      HOST: "127.0.0.1"
       PORT: "8081"
       HELM_DEV_API_TARGET: http://127.0.0.1:8081
       HELM_ALLOWED_HOSTS: ${HELM_ALLOWED_HOSTS:-localhost,127.0.0.1}
       HELM_PUBLIC_ORIGIN: ${HELM_PUBLIC_ORIGIN:-}
-      HELM_DEDICATED_NODE_URL: ${HELM_DEDICATED_NODE_URL:-http://helm-node:3333}
+      HELM_DEDICATED_NODE_URL: http://127.0.0.1:3333
     # Keep the gateway security checks and runtime config by running the real
     # server next to Vite; only the static UI comes from the dev server.
     command:
       - sh
       - -c
-      - node server/index.ts & exec npm run dev -- --host 0.0.0.0 --port 8080
+      - node server/index.ts & exec npm run dev -- --host 127.0.0.1 --port ${WALLET_PORT:-8080}
     # Bind the working tree so edits are visible in the container, and shadow
     # host node_modules with the image's copy so platform differences do not
     # leak into the container.

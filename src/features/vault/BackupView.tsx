@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
+import { cx } from '../../app/cx'
+import { HelpTip } from '../../app/HelpTip'
 import { Icon } from '../../app/icons'
 import { Button, InlineNotice } from '../../app/ui'
 import type { Hex32 } from '../../lib/helm/types'
@@ -11,7 +13,7 @@ import {
 } from './backupReminder'
 import { vaultErrorMessage } from './vaultErrorMessage'
 
-export function BackupView() {
+export function BackupView({ inSettings = false }: { inSettings?: boolean }) {
   const { services } = useApp()
   const [status, setStatus] = useState<BackupReminderStatus | null>(null)
   const [exportedRevision, setExportedRevision] = useState<Hex32 | null>(null)
@@ -77,7 +79,7 @@ export function BackupView() {
       window.setTimeout(() => URL.revokeObjectURL(url), 0)
       setExportedRevision(revision)
       setMessage(
-        'Encrypted backup download started. This only confirms the browser started the download; it does not prove the file was stored safely. Keep the file and its password somewhere safe.',
+        'Backup download started. Check that the file was saved before confirming.',
       )
       await refreshReminder()
     } catch (caught) {
@@ -104,12 +106,10 @@ export function BackupView() {
       setExportedRevision(null)
       if (!result.acknowledged) {
         setError(
-          'The vault changed after you downloaded this backup. Download a fresh backup before confirming that you saved it.',
+          'The vault changed after you downloaded the backup. Download it again.',
         )
       } else {
-        setMessage(
-          'Backup acknowledged for this vault revision. The reminder returns if the vault changes.',
-        )
+        setMessage('Backup marked as saved.')
       }
       await refreshReminder()
     } catch (caught) {
@@ -119,45 +119,55 @@ export function BackupView() {
     }
   }
 
+  const Heading = inSettings ? 'h2' : 'h3'
+
   return (
     <div className="grid gap-3">
-      <h3 className="text-base font-semibold">Encrypted backup</h3>
-      <p className="text-sm text-muted">
-        The backup contains the encrypted vault envelope, not plaintext keys.
-        The encrypted backup requires both the file and its password. There is
-        no separate recovery key; a forgotten password cannot be recovered from
-        the backup alone.
-      </p>
-      {status?.active === true ? (
-        <InlineNotice tone="warning">
-          Backup reminder: this vault has not been saved since it last changed.
-        </InlineNotice>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div
+        className={cx(
+          'relative grid gap-3',
+          inSettings && 'sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center',
+        )}
+      >
+        <div>
+          <div className="flex items-center">
+            <Heading className="text-base font-semibold">Encrypted backup</Heading>
+            <HelpTip label="About encrypted backups">
+              The file contains your encrypted vault. There is no recovery key
+              or way to recover a forgotten password from the file.
+            </HelpTip>
+          </div>
+          <p className="-mt-1 text-sm text-muted">Keep the file and its password.</p>
+        </div>
         <Button
           type="button"
           onClick={() => void downloadBackup()}
           disabled={busy || acknowledging}
         >
           <Icon name="download" size={16} />
-          {busy ? 'Preparing backup…' : 'Download encrypted backup'}
+          {busy ? 'Preparing…' : 'Download backup'}
         </Button>
-        {exportedRevision === null ? null : (
+      </div>
+      {status?.active === true ? (
+        <p className="flex items-start gap-2 text-sm text-warning">
+          <Icon name="alert" size={15} className="mt-0.5 shrink-0" />
+          Vault changes need a backup.
+        </p>
+      ) : null}
+      {message === null ? null : (
+        <p role="status" className="text-sm text-muted">{message}</p>
+      )}
+      {exportedRevision === null ? null : (
+        <div>
           <Button
-            type="button"
             variant="secondary"
             onClick={() => void acknowledgeBackup()}
             disabled={busy || acknowledging}
           >
             <Icon name="check" size={16} />
-            {acknowledging ? 'Saving acknowledgment…' : 'I saved this backup'}
+            {acknowledging ? 'Confirming…' : 'I saved this backup'}
           </Button>
-        )}
-      </div>
-      {message === null ? null : (
-        <InlineNotice tone="success" live>
-          {message}
-        </InlineNotice>
+        </div>
       )}
       {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
     </div>

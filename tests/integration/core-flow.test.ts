@@ -816,35 +816,21 @@ describe('funded real-node flow over the Compose gateway', () => {
     )
   }, 240_000)
 
-  it('publishes only P2P and loopback wallet ports and leaves no resources', async () => {
+  it('uses host networking without published ports and leaves no resources', async () => {
     const target = requireStack()
     const node = target.inspect('helm-node')
     const wallet = target.inspect('wallet')
 
-    expect(node.NetworkSettings.Ports['3333/tcp'] ?? null).toBeNull()
-    const publishedNodePorts = Object.entries(node.NetworkSettings.Ports)
-      .filter(([, entries]) => entries !== null && entries.length > 0)
-      .map(([port]) => port)
-    expect(publishedNodePorts).toEqual(['9000/tcp'])
-    const p2p = node.NetworkSettings.Ports['9000/tcp'] ?? []
-    expect(p2p?.length).toBeGreaterThanOrEqual(1)
-    expect(
-      p2p?.some((entry) => entry.HostPort === String(target.p2pPort)),
-    ).toBe(true)
-    expect(
-      p2p?.every(
-        (entry) => entry.HostIp === '0.0.0.0' || entry.HostIp === '::',
-      ),
-    ).toBe(true)
-
-    const publishedWalletPorts = Object.entries(wallet.NetworkSettings.Ports)
-      .filter(([, entries]) => entries !== null && entries.length > 0)
-      .map(([port]) => port)
-    expect(publishedWalletPorts).toEqual(['8080/tcp'])
-    const walletPublish = wallet.NetworkSettings.Ports['8080/tcp']
-    expect(walletPublish).toHaveLength(1)
-    expect(walletPublish?.[0]?.HostIp).toBe('127.0.0.1')
-    expect(walletPublish?.[0]?.HostPort).toBe(String(target.walletPort))
+    expect(node.HostConfig?.NetworkMode).toBe('host')
+    expect(wallet.HostConfig?.NetworkMode).toBe('host')
+    const publishedNodePorts = Object.entries(
+      node.NetworkSettings?.Ports ?? {},
+    ).filter(([, entries]) => entries !== null && entries.length > 0)
+    const publishedWalletPorts = Object.entries(
+      wallet.NetworkSettings?.Ports ?? {},
+    ).filter(([, entries]) => entries !== null && entries.length > 0)
+    expect(publishedNodePorts).toEqual([])
+    expect(publishedWalletPorts).toEqual([])
 
     const dataMount = node.Mounts.find(
       (mount) => mount.Destination === '/var/lib/helm',
@@ -864,9 +850,10 @@ describe('funded real-node flow over the Compose gateway', () => {
 
     console.info(
       `[AW-012 exposure evidence] ${JSON.stringify({
-        nodeApiPorts: node.NetworkSettings.Ports['3333/tcp'] ?? null,
-        nodeP2PPorts: p2p,
-        walletPorts: walletPublish,
+        hostNetworking: {
+          node: node.HostConfig?.NetworkMode,
+          wallet: wallet.HostConfig?.NetworkMode,
+        },
         dataVolume: dataMount?.Name,
         healthzStatus: health.status,
         containersAndVolumesRemaining: 0,

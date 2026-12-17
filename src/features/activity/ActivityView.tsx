@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Amount } from '../../app/Amount'
+import { HelpTip } from '../../app/HelpTip'
 import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
 import { useViewRefresh } from '../../app/refresh'
@@ -157,17 +158,15 @@ export function ActivityView() {
 
   return (
     <div>
-      <div>
-        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
-          Activity
-        </h2>
-        <p className="mt-1 max-w-md text-[13px] leading-5 text-muted">
-          Payments sent from this browser, incoming funds this wallet has
-          seen, and wallet-relevant transactions waiting in the node
-          mempool. Received entries show when the wallet first saw the
-          funds, not the original payment time.
-        </p>
+      <div className="relative flex items-center">
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Activity</h2>
+        <HelpTip label="About wallet activity">
+          Activity shows payments sent from this browser, incoming funds this
+          wallet has seen, and pending payments reported by the node. Received
+          entries show when this wallet first saw the funds.
+        </HelpTip>
       </div>
+      <p className="text-[13px] leading-5 text-muted">This wallet shows a partial transaction history.</p>
 
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
@@ -214,7 +213,7 @@ export function ActivityView() {
           </span>
           <p className="mt-3 text-[15px] font-medium">No activity yet</p>
           <p className="mx-auto mt-1 max-w-sm text-[13px] leading-5 text-muted">
-            Money you send and receive will appear here.
+            Send a payment or share your receive address.
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <a

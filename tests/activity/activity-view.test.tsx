@@ -133,7 +133,7 @@ describe('activity view', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('No activity yet')).toBeInTheDocument()
     expect(
-      screen.getByText(/Money you send and receive/i),
+      screen.getByText(/Send a payment or share your receive address/i),
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Send ɛ' })).toHaveAttribute(
       'href',

@@ -59,7 +59,7 @@ describe('vault gate', () => {
       screen.getByRole('heading', { name: 'Encrypted backup' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(/requires both the file and its password/i),
+      screen.getByText(/keep the file and its password/i),
     ).toBeInTheDocument()
     expect(
       screen.queryByText(/cannot be recovered without that backup/i),
@@ -90,7 +90,7 @@ describe('vault gate', () => {
     await user.click(screen.getByRole('button', { name: /do this later/i }))
 
     expect(
-      screen.queryByRole('button', { name: 'Download encrypted backup' }),
+      screen.queryByRole('button', { name: 'Download backup' }),
     ).not.toBeInTheDocument()
     expect(
       screen.getByText(/backup reminder remains active/i),

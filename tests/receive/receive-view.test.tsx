@@ -127,7 +127,7 @@ describe('receive view', () => {
     ).toBeInTheDocument()
     expect(screen.getByTestId('receive-address')).toHaveTextContent(ADDRESS)
     const copy = screen.getByRole('button', { name: 'Copy address' })
-    const caution = screen.getByText(/Check the address with the sender/)
+    const caution = screen.getByText(/Verify the address with the sender/)
     expect(
       copy.compareDocumentPosition(caution) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()

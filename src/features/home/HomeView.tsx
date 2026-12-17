@@ -283,14 +283,13 @@ export function HomeView() {
       balance.freshness !== 'loading'
     ) {
       initialRefresh.current = key
-      if (balance.fetchedAt === null) {
-        void Promise.all([
-          refreshRef.current(),
-          checkConnection(selectedProfile),
-        ])
-      } else {
-        void checkConnection(selectedProfile)
-      }
+      // Opening the wallet, unlocking, or switching account/profile refreshes
+      // the balance from the node immediately, even when a cached value is
+      // already visible. The cache stays on screen until the new read lands.
+      void Promise.all([
+        refreshRef.current(),
+        checkConnection(selectedProfile),
+      ])
     }
     const refreshIfVisible = () => {
       if (document.visibilityState !== 'visible') {
@@ -315,7 +314,6 @@ export function HomeView() {
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [
-    balance.fetchedAt,
     balance.freshness,
     checkConnection,
     online,

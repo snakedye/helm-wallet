@@ -21,7 +21,7 @@ export const HELM_03_INITIAL_SUPPLY = 18_446_744_073_709_551_615n
 export const HELM_03_BOOTSTRAP_DIFFICULTY = 4
 export const HELM_03_BOOTSTRAP_REWARD = 1_747_237n
 export const HELM_03_WORK_PER_BLOCK = 1n << BigInt(HELM_03_BOOTSTRAP_DIFFICULTY)
-export const INTERNAL_NODE_URL = 'http://helm-node:3333'
+export const INTERNAL_NODE_URL = 'http://127.0.0.1:3333'
 export const MINER_SECRET = '01'.repeat(32)
 export const RECIPIENT_SECRET = '02'.repeat(32)
 export const COMPOSE_FILES = ['compose.yaml', 'compose.dev.yaml'] as const
@@ -201,7 +201,7 @@ export class ComposeStack {
         `HELM_SECRET_KEY=${MINER_SECRET}`,
         'HELM_BOOTSTRAP_MULTIADDR=',
         'HELM_MINING_ENABLED=true',
-        'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
+        'HELM_DEDICATED_NODE_URL=http://127.0.0.1:3333',
         'HELM_ALLOWED_HOSTS=localhost,127.0.0.1',
         `WALLET_PORT=${walletPort}`,
         `HELM_P2P_PORT=${p2pPort}`,
@@ -385,6 +385,9 @@ export class ComposeStack {
 export interface DockerInspectResult {
   Id: string
   Name: string
+  HostConfig?: {
+    NetworkMode?: string
+  }
   Mounts: Array<{
     Type: string
     Name?: string
