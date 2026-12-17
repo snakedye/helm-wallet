@@ -1,3 +1,4 @@
+import { nodeInfo } from '../fixtures/wallet'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -7,32 +8,18 @@ import {
   HelmTransportError,
 } from '../../src/lib/helm/errors'
 import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
-import type { NodeProfile } from '../../src/lib/helm/types'
+import type { NetworkBinding, NodeProfile } from '../../src/lib/helm/types'
 import { checkNodeConnection } from '../../src/features/settings/connection'
 
-const HELM_03_NETWORK =
-  '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253'
-const HELM_03_GENESIS =
-  '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f'
+const HELM_03_NETWORK = '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253'
+const HELM_03_GENESIS = '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f'
 
-const INFO: RevisedNodeInfo = {
-  status: 'ok',
-  syncing: false,
-  tip_hash: 'aa'.repeat(32),
+const INFO: RevisedNodeInfo = nodeInfo({
   tip_height: 42n,
-  network_name: 'helm-wallet',
   network_id: HELM_03_NETWORK,
   genesis_hash: HELM_03_GENESIS,
-  initial_supply: 1_000_000n,
-  cumulative_work: 0n,
-  tip_solved_difficulty: 0,
-  tip_announced_difficulty: 4,
-  locked_supply: 1_000_000n,
-  outside_pool: 0n,
-  historical_available_supply: 0n,
-  public_key: 'bb'.repeat(32),
   peers: ['peer-a'],
-}
+})
 
 const PROFILE: NodeProfile = {
   id: 'node-1',
@@ -40,19 +27,20 @@ const PROFILE: NodeProfile = {
   baseUrl: 'http://127.0.0.1:3333',
   networkLabel: 'Helm 0.3',
   dedicated: true,
-  network: {
-    networkId: HELM_03_NETWORK,
-    genesisHash: HELM_03_GENESIS,
-  },
+  network: { networkId: HELM_03_NETWORK, genesisHash: HELM_03_GENESIS },
 }
 
-const EXPECTED_BINDING = {
+const EXPECTED_BINDING: NetworkBinding = {
   networkId: HELM_03_NETWORK,
   genesisHash: HELM_03_GENESIS,
 }
 
 function client(info: () => Promise<RevisedNodeInfo> = async () => INFO) {
   return { getInfo: vi.fn(info) }
+}
+
+function failing(error: Error) {
+  return client(async () => { throw error })
 }
 
 describe('node connection classification', () => {
@@ -72,10 +60,7 @@ describe('node connection classification', () => {
   )
 
   it('reports syncing as a distinct blocking state', async () => {
-    const result = await checkNodeConnection(
-      client(async () => ({ ...INFO, syncing: true })),
-      PROFILE,
-    )
+    const result = await checkNodeConnection(client(async () => ({ ...INFO, syncing: true })), PROFILE)
     expect(result).toMatchObject({
       state: 'syncing',
       syncing: true,
@@ -86,9 +71,7 @@ describe('node connection classification', () => {
 
   it('reports an unbound profile without claiming identity is confirmed', async () => {
     const unbound: NodeProfile = { ...PROFILE, network: undefined }
-    await expect(
-      checkNodeConnection(client(), unbound),
-    ).resolves.toMatchObject({
+    await expect(checkNodeConnection(client(), unbound)).resolves.toMatchObject({
       state: 'unbound',
       info: INFO,
       syncing: false,
@@ -97,93 +80,39 @@ describe('node connection classification', () => {
     })
   })
 
-  it('reports mismatch with expected and reported bindings', async () => {
-    const report = {
-      networkId: 'cc'.repeat(32),
-      genesisHash: HELM_03_GENESIS,
-    }
+  it.each([
+    ['a different network id', { network_id: 'cc'.repeat(32) }, { networkId: 'cc'.repeat(32), genesisHash: HELM_03_GENESIS }],
+    ['a same-genesis other network', { network_id: 'dd'.repeat(32) }, { networkId: 'dd'.repeat(32), genesisHash: HELM_03_GENESIS }],
+    ['a different genesis hash', { genesis_hash: 'ee'.repeat(32) }, { networkId: HELM_03_NETWORK, genesisHash: 'ee'.repeat(32) }],
+  ])('reports mismatch with expected and reported bindings for %s', async (_label, overrides, reported) => {
     await expect(
-      checkNodeConnection(
-        client(async () => ({ ...INFO, network_id: report.networkId })),
-        PROFILE,
-      ),
+      checkNodeConnection(client(async () => ({ ...INFO, ...overrides })), PROFILE),
     ).resolves.toMatchObject({
       state: 'mismatch',
       expectedBinding: EXPECTED_BINDING,
-      reportedBinding: report,
-    })
-
-    const sameGenesisOtherNetwork = 'dd'.repeat(32)
-    await expect(
-      checkNodeConnection(
-        client(async () => ({ ...INFO, network_id: sameGenesisOtherNetwork })),
-        PROFILE,
-      ),
-    ).resolves.toMatchObject({
-      state: 'mismatch',
-      expectedBinding: EXPECTED_BINDING,
-      reportedBinding: {
-        networkId: sameGenesisOtherNetwork,
-        genesisHash: HELM_03_GENESIS,
-      },
-    })
-
-    const otherGenesis = { networkId: HELM_03_NETWORK, genesisHash: 'ee'.repeat(32) }
-    await expect(
-      checkNodeConnection(
-        client(async () => ({ ...INFO, genesis_hash: otherGenesis.genesisHash })),
-        PROFILE,
-      ),
-    ).resolves.toMatchObject({
-      state: 'mismatch',
-      expectedBinding: EXPECTED_BINDING,
-      reportedBinding: otherGenesis,
+      reportedBinding: reported,
     })
   })
 
-  it('reports unreachable for transport and abort failures', async () => {
-    for (const error of [
-      new HelmTransportError('offline'),
-      new HelmAbortError('cancelled'),
-    ]) {
-      await expect(
-        checkNodeConnection(
-          client(async () => {
-            throw error
-          }),
-          PROFILE,
-        ),
-      ).resolves.toMatchObject({
-        state: 'unreachable',
-        info: null,
-        expectedBinding: EXPECTED_BINDING,
-        reportedBinding: null,
-      })
-    }
-  })
-
-  it('treats a missing /info on an old node as incompatible', async () => {
-    const result = await checkNodeConnection(
-      client(async () => {
-        throw new HelmHttpError(404, 'not found')
-      }),
-      PROFILE,
-    )
-
-    expect(result).toMatchObject({
-      state: 'incompatible',
+  it.each([
+    ['transport', new HelmTransportError('offline')],
+    ['abort', new HelmAbortError('cancelled')],
+  ])('reports unreachable for %s failures', async (_label, error) => {
+    await expect(checkNodeConnection(failing(error), PROFILE)).resolves.toMatchObject({
+      state: 'unreachable',
       info: null,
+      expectedBinding: EXPECTED_BINDING,
       reportedBinding: null,
     })
   })
 
+  it('treats a missing /info on an old node as incompatible', async () => {
+    const result = await checkNodeConnection(failing(new HelmHttpError(404, 'not found')), PROFILE)
+    expect(result).toMatchObject({ state: 'incompatible', info: null, reportedBinding: null })
+  })
+
   it('reports incompatible for malformed or failed info responses', async () => {
-    const result = await checkNodeConnection(
-      client(async () => {
-        throw new HelmIncompatibleResponseError('bad fields')
-      }),
-      PROFILE,
-    )
+    const result = await checkNodeConnection(failing(new HelmIncompatibleResponseError('bad fields')), PROFILE)
     expect(result.state).toBe('incompatible')
     expect(result.info).toBeNull()
     expect(result.error).toMatch(/incompatible/i)

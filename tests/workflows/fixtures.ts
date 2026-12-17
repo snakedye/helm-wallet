@@ -1,4 +1,5 @@
-import type { BoundNodeProfile, OutputEntry } from '../../src/lib/helm/types'
+import { onTestFinished } from 'vitest'
+import type { BoundNodeProfile, OutputEntry, UtxoPage } from '../../src/lib/helm/types'
 import {
   createRepositories,
   deleteWalletDatabase,
@@ -105,5 +106,18 @@ export function createFakeLockManager(): FakeLockManager {
       )
       return run
     },
+  }
+}
+
+export async function storage() {
+  const opened = await openTestStorage()
+  onTestFinished(() => opened.close())
+  return opened
+}
+
+export function toUtxoPage(entries: OutputEntry[]): UtxoPage {
+  return {
+    items: entries.map(({ id, output }) => ({ id, output, spent_in_mempool: false, pending: false })),
+    next_cursor: null,
   }
 }

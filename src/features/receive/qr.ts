@@ -14,14 +14,9 @@ export async function createAddressQr(value: string): Promise<QrMatrix> {
   const { default: QRCode } = await import('qrcode')
   const qr = QRCode.create(value, { errorCorrectionLevel: 'M' })
   const size = qr.modules.size
-  const modules: boolean[][] = []
-  for (let row = 0; row < size; row += 1) {
-    const line: boolean[] = []
-    for (let column = 0; column < size; column += 1) {
-      line.push(qr.modules.get(row, column) === 1)
-    }
-    modules.push(line)
-  }
+  const modules = Array.from({ length: size }, (_, row) =>
+    Array.from({ length: size }, (_, column) => qr.modules.get(row, column) === 1),
+  )
   return { size, modules }
 }
 
@@ -29,9 +24,7 @@ export function qrSvgPath(matrix: QrMatrix, border = 4): string {
   let path = ''
   for (let row = 0; row < matrix.size; row += 1) {
     for (let column = 0; column < matrix.size; column += 1) {
-      if (matrix.modules[row]?.[column] === true) {
-        path += `M${column + border} ${row + border}h1v1h-1z`
-      }
+      if (matrix.modules[row]?.[column] === true) path += `M${column + border} ${row + border}h1v1h-1z`
     }
   }
   return path

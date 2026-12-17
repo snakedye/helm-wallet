@@ -1,92 +1,394 @@
-import { StrictMode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-
 import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue, MempoolReader } from '../../src/app/appContext'
 import { HeaderRefresh } from '../../src/app/AppShell'
 import { RefreshProvider } from '../../src/app/RefreshProvider'
 import { ActivityView } from '../../src/features/activity/ActivityView'
 import { TransactionDetailDialog } from '../../src/features/activity/TransactionDetailDialog'
-import type {
-  LegacyIncomingObservationMap,
-  WalletActivityItem,
-} from '../../src/features/activity/useWalletActivity'
+import type { LegacyIncomingObservationMap, WalletActivityItem } from '../../src/features/activity/useWalletActivity'
 import { HelmClient } from '../../src/lib/helm/client'
-import type { MempoolEntry } from '../../src/lib/helm/types'
+import type { Input, MempoolEntry } from '../../src/lib/helm/types'
 import { readBoundMempool } from '../../src/lib/workflows/mempool'
 import {
-  INCOMING_ACTIVITY_KEY,
-  REVISED_INCOMING_ACTIVITY_KEY,
-  type ActivityRecord,
-  type ActivityRepository,
-  type CachedBalance,
-  type SettingsRepository,
-  type WalletRepositories,
+  INCOMING_ACTIVITY_KEY, REVISED_INCOMING_ACTIVITY_KEY, type ActivityRecord,
+  type ActivityRepository, type CachedBalance, type SettingsRepository, type WalletRepositories,
 } from '../../src/lib/storage/db'
 import { shortAddress } from '../../src/lib/helm/units'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 import { makeAppContext } from '../app/appFixture'
+import { cachedBalance, wireInfo } from '../fixtures/wallet'
 import { ACCOUNT, NODE_PROFILE, ZERO_32, makeUtxo } from '../workflows/fixtures'
 
-function activityRecord(
-  overrides: Partial<ActivityRecord> = {},
-): ActivityRecord {
+const REVISED_TX = 'bb'.repeat(32)
+const CREDITED_WORK = '123456789012345678901234567890123456789012345678901234567890'
+const UPDATED_AT = '2026-12-02T12:00:00.000Z'
+const ACCOUNT_CONTEXT: Partial<AppContextValue> = {
+  accounts: [ACCOUNT], selectedAccountId: ACCOUNT.id, selectedAccount: ACCOUNT,
+}
+
+function activityRecord(o: Partial<ActivityRecord> = {}): ActivityRecord {
   return {
-    id: 'activity-1',
-    planFingerprint: 'aa'.repeat(32),
-    transactionHash: 'bb'.repeat(32),
-    accountId: 'account-1',
-    nodeProfileId: NODE_PROFILE.id,
-    recipient: 'cc'.repeat(32),
-    amount: '400',
-    fee: '0',
-    status: 'submitted',
-    confirmations: '0',
-    createdAt: '2026-12-01T10:00:00.000Z',
-    updatedAt: '2026-12-01T10:00:00.000Z',
-    ...overrides,
+    id: 'activity-1', planFingerprint: 'aa'.repeat(32), transactionHash: 'bb'.repeat(32),
+    accountId: 'account-1', nodeProfileId: NODE_PROFILE.id, recipient: 'cc'.repeat(32),
+    amount: '400', fee: '0', status: 'submitted', confirmations: '0',
+    createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z', ...o,
   }
 }
+
+const revisedRecord = (o: Partial<ActivityRecord> = {}): ActivityRecord =>
+  activityRecord({ networkId: NODE_PROFILE.network.networkId, transactionHash: REVISED_TX, ...o })
+const revisedItem = (record: ActivityRecord): WalletActivityItem =>
+  ({ kind: 'sent', id: `sent|${record.id}`, at: record.createdAt, record })
+const profileWith = (o: Partial<typeof NODE_PROFILE>) => ({ ...NODE_PROFILE, ...o })
+const profileContext = (profile: typeof NODE_PROFILE): Partial<AppContextValue> =>
+  ({ profiles: [profile], selectedProfileId: profile.id, selectedProfile: profile })
+const boundApp = () => makeAppContext({
+  profiles: [NODE_PROFILE], selectedProfileId: NODE_PROFILE.id, selectedProfile: NODE_PROFILE,
+}).app
 
 function makeActivityApp(
-  records: ActivityRecord[],
-  overrides: Partial<AppContextValue> = {},
-  mempool: MempoolReader = { read: vi.fn(async () => []) },
-  caches: CachedBalance[] = [],
+  records: ActivityRecord[], overrides: Partial<AppContextValue> = {},
+  mempool: MempoolReader = { read: vi.fn(async () => []) }, caches: CachedBalance[] = [],
 ): AppContextValue {
-  const activity = {
-    list: vi.fn(async () => records),
-  } as unknown as ActivityRepository
-  const cache = {
-    list: vi.fn(async () => caches),
-  }
-  const { app } = makeAppContext({
+  const activity = { list: vi.fn(async () => records) } as unknown as ActivityRepository
+  const cache = { list: vi.fn(async () => caches) }
+  return makeAppContext({
     services: {
-      db: {} as IDBDatabase,
-      repos: { activity, cache } as unknown as WalletRepositories,
-      vault: {} as unknown as VaultService,
-      sync: createInMemoryVaultSync(),
-      mempool,
+      db: {} as IDBDatabase, repos: { activity, cache } as unknown as WalletRepositories,
+      vault: {} as unknown as VaultService, sync: createInMemoryVaultSync(), mempool,
     },
-    profiles: [NODE_PROFILE],
-    selectedProfileId: NODE_PROFILE.id,
-    selectedProfile: NODE_PROFILE,
-    activityVersion: 1,
-    ...overrides,
-  })
-  return app
+    profiles: [NODE_PROFILE], selectedProfileId: NODE_PROFILE.id, selectedProfile: NODE_PROFILE,
+    activityVersion: 1, ...overrides,
+  }).app
 }
 
-function renderActivity(app: AppContextValue) {
-  return render(
-    <AppContextHarness value={app}>
-      <ActivityView />
-    </AppContextHarness>,
-  )
+function makeListApp(
+  list: ActivityRepository['list'], overrides: Partial<AppContextValue> = {},
+): AppContextValue {
+  const activity = { list } as unknown as ActivityRepository
+  return makeAppContext({
+    services: {
+      db: {} as IDBDatabase, repos: { activity } as unknown as WalletRepositories,
+      vault: {} as unknown as VaultService, sync: createInMemoryVaultSync(),
+    },
+    ...overrides,
+  }).app
 }
+
+function makeIncomingApp({
+  records = [], balances = [], settings = {
+    get: vi.fn(async () => undefined), put: vi.fn(async () => undefined),
+  } as unknown as SettingsRepository,
+}: { records?: ActivityRecord[]; balances?: CachedBalance[]; settings?: SettingsRepository } = {}) {
+  const activity = { list: vi.fn(async () => records) } as unknown as ActivityRepository
+  const cache = { list: vi.fn(async () => balances) }
+  return makeAppContext({
+    services: {
+      db: {} as IDBDatabase, repos: { activity, cache, settings } as unknown as WalletRepositories,
+      vault: {} as unknown as VaultService, sync: createInMemoryVaultSync(),
+    },
+    accounts: [ACCOUNT], selectedAccountId: ACCOUNT.id, selectedAccount: ACCOUNT,
+    profiles: [NODE_PROFILE], selectedProfileId: NODE_PROFILE.id, selectedProfile: NODE_PROFILE,
+    activityVersion: 1,
+  }).app
+}
+
+const activityTree = (app: AppContextValue) => (
+  <AppContextHarness value={app}><ActivityView /></AppContextHarness>
+)
+const detailTree = (app: AppContextValue, record: ActivityRecord, onClose = vi.fn()) => (
+  <AppContextHarness value={app}>
+    <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+  </AppContextHarness>
+)
+const renderActivity = (app: AppContextValue) => render(activityTree(app))
+const rerenderActivity = (view: ReturnType<typeof render>, app: AppContextValue) =>
+  view.rerender(activityTree(app))
+const renderStrict = (node: ReactNode) => render(<StrictMode>{node}</StrictMode>)
+const renderDetail = (app: AppContextValue, record: ActivityRecord, onClose = vi.fn()) =>
+  render(detailTree(app, record, onClose))
+const rerenderDetail = (
+  view: ReturnType<typeof render>, app: AppContextValue,
+  record: ActivityRecord, onClose = vi.fn(),
+) => view.rerender(detailTree(app, record, onClose))
+
+function incomingBalance(amount: bigint, txByte = '55'): CachedBalance {
+  const utxo = makeUtxo(amount, ACCOUNT.address, txByte)
+  return cachedBalance(amount.toString(), { utxos: [utxo], ownedV1Outpoints: [utxo.id] })
+}
+
+function mempoolEntry(
+  outputs: Array<{ amount: bigint; commitment: string }>,
+  { fee = 2n, inputs = [] }: { fee?: bigint; inputs?: Input[] } = {},
+): MempoolEntry {
+  return {
+    transaction: {
+      inputs,
+      outputs: outputs.map(({ amount, commitment }) => ({
+        version: 1 as const, amount, data: ZERO_32, commitment,
+      })),
+    },
+    fee,
+  }
+}
+
+const mempoolReader = (read: () => MempoolEntry[] | Promise<MempoolEntry[]>): MempoolReader =>
+  ({ read: vi.fn(async () => read()) })
+const boundMempoolReader = (): MempoolReader => ({
+  read: (profile, options) => readBoundMempool(
+    new HelmClient({ nodeUrl: profile.baseUrl }), profile, options,
+  ),
+})
+
+function memorySettings() {
+  const stored = new Map<string, unknown>()
+  const get = vi.fn(async (key: string) => stored.get(key))
+  const put = vi.fn(async (key: string, value: unknown) => stored.set(key, value))
+  return { settings: { get, put } as unknown as SettingsRepository }
+}
+
+function legacySettings(legacy: LegacyIncomingObservationMap) {
+  const put = vi.fn(async () => undefined)
+  const get = vi.fn(async (key: string) => (key === INCOMING_ACTIVITY_KEY ? legacy : undefined))
+  return { settings: { get, put } as unknown as SettingsRepository, get, put }
+}
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const settlementResponse = (txHash: string, overrides: Record<string, unknown> = {}) =>
+  jsonResponse({
+    tx_hash: txHash, canonical: true, block_hash: 'dd'.repeat(32), confirmations: 5,
+    credited_work: CREDITED_WORK, included_height: 12, ...overrides,
+  })
+const infoResponse = (overrides: Record<string, unknown> = {}) => jsonResponse({
+  ...wireInfo(42), initial_supply: '1000000000', locked_supply: '0', ...overrides,
+})
+const accountInput = (): Input => ({
+  output_id: { tx_hash: '11'.repeat(32), index: 0 }, public_key: ACCOUNT.publicKeyHex,
+  witness: '', signature: '22'.repeat(64),
+})
+const rawMempoolResponse = () => jsonResponse([{
+  transaction: {
+    inputs: [], outputs: [{ version: 1, amount: 10, data: ZERO_32, commitment: ACCOUNT.address }],
+  },
+  fee: 0,
+}])
+const nodeHeader = (init?: RequestInit) => new Headers(init?.headers ?? {}).get('X-Helm-Node-URL')
+
+function settlementFetch(
+  txHash: string, responder: () => Response | Promise<Response>,
+  expectedBaseUrl = NODE_PROFILE.baseUrl,
+) {
+  const settlement = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input)).toBe(`/api/helm/transactions/${txHash}/settlement`)
+    expect(init?.method).toBe('GET')
+    expect(nodeHeader(init)).toBe(expectedBaseUrl)
+    return responder()
+  })
+  const info = vi.fn(async () => infoResponse())
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(nodeHeader(init)).toBe(expectedBaseUrl)
+    return String(input) === '/api/helm/info' ? info() : settlement(input, init)
+  }))
+  return Object.assign(settlement, { info })
+}
+const canonicalSettlement = () => settlementFetch(REVISED_TX, () => settlementResponse(REVISED_TX))
+
+function pendingSettlementFetch() {
+  let release!: (response: Response) => void
+  let signal: AbortSignal | null | undefined
+  const settlement = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+    signal = init?.signal
+    return new Promise<Response>((resolve) => { release = resolve })
+  })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === '/api/helm/info' ? infoResponse() : settlement(input, init)))
+  return { settlement, release: (response: Response) => release(response), signal: () => signal }
+}
+
+function pendingInfoFetch() {
+  let release!: (response: Response) => void
+  let infoSignal: AbortSignal | null | undefined
+  const paths: string[] = []
+  const handler = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    paths.push(path)
+    if (path !== '/api/helm/info') throw new Error(`unexpected request ${path}`)
+    infoSignal = init?.signal
+    return new Promise<Response>((resolve) => { release = resolve })
+  })
+  vi.stubGlobal('fetch', handler)
+  return { handler, paths, release: (response: Response) => release(response), signal: () => infoSignal }
+}
+
+const stubPathFetch = (
+  respond: (path: string, init?: RequestInit) => Response | Promise<Response>,
+) => {
+  const paths: string[] = []
+  const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    paths.push(path)
+    return respond(path, init)
+  })
+  vi.stubGlobal('fetch', handler)
+  return { handler, paths }
+}
+
+const transactionDialog = () => screen.getByRole('dialog', { name: 'Transaction details' })
+const dialogScope = () => within(transactionDialog())
+const openSentPayment = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(await screen.findByRole('link', { name: /To cccccc…cccccc/ }))
+const closeTransactionDialog = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole('button', { name: 'Close transaction details' }))
+const delay = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function expectSettlementKept(dialog: HTMLElement, fetchMock: ReturnType<typeof canonicalSettlement>) {
+  const d = within(dialog)
+  expect(d.getByText(CREDITED_WORK)).toBeInTheDocument()
+  expect(d.queryByText('Unavailable')).not.toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+}
+
+function expectSettlementCleared(
+  dialog: HTMLElement, fetchMock: ReturnType<typeof canonicalSettlement>, reason?: RegExp,
+) {
+  const d = within(dialog)
+  expect(d.queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+  expect(d.getByText('Unavailable')).toBeInTheDocument()
+  if (reason) expect(d.getByText(reason)).toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+}
+
+async function expectSettlementIgnored(
+  pending: ReturnType<typeof pendingSettlementFetch>,
+  interrupt: () => Promise<void> | void, verify: () => void,
+) {
+  await waitFor(() => expect(pending.settlement).toHaveBeenCalledTimes(1))
+  await interrupt()
+  await waitFor(() => expect(pending.signal()?.aborted).toBe(true))
+  pending.release(settlementResponse(REVISED_TX))
+  await delay()
+  verify()
+}
+
+const activityStatusCases: Array<{
+  name: string; records: ActivityRecord[]; find: string | RegExp
+  shows?: Array<string | RegExp>; hides?: Array<string | RegExp>; noButton?: RegExp
+}> = [
+  {
+    name: 'renders confirmed counts and rejected state without extra pills',
+    records: [
+      activityRecord({ id: 'confirmed', status: 'confirmed', confirmations: '2' }),
+      activityRecord({ id: 'rejected', status: 'rejected' }),
+    ],
+    find: 'Confirmed', shows: [/2 confirmations/, 'Rejected'], hides: ['Pending'],
+  },
+  {
+    name: 'shows orphaned as a canonical-chain warning',
+    records: [activityRecord({ status: 'orphaned' })], find: 'Orphaned',
+    shows: [/not on the canonical chain/i], hides: ['Confirmed', 'Pending'],
+  },
+  {
+    name: 'shows a persisted rejection reason after reload',
+    records: [activityRecord({
+      status: 'rejected', failureCode: 'conflict',
+      failureMessage: 'The node rejected this transaction because it conflicts with 77…',
+    })],
+    find: /conflicts with 77/i,
+  },
+  {
+    name: 'warns about an unknown outcome without offering a retry',
+    records: [activityRecord({ status: 'submission_unknown' })], find: 'Outcome unknown',
+    shows: [/The service did not confirm this payment/i], noButton: /retry/i,
+  },
+]
+
+const invalidOriginCases = [
+  {
+    name: 'leaves credited work unavailable without requesting when the originating profile is unbound',
+    build: () => {
+      const unbound = profileWith({ network: undefined })
+      return { record: revisedRecord(), overrides: profileContext(unbound) }
+    },
+  },
+  {
+    name: 'requests nothing when the originating profile is deleted',
+    build: () => ({
+      record: revisedRecord({ nodeProfileId: 'node-origin' }),
+      overrides: profileContext(profileWith({ id: 'node-other' })),
+    }),
+  },
+  {
+    name: 'requests nothing when the originating profile is rebound',
+    build: () => {
+      const rebound = profileWith({
+        id: 'node-origin',
+        network: { networkId: 'cc'.repeat(32), genesisHash: NODE_PROFILE.network.genesisHash },
+      })
+      return { record: revisedRecord({ nodeProfileId: 'node-origin' }), overrides: profileContext(rebound) }
+    },
+  },
+]
+
+const lifecycleSettlementCases: Array<{
+  name: string; initial: Partial<ActivityRecord>; app?: Partial<AppContextValue>
+  item?: ActivityRecord; expectation: 'kept' | 'keptFive' | 'cleared' | 'clearedDown'
+}> = [
+  {
+    name: 'keeps displayed canonical settlement when lifecycle confirmations advance',
+    initial: { status: 'confirmed', confirmations: '2' },
+    item: revisedRecord({ status: 'confirmed', confirmations: '6', updatedAt: UPDATED_AT }),
+    expectation: 'keptFive',
+  },
+  {
+    name: 'clears displayed canonical settlement when confirmations decrease while confirmed',
+    initial: { status: 'confirmed', confirmations: '4' },
+    item: revisedRecord({ status: 'confirmed', confirmations: '2', updatedAt: UPDATED_AT }),
+    expectation: 'clearedDown',
+  },
+  {
+    name: 'clears displayed canonical settlement when a reorg warning appears',
+    initial: { status: 'confirmed', confirmations: '4' },
+    app: { reorgWarningIds: ['activity-1'] }, expectation: 'clearedDown',
+  },
+  {
+    name: 'keeps displayed canonical settlement when an unrelated profile version changes',
+    initial: { status: 'confirmed', confirmations: '2' },
+    app: { profileVersion: 7 }, expectation: 'kept',
+  },
+  {
+    name: 'clears displayed canonical settlement after a conflicting status update',
+    initial: { status: 'confirmed', confirmations: '2' },
+    item: revisedRecord({ status: 'orphaned', confirmations: '0', updatedAt: UPDATED_AT }),
+    expectation: 'cleared',
+  },
+]
+
+const unavailableSettlementCases = [
+  {
+    name: 'pending',
+    respond: () => settlementResponse(REVISED_TX, {
+      canonical: false, block_hash: null, included_height: null, confirmations: 0, credited_work: '0',
+    }),
+  },
+  {
+    name: 'orphaned',
+    respond: () => settlementResponse(REVISED_TX, {
+      canonical: false, block_hash: 'ee'.repeat(32), included_height: 4, confirmations: 0, credited_work: '0',
+    }),
+  },
+  {
+    name: 'missing',
+    respond: () => jsonResponse({
+      code: 'transaction_not_found', message: 'transaction_not_found', details: null, request_id: '',
+    }, 404),
+  },
+  { name: 'failed', respond: () => new Response('settlement exploded', { status: 500 }) },
+]
 
 afterEach(() => {
   cleanup()
@@ -97,27 +399,21 @@ afterEach(() => {
 describe('activity view list window', () => {
   it('renders a bounded first page and reveals more on request', async () => {
     const user = userEvent.setup()
-    const records = Array.from({ length: 120 }, (_, index) =>
-      activityRecord({
-        id: `activity-${index.toString().padStart(3, '0')}`,
-        transactionHash: index.toString(16).padStart(2, '0').repeat(32),
-        createdAt: new Date(Date.now() - index * 60_000).toISOString(),
-        updatedAt: new Date(Date.now() - index * 60_000).toISOString(),
-      }),
-    )
+    const records = Array.from({ length: 120 }, (_, index) => activityRecord({
+      id: `activity-${index.toString().padStart(3, '0')}`,
+      transactionHash: index.toString(16).padStart(2, '0').repeat(32),
+      createdAt: new Date(Date.now() - index * 60_000).toISOString(),
+      updatedAt: new Date(Date.now() - index * 60_000).toISOString(),
+    }))
     renderActivity(makeActivityApp(records))
 
     // 120 rows used to render at once and cost a 319 ms long task on scroll.
-    await waitFor(() =>
-      expect(screen.getByText(/Showing 50 of 120/)).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByText(/Showing 50 of 120/)).toBeInTheDocument())
     const list = screen.getByRole('list')
     expect(within(list).getAllByRole('listitem')).toHaveLength(50)
-
     await user.click(screen.getByRole('button', { name: /Show 50 more/ }))
     expect(within(list).getAllByRole('listitem')).toHaveLength(100)
     expect(screen.getByText(/Showing 100 of 120/)).toBeInTheDocument()
-
     await user.click(screen.getByRole('button', { name: /Show 20 more/ }))
     expect(within(list).getAllByRole('listitem')).toHaveLength(120)
     // Nothing left to reveal, so the control disappears.
@@ -128,94 +424,30 @@ describe('activity view list window', () => {
 describe('activity view', () => {
   it('names the view Activity and shows an empty state', async () => {
     renderActivity(makeActivityApp([]))
-    expect(
-      await screen.findByRole('heading', { name: 'Activity' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Activity' })).toBeInTheDocument()
     expect(screen.getByText('No activity yet')).toBeInTheDocument()
-    expect(
-      screen.getByText(/Send a payment or share your receive address/i),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Send ɛ' })).toHaveAttribute(
-      'href',
-      '#/send',
-    )
+    expect(screen.getByText(/Send a payment or share your receive address/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Send ɛ' })).toHaveAttribute('href', '#/send')
   })
 
   it('leads with amount, recipient, relative date, and status', async () => {
     const createdAt = new Date(Date.now() - 60_000).toISOString()
-    renderActivity(
-      makeActivityApp([
-        activityRecord({ createdAt, updatedAt: createdAt }),
-      ]),
-    )
+    renderActivity(makeActivityApp([activityRecord({ createdAt, updatedAt: createdAt })]))
 
     expect(await screen.findByText('To cccccc…cccccc')).toBeInTheDocument()
     expect(screen.getByText(/0\.0004/)).toBeInTheDocument()
     expect(screen.getByText('Pending')).toBeInTheDocument()
-    const time = screen.getByText(/ago|just now/i)
-    expect(time).toHaveAttribute('title', expect.stringContaining('2026'))
+    expect(screen.getByText(/ago|just now/i)).toHaveAttribute(
+      'title', expect.stringContaining('2026'),
+    )
   })
 
-  it('renders confirmed counts and rejected state without extra pills', async () => {
-    renderActivity(
-      makeActivityApp([
-        activityRecord({
-          id: 'confirmed',
-          status: 'confirmed',
-          confirmations: '2',
-        }),
-        activityRecord({ id: 'rejected', status: 'rejected' }),
-      ]),
-    )
-
-    expect(await screen.findByText('Confirmed')).toBeInTheDocument()
-    expect(screen.getByText(/2 confirmations/)).toBeInTheDocument()
-    expect(screen.getByText('Rejected')).toBeInTheDocument()
-    expect(screen.queryByText('Pending')).not.toBeInTheDocument()
-  })
-
-  it('shows orphaned as a canonical-chain warning', async () => {
-    renderActivity(
-      makeActivityApp([activityRecord({ status: 'orphaned' })]),
-    )
-
-    expect(await screen.findByText('Orphaned')).toBeInTheDocument()
-    expect(
-      screen.getByText(/not on the canonical chain/i),
-    ).toBeInTheDocument()
-    expect(screen.queryByText('Confirmed')).not.toBeInTheDocument()
-    expect(screen.queryByText('Pending')).not.toBeInTheDocument()
-  })
-
-  it('shows a persisted rejection reason after reload', async () => {
-    renderActivity(
-      makeActivityApp([
-        activityRecord({
-          status: 'rejected',
-          failureCode: 'conflict',
-          failureMessage:
-            'The node rejected this transaction because it conflicts with 77…',
-        }),
-      ]),
-    )
-
-    expect(
-      await screen.findByText(/conflicts with 77/i),
-    ).toBeInTheDocument()
-  })
-
-  it('warns about an unknown outcome without offering a retry', async () => {
-    renderActivity(
-      makeActivityApp([activityRecord({ status: 'submission_unknown' })]),
-    )
-
-    expect(await screen.findByText('Outcome unknown')).toBeInTheDocument()
-    expect(
-      screen.getByText(/The service did not confirm this payment/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: /retry/i }),
-    ).not.toBeInTheDocument()
+  it.each(activityStatusCases)('$name', async ({ records, find, shows = [], hides = [], noButton }) => {
+    renderActivity(makeActivityApp(records))
+    expect(await screen.findByText(find)).toBeInTheDocument()
+    for (const text of shows) expect(screen.getByText(text)).toBeInTheDocument()
+    for (const text of hides) expect(screen.queryByText(text)).not.toBeInTheDocument()
+    if (noButton) expect(screen.queryByRole('button', { name: noButton })).not.toBeInTheDocument()
   })
 
   it('keeps the hash and node details inside the transaction dialog', async () => {
@@ -226,523 +458,167 @@ describe('activity view', () => {
     expect(screen.queryByText(record.transactionHash)).not.toBeInTheDocument()
     expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
 
-    await user.click(
-      screen.getByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).getByText(record.transactionHash)).toBeInTheDocument()
-    expect(within(dialog).getByText(NODE_PROFILE.name)).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: /To cccccc…cccccc/ }))
+    const d = dialogScope()
+    expect(d.getByText(record.transactionHash)).toBeInTheDocument()
+    expect(d.getByText(NODE_PROFILE.name)).toBeInTheDocument()
   })
 
   it('opens full transaction details when a row is clicked', async () => {
     const user = userEvent.setup()
-    const record = activityRecord({
-      status: 'confirmed',
-      confirmations: '3',
-    })
+    const record = activityRecord({ status: 'confirmed', confirmations: '3' })
     renderActivity(makeActivityApp([record]))
 
-    await user.click(
-      await screen.findByRole('link', {
-        name: /To cccccc…cccccc/,
-      }),
-    )
-
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).getByText(record.transactionHash)).toBeInTheDocument()
-    expect(within(dialog).getByText(record.recipient)).toBeInTheDocument()
-    expect(within(dialog).getByText('Confirmed')).toBeInTheDocument()
-    expect(within(dialog).getByText('3')).toBeInTheDocument()
-    expect(
-      within(dialog).getByRole('button', { name: 'Copy hash' }),
-    ).toBeInTheDocument()
-
-    await user.click(
-      within(dialog).getByRole('button', {
-        name: 'Close transaction details',
-      }),
-    )
-    expect(
-      screen.queryByRole('dialog', { name: 'Transaction details' }),
-    ).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('link', { name: /To cccccc…cccccc/ }))
+    const d = dialogScope()
+    expect(d.getByText(record.transactionHash)).toBeInTheDocument()
+    expect(d.getByText(record.recipient)).toBeInTheDocument()
+    expect(d.getByText('Confirmed')).toBeInTheDocument()
+    expect(d.getByText('3')).toBeInTheDocument()
+    expect(d.getByRole('button', { name: 'Copy hash' })).toBeInTheDocument()
+    await closeTransactionDialog(user)
+    expect(screen.queryByRole('dialog', { name: 'Transaction details' })).not.toBeInTheDocument()
   })
 
   it('shows offline and recovered warnings', async () => {
-    renderActivity(
-      makeActivityApp([activityRecord()], {
-        online: false,
-        recoveredActivityCount: 2,
-      }),
-    )
+    renderActivity(makeActivityApp([activityRecord()], { online: false, recoveredActivityCount: 2 }))
 
-    expect(
-      await screen.findByText(/Confirmation checks and balance refresh are paused/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/interrupted payments were/i),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(
+      /Confirmation checks and balance refresh are paused/i,
+    )).toBeInTheDocument()
+    expect(screen.getByText(/interrupted payments were/i)).toBeInTheDocument()
   })
 
   it('reloads when the activity revision changes and announces confirmation', async () => {
-    const list = vi
-      .fn()
+    const list = vi.fn()
       .mockResolvedValueOnce([activityRecord({ status: 'submitted' })])
-      .mockResolvedValueOnce([
-        activityRecord({ status: 'confirmed', confirmations: '1' }),
-      ])
-    const activity = { list } as unknown as ActivityRepository
-    const { app } = makeAppContext({
-      services: {
-        db: {} as IDBDatabase,
-        repos: { activity } as unknown as WalletRepositories,
-        vault: {} as unknown as VaultService,
-        sync: createInMemoryVaultSync(),
-      },
-      profiles: [NODE_PROFILE],
-      activityVersion: 1,
-    })
+      .mockResolvedValueOnce([activityRecord({ status: 'confirmed', confirmations: '1' })])
+    const app = makeListApp(list, { profiles: [NODE_PROFILE], activityVersion: 1 })
     const view = renderActivity(app)
     await screen.findByText('Pending')
+    rerenderActivity(view, { ...app, activityVersion: 2 })
 
-    view.rerender(
-      <AppContextHarness value={{ ...app, activityVersion: 2 }}>
-        <ActivityView />
-      </AppContextHarness>,
-    )
-
+    await waitFor(() => expect(screen.getByText('Confirmed')).toBeInTheDocument())
     await waitFor(() =>
-      expect(screen.getByText('Confirmed')).toBeInTheDocument(),
-    )
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Payment confirmed.'),
-    )
+      expect(screen.getByRole('status')).toHaveTextContent('Payment confirmed.'))
   })
 
   it('shows a local read failure without crashing', async () => {
-    const activity = {
-      list: vi.fn(async () => {
-        throw new Error('read failed')
-      }),
-    } as unknown as ActivityRepository
-    const { app } = makeAppContext({
-      services: {
-        db: {} as IDBDatabase,
-        repos: { activity } as unknown as WalletRepositories,
-        vault: {} as unknown as VaultService,
-        sync: createInMemoryVaultSync(),
-      },
-      activityVersion: 1,
-    })
-    renderActivity(app)
+    const list = vi.fn(async () => { throw new Error('read failed') })
+    renderActivity(makeListApp(list, { activityVersion: 1 }))
 
-    expect(
-      await screen.findByText(/^Activity could not be read from this browser\./),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Refresh at the top of the screen to try again/i),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(
+      /^Activity could not be read from this browser\./,
+    )).toBeInTheDocument()
+    expect(screen.getByText(/Refresh at the top of the screen to try again/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 })
 
-function makeIncomingApp({
-  records = [],
-  balances = [],
-  settings = {
-    get: vi.fn(async () => undefined),
-    put: vi.fn(async () => undefined),
-  } as unknown as SettingsRepository,
-}: {
-  records?: ActivityRecord[]
-  balances?: CachedBalance[]
-  settings?: SettingsRepository
-}): AppContextValue {
-  const activity = {
-    list: vi.fn(async () => records),
-  } as unknown as ActivityRepository
-  const cache = {
-    list: vi.fn(async () => balances),
-  }
-  const { app } = makeAppContext({
-    services: {
-      db: {} as IDBDatabase,
-      repos: {
-        activity,
-        cache,
-        settings,
-      } as unknown as WalletRepositories,
-      vault: {} as unknown as VaultService,
-      sync: createInMemoryVaultSync(),
-    },
-    accounts: [ACCOUNT],
-    selectedAccountId: ACCOUNT.id,
-    selectedAccount: ACCOUNT,
-    profiles: [NODE_PROFILE],
-    selectedProfileId: NODE_PROFILE.id,
-    selectedProfile: NODE_PROFILE,
-    activityVersion: 1,
-  })
-  return app
-}
-
-function incomingBalance(
-  amount: bigint,
-  txByte = '55',
-): CachedBalance {
-  const utxo = makeUtxo(amount, ACCOUNT.address, txByte)
-  return {
-    accountId: ACCOUNT.id,
-    nodeProfileId: NODE_PROFILE.id,
-    networkId: NODE_PROFILE.network.networkId,
-    amount: amount.toString(),
-    spendableAmount: amount.toString(),
-    mempoolSpentAmount: '0',
-    unsupportedAmount: '0',
-    componentsKnown: true,
-    utxos: [utxo],
-    ownedV1Outpoints: [utxo.id],
-    fetchedAt: '2026-12-03T12:00:00.000Z',
-    stale: false,
-    epoch: 0,
-  }
-}
-
 describe('mempool activity', () => {
   it('shows an unconfirmed incoming transaction as pending', async () => {
-    const mempool: MempoolReader = {
-      read: vi.fn(async () => [
-        {
-          transaction: {
-            inputs: [],
-            outputs: [
-              {
-                version: 1 as const,
-                amount: 500n,
-                data: ZERO_32,
-                commitment: ACCOUNT.address,
-              },
-            ],
-          },
-          fee: 2n,
-        },
-      ]),
-    }
+    const mempool = mempoolReader(() => [
+      mempoolEntry([{ amount: 500n, commitment: ACCOUNT.address }]),
+    ])
+    renderActivity(makeActivityApp([], ACCOUNT_CONTEXT, mempool))
 
-    renderActivity(
-      makeActivityApp([], {
-        accounts: [ACCOUNT],
-        selectedAccountId: ACCOUNT.id,
-        selectedAccount: ACCOUNT,
-      }, mempool),
-    )
-
-    expect(
-      await screen.findByText(`Received into ${ACCOUNT.name}`),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(`Received into ${ACCOUNT.name}`)).toBeInTheDocument()
     expect(screen.getByText('In mempool')).toBeInTheDocument()
     expect(screen.getByText('Pending')).toBeInTheDocument()
     expect(screen.getByText(/0\.0005/)).toBeInTheDocument()
-    expect(
-      screen.getByText('1 received · 0 sent · 1 pending'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('1 received · 0 sent · 1 pending')).toBeInTheDocument()
     expect(mempool.read).toHaveBeenCalledWith(
-      NODE_PROFILE,
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      NODE_PROFILE, expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
   })
 
   it('shows an unconfirmed outgoing transaction from the account key', async () => {
     const recipient = 'cc'.repeat(32)
-    const mempool: MempoolReader = {
-      read: vi.fn(async () => [
-        {
-          transaction: {
-            inputs: [
-              {
-                output_id: { tx_hash: '11'.repeat(32), index: 0 },
-                public_key: ACCOUNT.publicKeyHex,
-                witness: '',
-                signature: '22'.repeat(64),
-              },
-            ],
-            outputs: [
-              {
-                version: 1 as const,
-                amount: 400n,
-                data: ZERO_32,
-                commitment: recipient,
-              },
-              {
-                version: 1 as const,
-                amount: 100n,
-                data: ZERO_32,
-                commitment: ACCOUNT.address,
-              },
-            ],
-          },
-          fee: 3n,
-        },
-      ]),
-    }
-
-    const ownedCache: CachedBalance = {
-      accountId: ACCOUNT.id,
-      nodeProfileId: NODE_PROFILE.id,
-      networkId: NODE_PROFILE.network.networkId,
-      amount: '0',
-      spendableAmount: '0',
-      mempoolSpentAmount: '0',
-      unsupportedAmount: '0',
-      componentsKnown: true,
-      utxos: [],
+    const mempool = mempoolReader(() => [
+      mempoolEntry([
+        { amount: 400n, commitment: recipient },
+        { amount: 100n, commitment: ACCOUNT.address },
+      ], { fee: 3n, inputs: [accountInput()] }),
+    ])
+    const ownedCache: CachedBalance = cachedBalance('0', {
       ownedV1Outpoints: [{ tx_hash: '11'.repeat(32), index: 0 }],
-      fetchedAt: '2026-12-03T12:00:00.000Z',
-      stale: false,
-      epoch: 0,
-    }
-    renderActivity(
-      makeActivityApp(
-        [],
-        {
-          accounts: [ACCOUNT],
-          selectedAccountId: ACCOUNT.id,
-          selectedAccount: ACCOUNT,
-          advancedMode: true,
-        },
-        mempool,
-        [ownedCache],
-      ),
-    )
+    })
+    renderActivity(makeActivityApp(
+      [], { ...ACCOUNT_CONTEXT, advancedMode: true }, mempool, [ownedCache],
+    ))
 
-    expect(
-      await screen.findByText(`To ${shortAddress(recipient)}`),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(`To ${shortAddress(recipient)}`)).toBeInTheDocument()
     expect(screen.getByText('In mempool')).toBeInTheDocument()
     expect(screen.getByText(/0\.0004/)).toBeInTheDocument()
     expect(screen.getByText('0 received · 1 sent · 1 pending')).toBeInTheDocument()
   })
 
   it('keeps local activity visible when the mempool cannot be read', async () => {
-    const mempool: MempoolReader = {
-      read: vi.fn(async () => {
-        throw new Error('node unavailable')
-      }),
-    }
-
-    renderActivity(
-      makeActivityApp(
-        [activityRecord()],
-        {
-          accounts: [ACCOUNT],
-          selectedAccountId: ACCOUNT.id,
-          selectedAccount: ACCOUNT,
-        },
-        mempool,
-      ),
-    )
+    const mempool = mempoolReader(() => { throw new Error('node unavailable') })
+    renderActivity(makeActivityApp([activityRecord()], ACCOUNT_CONTEXT, mempool))
 
     expect(await screen.findByText(/To cccccc/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/Some pending transactions could not be checked/i),
-    ).toBeInTheDocument()
+    expect(screen.getByText(
+      /Some pending transactions could not be checked/i,
+    )).toBeInTheDocument()
   })
 
   it('probes /info before reading the mempool and shows matching pending items', async () => {
-    const paths: string[] = []
-    const handler = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input)
-      paths.push(path)
-      if (path === '/api/helm/info') {
-        return infoResponse()
-      }
+    const { paths } = stubPathFetch((path) => {
+      if (path === '/api/helm/info') return infoResponse()
       expect(path).toBe('/api/helm/mempool')
-      return new Response(
-        JSON.stringify([
-          {
-            transaction: {
-              inputs: [],
-              outputs: [
-                {
-                  version: 1,
-                  amount: 500,
-                  data: ZERO_32,
-                  commitment: ACCOUNT.address,
-                },
-              ],
-            },
-            fee: 0,
-          },
-        ]),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      )
+      return rawMempoolResponse()
     })
-    vi.stubGlobal('fetch', handler)
-    const mempool: MempoolReader = {
-      read: (profile, options) =>
-        readBoundMempool(
-          new HelmClient({ nodeUrl: profile.baseUrl }),
-          profile,
-          options,
-        ),
-    }
+    renderActivity(makeActivityApp([], ACCOUNT_CONTEXT, boundMempoolReader()))
 
-    renderActivity(
-      makeActivityApp(
-        [],
-        {
-          accounts: [ACCOUNT],
-          selectedAccountId: ACCOUNT.id,
-          selectedAccount: ACCOUNT,
-        },
-        mempool,
-      ),
-    )
-
-    expect(
-      await screen.findByText(`Received into ${ACCOUNT.name}`),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(`Received into ${ACCOUNT.name}`)).toBeInTheDocument()
     expect(screen.getByText('In mempool')).toBeInTheDocument()
     expect(paths).toEqual(['/api/helm/info', '/api/helm/mempool'])
   })
 
   it('drops wrong-network pending items when the live /info probe mismatches', async () => {
-    const paths: string[] = []
-    const handler = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input)
-      paths.push(path)
-      if (path === '/api/helm/info') {
-        return infoResponse({ network_id: 'ff'.repeat(32) })
-      }
+    const { paths } = stubPathFetch((path) => {
+      if (path === '/api/helm/info') return infoResponse({ network_id: 'ff'.repeat(32) })
       throw new Error(`unexpected request ${path}`)
     })
-    vi.stubGlobal('fetch', handler)
-    const mempool: MempoolReader = {
-      read: (profile, options) =>
-        readBoundMempool(
-          new HelmClient({ nodeUrl: profile.baseUrl }),
-          profile,
-          options,
-        ),
-    }
-
-    renderActivity(
-      makeActivityApp(
-        [activityRecord()],
-        {
-          accounts: [ACCOUNT],
-          selectedAccountId: ACCOUNT.id,
-          selectedAccount: ACCOUNT,
-        },
-        mempool,
-      ),
-    )
+    renderActivity(makeActivityApp([activityRecord()], ACCOUNT_CONTEXT, boundMempoolReader()))
 
     expect(await screen.findByText(/To cccccc/)).toBeInTheDocument()
     expect(paths).toEqual(['/api/helm/info'])
     expect(screen.queryByText('In mempool')).not.toBeInTheDocument()
-    expect(
-      screen.getByText(/Some pending transactions could not be checked/i),
-    ).toBeInTheDocument()
+    expect(screen.getByText(
+      /Some pending transactions could not be checked/i,
+    )).toBeInTheDocument()
   })
 
   it('discards a late mempool result from a previous network scope', async () => {
-    const oldProfile = {
-      ...NODE_PROFILE,
-      id: 'node-old',
-      baseUrl: 'http://127.0.0.1:4444',
-      network: {
-        networkId: 'cc'.repeat(32),
-        genesisHash: NODE_PROFILE.network.genesisHash,
-      },
-    }
-    const newProfile = {
-      ...NODE_PROFILE,
-      id: 'node-new',
-      baseUrl: 'http://127.0.0.1:5555',
-    }
-    let resolveOld: (entries: MempoolEntry[]) => void = () => undefined
-    const oldPromise = new Promise<MempoolEntry[]>((resolve) => {
-      resolveOld = resolve
+    const oldProfile = profileWith({
+      id: 'node-old', baseUrl: 'http://127.0.0.1:4444',
+      network: { networkId: 'cc'.repeat(32), genesisHash: NODE_PROFILE.network.genesisHash },
     })
-    const read = vi.fn(
-      (profile: { id: string }): Promise<MempoolEntry[]> =>
-        profile.id === oldProfile.id
-          ? oldPromise
-          : Promise.resolve([
-              {
-                transaction: {
-                  inputs: [],
-                  outputs: [
-                    {
-                      version: 1 as const,
-                      amount: 5_000_000n,
-                      data: ZERO_32,
-                      commitment: ACCOUNT.address,
-                    },
-                  ],
-                },
-                fee: 2n,
-              },
-            ]),
-    )
+    const newProfile = profileWith({ id: 'node-new', baseUrl: 'http://127.0.0.1:5555' })
+    let resolveOld: (entries: MempoolEntry[]) => void = () => undefined
+    const oldPromise = new Promise<MempoolEntry[]>((resolve) => { resolveOld = resolve })
+    const read = vi.fn((profile: { id: string }): Promise<MempoolEntry[]> =>
+      profile.id === oldProfile.id
+        ? oldPromise
+        : Promise.resolve([mempoolEntry([{ amount: 5_000_000n, commitment: ACCOUNT.address }])]))
     const mempool: MempoolReader = { read }
     const appOld = makeActivityApp(
-      [],
-      {
-        accounts: [ACCOUNT],
-        selectedAccountId: ACCOUNT.id,
-        selectedAccount: ACCOUNT,
-        profiles: [oldProfile],
-        selectedProfileId: oldProfile.id,
-        selectedProfile: oldProfile,
-      },
-      mempool,
+      [], { ...ACCOUNT_CONTEXT, ...profileContext(oldProfile) }, mempool,
     )
     const appNew = makeActivityApp(
-      [],
-      {
-        accounts: [ACCOUNT],
-        selectedAccountId: ACCOUNT.id,
-        selectedAccount: ACCOUNT,
-        profiles: [newProfile],
-        selectedProfileId: newProfile.id,
-        selectedProfile: newProfile,
-      },
-      mempool,
+      [], { ...ACCOUNT_CONTEXT, ...profileContext(newProfile) }, mempool,
     )
 
     const view = renderActivity(appOld)
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
-    view.rerender(
-      <AppContextHarness value={appNew}>
-        <ActivityView />
-      </AppContextHarness>,
-    )
+    rerenderActivity(view, appNew)
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
     await screen.findByRole('img', { name: '+5.00 helm' })
 
-    resolveOld([
-      {
-        transaction: {
-          inputs: [],
-          outputs: [
-            {
-              version: 1,
-              amount: 7_000_000n,
-              data: ZERO_32,
-              commitment: ACCOUNT.address,
-            },
-          ],
-        },
-        fee: 2n,
-      },
-    ])
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    resolveOld([mempoolEntry([{ amount: 7_000_000n, commitment: ACCOUNT.address }])])
+    await delay()
     expect(screen.queryByRole('img', { name: '+7.00 helm' })).toBeNull()
     expect(screen.getByRole('img', { name: '+5.00 helm' })).toBeInTheDocument()
   })
@@ -752,12 +628,8 @@ describe('incoming activity', () => {
   it('shows received funds with a first-seen time', async () => {
     renderActivity(makeIncomingApp({ balances: [incomingBalance(5_000_000n)] }))
 
-    expect(
-      await screen.findByText(`Received into ${ACCOUNT.name}`),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('img', { name: '+5.00 helm' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(`Received into ${ACCOUNT.name}`)).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '+5.00 helm' })).toBeInTheDocument()
     expect(screen.getByText('In balance')).toBeInTheDocument()
     expect(screen.getByText(/First seen/i)).toBeInTheDocument()
     expect(screen.queryByText(/^To /)).not.toBeInTheDocument()
@@ -765,19 +637,9 @@ describe('incoming activity', () => {
   })
 
   it('keeps a received output after it is spent', async () => {
-    const stored = new Map<string, unknown>()
-    const settings = {
-      get: vi.fn(async (key: string) => stored.get(key)),
-      put: vi.fn(async (key: string, value: unknown) => {
-        stored.set(key, value)
-      }),
-    } as unknown as SettingsRepository
-
+    const { settings } = memorySettings()
     const first = renderActivity(
-      makeIncomingApp({
-        balances: [incomingBalance(5_000_000n)],
-        settings,
-      }),
+      makeIncomingApp({ balances: [incomingBalance(5_000_000n)], settings }),
     )
     await screen.findByText('In balance')
     first.unmount()
@@ -788,198 +650,59 @@ describe('incoming activity', () => {
   })
 
   it('does not count change from this wallet as income', async () => {
-    const txHash = '55'.repeat(32)
-    renderActivity(
-      makeIncomingApp({
-        records: [
-          activityRecord({
-            id: 'sent-change',
-            transactionHash: txHash,
-            recipient: 'cc'.repeat(32),
-            networkId: NODE_PROFILE.network.networkId,
-          }),
-        ],
-        balances: [
-          {
-            ...incomingBalance(5_000_000n),
-            utxos: [makeUtxo(5_000_000n, ACCOUNT.address, '55', 1)],
-          },
-        ],
-      }),
-    )
+    renderActivity(makeIncomingApp({
+      records: [activityRecord({
+        id: 'sent-change', transactionHash: '55'.repeat(32),
+        recipient: 'cc'.repeat(32), networkId: NODE_PROFILE.network.networkId,
+      })],
+      balances: [{
+        ...incomingBalance(5_000_000n),
+        utxos: [makeUtxo(5_000_000n, ACCOUNT.address, '55', 1)],
+      }],
+    }))
 
-    expect(
-      await screen.findByText(`To ${shortAddress('cc'.repeat(32))}`),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(`To ${shortAddress('cc'.repeat(32))}`)).toBeInTheDocument()
     expect(screen.queryByText(/Received into/i)).not.toBeInTheDocument()
   })
 
   it('renders legacy v1 observations as Legacy network history without rewriting them', async () => {
     const user = userEvent.setup()
-    const legacy: LegacyIncomingObservationMap = {
+    const { settings, get, put } = legacySettings({
       [`${ACCOUNT.id}|${'55'.repeat(32)}:0`]: {
-        accountId: ACCOUNT.id,
-        accountAddress: ACCOUNT.address,
-        txHash: '55'.repeat(32),
-        outputIndex: 0,
-        amount: '5000000',
-        firstSeenAt: '2026-12-02T12:00:00.000Z',
+        accountId: ACCOUNT.id, accountAddress: ACCOUNT.address, txHash: '55'.repeat(32),
+        outputIndex: 0, amount: '5000000', firstSeenAt: '2026-12-02T12:00:00.000Z',
       },
-    }
-    const put = vi.fn(async () => undefined)
-    const get = vi.fn(async (key: string) =>
-      key === INCOMING_ACTIVITY_KEY ? legacy : undefined,
-    )
-    const settings = { get, put } as unknown as SettingsRepository
-
+    })
     renderActivity(makeIncomingApp({ balances: [], settings }))
 
-    expect(
-      await screen.findByText(`Received into ${ACCOUNT.name}`),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(`Received into ${ACCOUNT.name}`)).toBeInTheDocument()
     expect(screen.getByText('Legacy network')).toBeInTheDocument()
     expect(screen.queryByText('In balance')).not.toBeInTheDocument()
     expect(screen.queryByText('Spent')).not.toBeInTheDocument()
     expect(get).toHaveBeenCalledWith(REVISED_INCOMING_ACTIVITY_KEY)
-    expect(put).not.toHaveBeenCalledWith(
-      INCOMING_ACTIVITY_KEY,
-      expect.anything(),
-    )
+    expect(put).not.toHaveBeenCalledWith(INCOMING_ACTIVITY_KEY, expect.anything())
 
-    await user.click(
-      screen.getByRole('link', { name: /Received into/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).getByText('Legacy network')).toBeInTheDocument()
-    expect(within(dialog).queryByText('In balance')).not.toBeInTheDocument()
-    expect(within(dialog).queryByText('Spent')).not.toBeInTheDocument()
-    expect(
-      within(dialog).queryByText(/credited work|settlement/i),
-    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: /Received into/ }))
+    const d = dialogScope()
+    expect(d.getByText('Legacy network')).toBeInTheDocument()
+    expect(d.queryByText('In balance')).not.toBeInTheDocument()
+    expect(d.queryByText('Spent')).not.toBeInTheDocument()
+    expect(d.queryByText(/credited work|settlement/i)).not.toBeInTheDocument()
   })
 })
-
-const REVISED_TX = 'bb'.repeat(32)
-const CREDITED_WORK =
-  '123456789012345678901234567890123456789012345678901234567890'
-
-function revisedRecord(
-  overrides: Partial<ActivityRecord> = {},
-): ActivityRecord {
-  return activityRecord({
-    networkId: NODE_PROFILE.network.networkId,
-    transactionHash: REVISED_TX,
-    ...overrides,
-  })
-}
-
-function revisedItem(record: ActivityRecord): WalletActivityItem {
-  return {
-    kind: 'sent',
-    id: `sent|${record.id}`,
-    at: record.createdAt,
-    record,
-  }
-}
-
-function settlementResponse(
-  txHash: string,
-  overrides: Record<string, unknown> = {},
-): Response {
-  return new Response(
-    JSON.stringify({
-      tx_hash: txHash,
-      canonical: true,
-      block_hash: 'dd'.repeat(32),
-      confirmations: 5,
-      credited_work: CREDITED_WORK,
-      included_height: 12,
-      ...overrides,
-    }),
-    { status: 200, headers: { 'content-type': 'application/json' } },
-  )
-}
-
-function infoResponse(overrides: Record<string, unknown> = {}): Response {
-  return new Response(
-    JSON.stringify({
-      status: 'ok',
-      syncing: false,
-      tip_hash: 'aa'.repeat(32),
-      tip_height: 42,
-      network_name: 'helm-wallet',
-      network_id: NODE_PROFILE.network.networkId,
-      genesis_hash: NODE_PROFILE.network.genesisHash,
-      initial_supply: '1000000000',
-      cumulative_work: '0',
-      tip_solved_difficulty: 0,
-      tip_announced_difficulty: 4,
-      locked_supply: '0',
-      outside_pool: '0',
-      historical_available_supply: '0',
-      public_key: 'bb'.repeat(32),
-      peers: [],
-      ...overrides,
-    }),
-    { status: 200, headers: { 'content-type': 'application/json' } },
-  )
-}
-
-function settlementFetch(
-  txHash: string,
-  responder: () => Response | Promise<Response>,
-  expectedBaseUrl: string = NODE_PROFILE.baseUrl,
-) {
-  const settlement = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(String(input)).toBe(
-        `/api/helm/transactions/${txHash}/settlement`,
-      )
-      expect(init?.method).toBe('GET')
-      expect(new Headers(init?.headers ?? {}).get('X-Helm-Node-URL')).toBe(
-        expectedBaseUrl,
-      )
-      return responder()
-    },
-  )
-  const info = vi.fn(async () => infoResponse())
-  const handler = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(new Headers(init?.headers ?? {}).get('X-Helm-Node-URL')).toBe(
-        expectedBaseUrl,
-      )
-      if (String(input) === '/api/helm/info') {
-        return info()
-      }
-      return settlement(input, init)
-    },
-  )
-  vi.stubGlobal('fetch', handler)
-  return Object.assign(settlement, { info })
-}
 
 describe('legacy activity labeling', () => {
   it('labels a legacy sent record and leaves its details without live settlement controls', async () => {
     const user = userEvent.setup()
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    const record = activityRecord({ networkId: undefined })
-
-    renderActivity(makeActivityApp([record]))
+    renderActivity(makeActivityApp([activityRecord({ networkId: undefined })]))
 
     expect(await screen.findByText('Legacy network')).toBeInTheDocument()
-    await user.click(
-      screen.getByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).getByText('Legacy network')).toBeInTheDocument()
-    expect(
-      within(dialog).queryByText(/credited work|settlement/i),
-    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: /To cccccc…cccccc/ }))
+    const d = dialogScope()
+    expect(d.getByText('Legacy network')).toBeInTheDocument()
+    expect(d.queryByText(/credited work|settlement/i)).not.toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -987,746 +710,228 @@ describe('legacy activity labeling', () => {
 describe('transaction detail settlement', () => {
   it('requests canonical settlement once on open and shows exact credited work with confirmations', async () => {
     const user = userEvent.setup()
-    const record = revisedRecord()
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
-    )
-    renderActivity(makeActivityApp([record]))
+    const fetchMock = canonicalSettlement()
+    renderActivity(makeActivityApp([revisedRecord()]))
 
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
-    expect(within(dialog).getByText('Confirmations')).toBeInTheDocument()
-    expect(within(dialog).getByText('5')).toBeInTheDocument()
-    expect(within(dialog).getByText('Credited work')).toBeInTheDocument()
+    await openSentPayment(user)
+    const d = dialogScope()
+    expect(await d.findByText(CREDITED_WORK)).toBeInTheDocument()
+    expect(d.getByText('Confirmations')).toBeInTheDocument()
+    expect(d.getByText('5')).toBeInTheDocument()
+    expect(d.getByText('Credited work')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await delay(50)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('requests settlement once under StrictMode', async () => {
     const user = userEvent.setup()
-    const record = revisedRecord()
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
-    )
-    const app = makeActivityApp([record])
-    render(
-      <StrictMode>
-        <AppContextHarness value={app}>
-          <ActivityView />
-        </AppContextHarness>
-      </StrictMode>,
-    )
+    const fetchMock = canonicalSettlement()
+    renderStrict(activityTree(makeActivityApp([revisedRecord()])))
 
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    expect(
-      await within(
-        screen.getByRole('dialog', { name: 'Transaction details' }),
-      ).findByText(CREDITED_WORK),
-    ).toBeInTheDocument()
+    await openSentPayment(user)
+    expect(await dialogScope().findByText(CREDITED_WORK)).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock.info).toHaveBeenCalledTimes(1)
   })
 
   it('shows settlement checking while the request is pending', async () => {
     const user = userEvent.setup()
-    const record = revisedRecord()
-    let release!: (response: Response) => void
-    const pending = new Promise<Response>((resolve) => {
-      release = resolve
-    })
-    settlementFetch(REVISED_TX, () => pending)
-    renderActivity(makeActivityApp([record]))
+    const pending = pendingSettlementFetch()
+    renderActivity(makeActivityApp([revisedRecord()]))
 
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(await within(dialog).findByText(/checking/i)).toBeInTheDocument()
-    release(settlementResponse(REVISED_TX))
-    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
+    await openSentPayment(user)
+    const d = dialogScope()
+    expect(await d.findByText(/checking/i)).toBeInTheDocument()
+    pending.release(settlementResponse(REVISED_TX))
+    expect(await d.findByText(CREDITED_WORK)).toBeInTheDocument()
   })
 
   it('shows credited work from settlement for a revised incoming observation', async () => {
     const user = userEvent.setup()
     const txHash = '55'.repeat(32)
     const fetchMock = settlementFetch(txHash, () =>
-      settlementResponse(txHash, {
-        confirmations: 7,
-        credited_work: CREDITED_WORK,
-      }),
-    )
-    renderActivity(
-      makeIncomingApp({ balances: [incomingBalance(5_000_000n)] }),
-    )
+      settlementResponse(txHash, { confirmations: 7, credited_work: CREDITED_WORK }))
+    renderActivity(makeIncomingApp({ balances: [incomingBalance(5_000_000n)] }))
 
-    await user.click(
-      await screen.findByRole('link', { name: /Received into/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
-    expect(within(dialog).getByText('7')).toBeInTheDocument()
+    await user.click(await screen.findByRole('link', { name: /Received into/ }))
+    const d = dialogScope()
+    expect(await d.findByText(CREDITED_WORK)).toBeInTheDocument()
+    expect(d.getByText('7')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('requests settlement once under StrictMode when mounted open', async () => {
-    const record = revisedRecord()
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
-    )
-    const app = makeAppContext({
-      profiles: [NODE_PROFILE],
-      selectedProfileId: NODE_PROFILE.id,
-      selectedProfile: NODE_PROFILE,
-    }).app
-    render(
-      <StrictMode>
-        <AppContextHarness value={app}>
-          <TransactionDetailDialog
-            item={revisedItem(record)}
-            onClose={vi.fn()}
-          />
-        </AppContextHarness>
-      </StrictMode>,
-    )
+    const fetchMock = canonicalSettlement()
+    renderStrict(detailTree(boundApp(), revisedRecord()))
 
-    expect(
-      await within(
-        screen.getByRole('dialog', { name: 'Transaction details' }),
-      ).findByText(CREDITED_WORK),
-    ).toBeInTheDocument()
+    expect(await dialogScope().findByText(CREDITED_WORK)).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock.info).toHaveBeenCalledTimes(1)
   })
 
-  it('leaves credited work unavailable without requesting when the originating profile is unbound', async () => {
+  it.each(invalidOriginCases)('$name', async ({ build }) => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    const record = revisedRecord()
-    const unbound = { ...NODE_PROFILE, network: undefined }
-    renderActivity(
-      makeActivityApp([record], {
-        profiles: [unbound],
-        selectedProfileId: unbound.id,
-        selectedProfile: unbound,
-      }),
-    )
+    const { record, overrides } = build()
+    renderActivity(makeActivityApp([record], overrides))
 
-    await userEvent.setup().click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await openSentPayment(userEvent.setup())
+    expect(dialogScope().getByText('Unavailable')).toBeInTheDocument()
+    await delay()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('probes /info before settlement and makes zero settlement requests on mismatch', async () => {
+  it.each([
+    {
+      name: 'probes /info before settlement and makes zero settlement requests on mismatch',
+      probe: () => infoResponse({ network_id: 'ff'.repeat(32) }),
+    },
+    {
+      name: 'leaves credited work unavailable without settlement when /info is unreachable',
+      probe: () => { throw new TypeError('network down') },
+    },
+  ])('$name', async ({ probe }) => {
     const user = userEvent.setup()
-    const record = revisedRecord()
-    const paths: string[] = []
-    const handler = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input)
-      paths.push(path)
-      if (path === '/api/helm/info') {
-        return infoResponse({ network_id: 'ff'.repeat(32) })
-      }
+    const { handler, paths } = stubPathFetch((path) => {
+      if (path === '/api/helm/info') return probe()
       throw new Error(`unexpected request ${path}`)
     })
-    vi.stubGlobal('fetch', handler)
-    renderActivity(makeActivityApp([record]))
+    renderActivity(makeActivityApp([revisedRecord()]))
 
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(await within(dialog).findByText('Unavailable')).toBeInTheDocument()
-    expect(paths).toEqual(['/api/helm/info'])
-    expect(handler).toHaveBeenCalledTimes(1)
-  })
-
-  it('leaves credited work unavailable without settlement when /info is unreachable', async () => {
-    const user = userEvent.setup()
-    const record = revisedRecord()
-    const paths: string[] = []
-    const handler = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input)
-      paths.push(path)
-      if (path === '/api/helm/info') {
-        throw new TypeError('network down')
-      }
-      throw new Error(`unexpected request ${path}`)
-    })
-    vi.stubGlobal('fetch', handler)
-    renderActivity(makeActivityApp([record]))
-
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(await within(dialog).findByText('Unavailable')).toBeInTheDocument()
+    await openSentPayment(user)
+    expect(await dialogScope().findByText('Unavailable')).toBeInTheDocument()
     expect(paths).toEqual(['/api/helm/info'])
     expect(handler).toHaveBeenCalledTimes(1)
   })
 
   it('cancels a pending /info settlement probe on close without requesting settlement', async () => {
     const user = userEvent.setup()
-    const record = revisedRecord()
-    let release!: (response: Response) => void
-    let infoSignal: AbortSignal | null | undefined
-    const paths: string[] = []
-    const handler = vi.fn(
-      (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = String(input)
-        paths.push(path)
-        if (path === '/api/helm/info') {
-          infoSignal = init?.signal
-          return new Promise<Response>((resolve) => {
-            release = resolve
-          })
-        }
-        throw new Error(`unexpected request ${path}`)
-      },
-    )
-    vi.stubGlobal('fetch', handler)
-    renderActivity(makeActivityApp([record]))
+    const pending = pendingInfoFetch()
+    renderActivity(makeActivityApp([revisedRecord()]))
 
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
-    await user.click(
-      screen.getByRole('button', { name: 'Close transaction details' }),
-    )
-    expect(infoSignal?.aborted).toBe(true)
-    release(infoResponse())
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(paths).toEqual(['/api/helm/info'])
-    expect(
-      screen.queryByRole('dialog', { name: 'Transaction details' }),
-    ).not.toBeInTheDocument()
+    await openSentPayment(user)
+    await waitFor(() => expect(pending.handler).toHaveBeenCalledTimes(1))
+    await closeTransactionDialog(user)
+    expect(pending.signal()?.aborted).toBe(true)
+    pending.release(infoResponse())
+    await delay()
+    expect(pending.paths).toEqual(['/api/helm/info'])
+    expect(screen.queryByRole('dialog', { name: 'Transaction details' })).not.toBeInTheDocument()
   })
 
   it('targets the originating bound profile rather than the selected profile', async () => {
     const user = userEvent.setup()
-    const originating = {
-      ...NODE_PROFILE,
-      id: 'node-origin',
-      name: 'Origin node',
-      baseUrl: 'http://127.0.0.1:4444',
-      dedicated: false,
-    }
-    const selected = {
-      ...NODE_PROFILE,
-      id: 'node-selected',
-      name: 'Selected node',
-      baseUrl: 'http://127.0.0.1:5555',
-      dedicated: false,
-    }
+    const originating = profileWith({
+      id: 'node-origin', name: 'Origin node', baseUrl: 'http://127.0.0.1:4444', dedicated: false,
+    })
+    const selected = profileWith({
+      id: 'node-selected', name: 'Selected node', baseUrl: 'http://127.0.0.1:5555', dedicated: false,
+    })
     const record = revisedRecord({ nodeProfileId: originating.id })
     const fetchMock = settlementFetch(
-      REVISED_TX,
-      () => settlementResponse(REVISED_TX),
-      originating.baseUrl,
+      REVISED_TX, () => settlementResponse(REVISED_TX), originating.baseUrl,
     )
-    renderActivity(
-      makeActivityApp([record], {
-        profiles: [originating, selected],
-        selectedProfileId: selected.id,
-        selectedProfile: selected,
-      }),
-    )
+    renderActivity(makeActivityApp([record], {
+      profiles: [originating, selected], selectedProfileId: selected.id, selectedProfile: selected,
+    }))
 
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(await within(dialog).findByText(CREDITED_WORK)).toBeInTheDocument()
+    await openSentPayment(user)
+    expect(await dialogScope().findByText(CREDITED_WORK)).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it.each([
-    [
-      'deleted',
-      (record: ActivityRecord) => ({
-        profiles: [{ ...NODE_PROFILE, id: 'node-other' }],
-        selectedProfileId: 'node-other',
-        selectedProfile: { ...NODE_PROFILE, id: 'node-other' },
-        record,
-      }),
-    ],
-    [
-      'rebound',
-      (record: ActivityRecord) => {
-        const rebound = {
-          ...NODE_PROFILE,
-          id: record.nodeProfileId,
-          network: {
-            networkId: 'cc'.repeat(32),
-            genesisHash: NODE_PROFILE.network.genesisHash,
-          },
-        }
-        return {
-          profiles: [rebound],
-          selectedProfileId: rebound.id,
-          selectedProfile: rebound,
-          record,
+  describe('displayed canonical settlement lifecycle', () => {
+    it.each(lifecycleSettlementCases)(
+      '$name', async ({ initial, app: appUpdate, item, expectation }) => {
+        const record = revisedRecord(initial)
+        const fetchMock = canonicalSettlement()
+        const app = boundApp()
+        const onClose = vi.fn()
+        const view = renderDetail(app, record, onClose)
+        expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
+
+        rerenderDetail(view, appUpdate ? { ...app, ...appUpdate } : app, item ?? record, onClose)
+        const dialog = transactionDialog()
+        if (expectation === 'kept' || expectation === 'keptFive') {
+          if (expectation === 'keptFive') expect(within(dialog).getByText('5')).toBeInTheDocument()
+          expectSettlementKept(dialog, fetchMock)
+        } else {
+          const reason = expectation === 'clearedDown' ? /confirmation count went down/i : undefined
+          expectSettlementCleared(dialog, fetchMock, reason)
         }
       },
-    ] as const,
-  ])(
-    'requests nothing when the originating profile is %s',
-    async (_name, buildCase) => {
-      const fetchMock = vi.fn()
-      vi.stubGlobal('fetch', fetchMock)
-      const record = revisedRecord({ nodeProfileId: 'node-origin' })
-      const testCase = buildCase(record)
-      renderActivity(
-        makeActivityApp([testCase.record], {
-          profiles: testCase.profiles,
-          selectedProfileId: testCase.selectedProfileId,
-          selectedProfile: testCase.selectedProfile,
-        }),
-      )
-
-      await userEvent.setup().click(
-        await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-      )
-      const dialog = screen.getByRole('dialog', {
-        name: 'Transaction details',
-      })
-      expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(fetchMock).not.toHaveBeenCalled()
-    },
-  )
-
-  it('keeps displayed canonical settlement when lifecycle confirmations advance', async () => {
-    const record = revisedRecord({ status: 'confirmed', confirmations: '2' })
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
     )
-    const app = makeAppContext({
-      profiles: [NODE_PROFILE],
-      selectedProfileId: NODE_PROFILE.id,
-      selectedProfile: NODE_PROFILE,
-    }).app
-    const onClose = vi.fn()
-    const view = render(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
-
-    view.rerender(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog
-          item={revisedItem(
-            revisedRecord({
-              status: 'confirmed',
-              confirmations: '6',
-              updatedAt: '2026-12-02T12:00:00.000Z',
-            }),
-          )}
-          onClose={onClose}
-        />
-      </AppContextHarness>,
-    )
-
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).getByText(CREDITED_WORK)).toBeInTheDocument()
-    expect(within(dialog).getByText('5')).toBeInTheDocument()
-    expect(within(dialog).queryByText('Unavailable')).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('clears displayed canonical settlement when confirmations decrease while confirmed', async () => {
-    const record = revisedRecord({ status: 'confirmed', confirmations: '4' })
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
-    )
-    const app = makeAppContext({
-      profiles: [NODE_PROFILE],
-      selectedProfileId: NODE_PROFILE.id,
-      selectedProfile: NODE_PROFILE,
-    }).app
-    const onClose = vi.fn()
-    const view = render(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
-
-    view.rerender(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog
-          item={revisedItem(
-            revisedRecord({
-              status: 'confirmed',
-              confirmations: '2',
-              updatedAt: '2026-12-02T12:00:00.000Z',
-            }),
-          )}
-          onClose={onClose}
-        />
-      </AppContextHarness>,
-    )
-
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
-    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    expect(
-      within(dialog).getByText(/confirmation count went down/i),
-    ).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('clears displayed canonical settlement when a reorg warning appears', async () => {
-    const record = revisedRecord({ status: 'confirmed', confirmations: '4' })
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
-    )
-    const app = makeAppContext({
-      profiles: [NODE_PROFILE],
-      selectedProfileId: NODE_PROFILE.id,
-      selectedProfile: NODE_PROFILE,
-    }).app
-    const onClose = vi.fn()
-    const view = render(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
-
-    view.rerender(
-      <AppContextHarness value={{ ...app, reorgWarningIds: [record.id] }}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
-    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    expect(
-      within(dialog).getByText(/confirmation count went down/i),
-    ).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps displayed canonical settlement when an unrelated profile version changes', async () => {
-    const record = revisedRecord({ status: 'confirmed', confirmations: '2' })
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
-    )
-    const app = makeAppContext({
-      profiles: [NODE_PROFILE],
-      selectedProfileId: NODE_PROFILE.id,
-      selectedProfile: NODE_PROFILE,
-    }).app
-    const onClose = vi.fn()
-    const view = render(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
-
-    view.rerender(
-      <AppContextHarness value={{ ...app, profileVersion: 7 }}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).getByText(CREDITED_WORK)).toBeInTheDocument()
-    expect(within(dialog).queryByText('Unavailable')).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([
-    [
-      'pending',
-      () =>
-        settlementResponse(REVISED_TX, {
-          canonical: false,
-          block_hash: null,
-          included_height: null,
-          confirmations: 0,
-          credited_work: '0',
-        }),
-      /unavailable/i,
-    ],
-    [
-      'orphaned',
-      () =>
-        settlementResponse(REVISED_TX, {
-          canonical: false,
-          block_hash: 'ee'.repeat(32),
-          included_height: 4,
-          confirmations: 0,
-          credited_work: '0',
-        }),
-      /unavailable/i,
-    ],
-    [
-      'missing',
-      () =>
-        new Response(
-          JSON.stringify({
-            code: 'transaction_not_found',
-            message: 'transaction_not_found',
-            details: null,
-            request_id: '',
-          }),
-          { status: 404, headers: { 'content-type': 'application/json' } },
-        ),
-      /unavailable/i,
-    ],
-    [
-      'failed',
-      () => new Response('settlement exploded', { status: 500 }),
-      /unavailable/i,
-    ],
-  ])(
-    'leaves credited work unavailable for a %s settlement',
-    async (_name, responder, expected) => {
+  it.each(unavailableSettlementCases)(
+    'leaves credited work unavailable for a $name settlement',
+    async ({ respond }) => {
       const user = userEvent.setup()
-      const record = revisedRecord()
-      settlementFetch(REVISED_TX, responder)
-      renderActivity(makeActivityApp([record]))
+      settlementFetch(REVISED_TX, respond)
+      renderActivity(makeActivityApp([revisedRecord()]))
 
-      await user.click(
-        await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-      )
-      const dialog = screen.getByRole('dialog', {
-        name: 'Transaction details',
-      })
-      expect(within(dialog).getByText('Credited work')).toBeInTheDocument()
-      expect(await within(dialog).findByText(expected)).toBeInTheDocument()
-      expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
-      expect(
-        within(dialog).queryByText(/settlement exploded|transaction_not_found/),
-      ).not.toBeInTheDocument()
+      await openSentPayment(user)
+      const d = dialogScope()
+      expect(d.getByText('Credited work')).toBeInTheDocument()
+      expect(await d.findByText(/unavailable/i)).toBeInTheDocument()
+      expect(d.queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+      expect(d.queryByText(/settlement exploded|transaction_not_found/)).not.toBeInTheDocument()
     },
   )
 
   it('cancels and ignores a settlement reply after the dialog closes', async () => {
     const user = userEvent.setup()
-    const record = revisedRecord()
-    let release!: (response: Response) => void
-    let signal: AbortSignal | null | undefined
-    const settlement = vi.fn(
-      (_input: RequestInfo | URL, init?: RequestInit) => {
-        signal = init?.signal
-        return new Promise<Response>((resolve) => {
-          release = resolve
-        })
-      },
-    )
-    const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/helm/info') {
-        return infoResponse()
-      }
-      return settlement(input, init)
+    const pending = pendingSettlementFetch()
+    renderActivity(makeActivityApp([revisedRecord()]))
+    await openSentPayment(user)
+    await expectSettlementIgnored(pending, () => closeTransactionDialog(user), () => {
+      expect(screen.queryByRole('dialog', { name: 'Transaction details' })).not.toBeInTheDocument()
     })
-    vi.stubGlobal('fetch', handler)
-    renderActivity(makeActivityApp([record]))
-
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    await waitFor(() => expect(settlement).toHaveBeenCalledTimes(1))
-    await user.click(
-      screen.getByRole('button', { name: 'Close transaction details' }),
-    )
-    expect(signal?.aborted).toBe(true)
-    release(settlementResponse(REVISED_TX))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(
-      screen.queryByRole('dialog', { name: 'Transaction details' }),
-    ).not.toBeInTheDocument()
   })
 
   it('ignores a settlement reply after the originating profile scope changes', async () => {
     const user = userEvent.setup()
-    const record = revisedRecord()
-    let release!: (response: Response) => void
-    let signal: AbortSignal | null | undefined
-    const settlement = vi.fn(
-      (_input: RequestInfo | URL, init?: RequestInit) => {
-        signal = init?.signal
-        return new Promise<Response>((resolve) => {
-          release = resolve
-        })
+    const pending = pendingSettlementFetch()
+    const app = makeActivityApp([revisedRecord()])
+    const view = renderActivity(app)
+    await openSentPayment(user)
+    await expectSettlementIgnored(
+      pending,
+      () => {
+        const changedProfile = profileWith({ baseUrl: 'http://127.0.0.1:4444' })
+        rerenderActivity(view, { ...app, profiles: [changedProfile], selectedProfile: changedProfile })
+      },
+      () => {
+        const d = dialogScope()
+        expect(d.queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+        expect(d.getByText('Unavailable')).toBeInTheDocument()
+        expect(pending.settlement).toHaveBeenCalledTimes(1)
       },
     )
-    const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/helm/info') {
-        return infoResponse()
-      }
-      return settlement(input, init)
-    })
-    vi.stubGlobal('fetch', handler)
-    const app = makeActivityApp([record])
-    const view = renderActivity(app)
-
-    await user.click(
-      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
-    )
-    await waitFor(() => expect(settlement).toHaveBeenCalledTimes(1))
-    const changedProfile = {
-      ...NODE_PROFILE,
-      baseUrl: 'http://127.0.0.1:4444',
-    }
-    view.rerender(
-      <AppContextHarness
-        value={{
-          ...app,
-          profiles: [changedProfile],
-          selectedProfile: changedProfile,
-        }}
-      >
-        <ActivityView />
-      </AppContextHarness>,
-    )
-    await waitFor(() => expect(signal?.aborted).toBe(true))
-    release(settlementResponse(REVISED_TX))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
-    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    expect(settlement).toHaveBeenCalledTimes(1)
-  })
-
-  it('clears displayed canonical settlement after a conflicting status update', async () => {
-    const record = revisedRecord({ status: 'confirmed', confirmations: '2' })
-    const fetchMock = settlementFetch(REVISED_TX, () =>
-      settlementResponse(REVISED_TX),
-    )
-    const app = makeAppContext({
-      profiles: [NODE_PROFILE],
-      selectedProfileId: NODE_PROFILE.id,
-      selectedProfile: NODE_PROFILE,
-    }).app
-    const onClose = vi.fn()
-    const view = render(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
-
-    view.rerender(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog
-          item={revisedItem(
-            revisedRecord({
-              status: 'orphaned',
-              confirmations: '0',
-              updatedAt: '2026-12-02T12:00:00.000Z',
-            }),
-          )}
-          onClose={onClose}
-        />
-      </AppContextHarness>,
-    )
-
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
-    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('ignores an old settlement reply after a conflicting status update', async () => {
-    const record = revisedRecord({ status: 'submitted' })
-    let release!: (response: Response) => void
-    let signal: AbortSignal | null | undefined
-    const settlement = vi.fn(
-      (_input: RequestInfo | URL, init?: RequestInit) => {
-        signal = init?.signal
-        return new Promise<Response>((resolve) => {
-          release = resolve
-        })
+    const pending = pendingSettlementFetch()
+    const app = boundApp()
+    const onClose = vi.fn()
+    const view = renderDetail(app, revisedRecord({ status: 'submitted' }), onClose)
+    await expectSettlementIgnored(
+      pending,
+      () => {
+        rerenderDetail(
+          view, app,
+          revisedRecord({ status: 'orphaned', confirmations: '0', updatedAt: UPDATED_AT }),
+          onClose,
+        )
+      },
+      () => {
+        const d = dialogScope()
+        expect(d.queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+        expect(d.getByText('Unavailable')).toBeInTheDocument()
+        expect(pending.settlement).toHaveBeenCalledTimes(1)
       },
     )
-    const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/helm/info') {
-        return infoResponse()
-      }
-      return settlement(input, init)
-    })
-    vi.stubGlobal('fetch', handler)
-    const app = makeAppContext({
-      profiles: [NODE_PROFILE],
-      selectedProfileId: NODE_PROFILE.id,
-      selectedProfile: NODE_PROFILE,
-    }).app
-    const onClose = vi.fn()
-    const view = render(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
-      </AppContextHarness>,
-    )
-    await waitFor(() => expect(settlement).toHaveBeenCalledTimes(1))
-
-    view.rerender(
-      <AppContextHarness value={app}>
-        <TransactionDetailDialog
-          item={revisedItem(
-            revisedRecord({
-              status: 'orphaned',
-              confirmations: '0',
-              updatedAt: '2026-12-02T12:00:00.000Z',
-            }),
-          )}
-          onClose={onClose}
-        />
-      </AppContextHarness>,
-    )
-    await waitFor(() => expect(signal?.aborted).toBe(true))
-    release(settlementResponse(REVISED_TX))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    const dialog = screen.getByRole('dialog', {
-      name: 'Transaction details',
-    })
-    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
-    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    expect(settlement).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -1744,12 +949,7 @@ describe('activity refresh', () => {
       </AppContextHarness>,
     )
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Refresh activity' }),
-    )
-
-    await waitFor(() =>
-      expect(checkConnection).toHaveBeenCalledWith(NODE_PROFILE),
-    )
+    await user.click(await screen.findByRole('button', { name: 'Refresh activity' }))
+    await waitFor(() => expect(checkConnection).toHaveBeenCalledWith(NODE_PROFILE))
   })
 })

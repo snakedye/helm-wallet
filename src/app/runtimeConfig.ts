@@ -1,79 +1,32 @@
+import { CodedError } from '../lib/CodedError'
+import { isRecord } from '../lib/isRecord'
 export interface DedicatedNodeConfig {
-  name: string
-  baseUrl: string
-  networkLabel: string
+  name: string; baseUrl: string; networkLabel: string
 }
-
 export interface RuntimeConfig {
   dedicatedNode: DedicatedNodeConfig | null
 }
-
 export type RuntimeConfigErrorCode = 'CONFIG_REQUEST_FAILED' | 'CONFIG_INVALID'
-
-export class RuntimeConfigError extends Error {
-  readonly code: RuntimeConfigErrorCode
-
-  constructor(
-    message: string,
-    code: RuntimeConfigErrorCode,
-    options?: { cause?: unknown },
-  ) {
-    super(message, options)
-    this.name = 'RuntimeConfigError'
-    this.code = code
-  }
+export class RuntimeConfigError extends CodedError<RuntimeConfigErrorCode> {
+  override name = 'RuntimeConfigError'
 }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function requiredString(
-  value: Record<string, unknown>,
-  field: string,
-): string {
+const invalid = (message: string, cause?: unknown) =>
+  new RuntimeConfigError(message, 'CONFIG_INVALID', cause === undefined ? undefined : { cause })
+const failed = (message: string, cause?: unknown) =>
+  new RuntimeConfigError(message, 'CONFIG_REQUEST_FAILED', cause === undefined ? undefined : { cause })
+function requiredString(value: Record<string, unknown>, field: string): string {
   const candidate = value[field]
-  if (typeof candidate !== 'string') {
-    throw new RuntimeConfigError(
-      `Runtime configuration field ${field} must be a string.`,
-      'CONFIG_INVALID',
-    )
-  }
+  if (typeof candidate !== 'string') throw invalid(`Runtime configuration field ${field} must be a string.`)
   const trimmed = candidate.trim()
-  if (trimmed.length === 0) {
-    throw new RuntimeConfigError(
-      `Runtime configuration field ${field} must not be empty.`,
-      'CONFIG_INVALID',
-    )
-  }
-  if (trimmed.length > 2_048) {
-    throw new RuntimeConfigError(
-      `Runtime configuration field ${field} is too long.`,
-      'CONFIG_INVALID',
-    )
-  }
+  if (trimmed.length === 0) throw invalid(`Runtime configuration field ${field} must not be empty.`)
+  if (trimmed.length > 2_048) throw invalid(`Runtime configuration field ${field} is too long.`)
   return trimmed
 }
-
 export function parseRuntimeConfig(value: unknown): RuntimeConfig {
-  if (!isRecord(value)) {
-    throw new RuntimeConfigError(
-      'The runtime configuration response is not an object.',
-      'CONFIG_INVALID',
-    )
-  }
-
+  if (!isRecord(value)) throw invalid('The runtime configuration response is not an object.')
   const dedicated = value.dedicatedNode
-  if (dedicated === null) {
-    return { dedicatedNode: null }
-  }
-  if (!isRecord(dedicated)) {
-    throw new RuntimeConfigError(
-      'The dedicated node configuration is invalid.',
-      'CONFIG_INVALID',
-    )
-  }
-
+  if (dedicated === null) return { dedicatedNode: null }
+  if (!isRecord(dedicated)) throw invalid('The dedicated node configuration is invalid.')
   return {
     dedicatedNode: {
       name: requiredString(dedicated, 'name'),
@@ -82,76 +35,38 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     },
   }
 }
-
 export interface LoadRuntimeConfigOptions {
-  fetch?: typeof fetch
-  signal?: AbortSignal
+  fetch?: typeof fetch; signal?: AbortSignal
 }
-
 function isAbortFailure(error: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted === true) {
-    return true
-  }
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { name?: unknown }).name === 'AbortError'
-  )
+  return signal?.aborted === true ||
+    (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError')
 }
-
-export async function loadRuntimeConfig(
-  options: LoadRuntimeConfigOptions = {},
-): Promise<RuntimeConfig> {
+export async function loadRuntimeConfig(options: LoadRuntimeConfigOptions = {}): Promise<RuntimeConfig> {
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis)
   let response: Response
   try {
     response = await fetchImpl('/api/config', {
-      method: 'GET',
-      headers: { accept: 'application/json' },
-      credentials: 'omit',
-      redirect: 'error',
-      cache: 'no-store',
-      signal: options.signal,
+      method: 'GET', headers: { accept: 'application/json' }, credentials: 'omit',
+      redirect: 'error', cache: 'no-store', signal: options.signal,
     })
   } catch (error) {
-    if (isAbortFailure(error, options.signal)) {
-      throw new RuntimeConfigError(
-        'The runtime configuration request was cancelled.',
-        'CONFIG_REQUEST_FAILED',
-        { cause: error },
-      )
-    }
-    throw new RuntimeConfigError(
-      'The runtime configuration could not be loaded.',
-      'CONFIG_REQUEST_FAILED',
-      { cause: error },
+    throw failed(
+      isAbortFailure(error, options.signal)
+        ? 'The runtime configuration request was cancelled.'
+        : 'The runtime configuration could not be loaded.',
+      error,
     )
   }
-
-  if (!response.ok) {
-    throw new RuntimeConfigError(
-      `The runtime configuration request failed with HTTP ${response.status}.`,
-      'CONFIG_REQUEST_FAILED',
-    )
-  }
-
+  if (!response.ok) throw failed(`The runtime configuration request failed with HTTP ${response.status}.`)
   let body: unknown
   try {
     body = await response.json()
   } catch (error) {
-    throw new RuntimeConfigError(
-      'The runtime configuration response was not valid JSON.',
-      'CONFIG_INVALID',
-      { cause: error },
-    )
+    throw invalid('The runtime configuration response was not valid JSON.', error)
   }
-
   return parseRuntimeConfig(body)
 }
-
 export function runtimeConfigErrorMessage(error: unknown): string {
-  if (error instanceof RuntimeConfigError) {
-    return error.message
-  }
-  return 'The runtime configuration could not be loaded.'
+  return error instanceof RuntimeConfigError ? error.message : 'The runtime configuration could not be loaded.'
 }

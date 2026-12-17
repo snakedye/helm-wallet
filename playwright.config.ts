@@ -5,8 +5,7 @@ const STUB_PORT = Number(process.env.E2E_STUB_PORT ?? '3334')
 
 export default defineConfig({
   testDir: './tests/e2e',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
   timeout: 30_000,
   expect: {
     timeout: 7_500,
