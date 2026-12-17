@@ -207,6 +207,55 @@ describe('compose development override', () => {
   })
 })
 
+describe('compose local discovery override', () => {
+  const envFile = makeEnvFile('\n')
+  const config = composeConfig({
+    envFile,
+    files: ['compose.yaml', 'compose.local-discovery.yaml'],
+  })
+  const node = service(config, 'helm-node')
+  const wallet = service(config, 'wallet')
+
+  it('uses host networking with mDNS enabled and no bootstrap peer', () => {
+    assert.equal(node.network_mode, 'host')
+    assert.equal(wallet.network_mode, 'host')
+    assert.equal(node.environment.HELM_MDNS, 'true')
+    assert.equal(node.environment.HELM_PEER_DISCOVERY, 'mdns')
+    assert.equal(node.environment.HELM_P2P_PORT, '9000')
+    assert.equal(node.environment.HELM_BOOTSTRAP_MULTIADDR, '')
+  })
+
+  it('keeps the node API and wallet on loopback without port publication', () => {
+    assert.equal(node.environment.HELM_API_BIND, '127.0.0.1')
+    assert.equal(wallet.environment.HOST, '127.0.0.1')
+    assert.equal(wallet.environment.PORT, '8080')
+    assert.equal(
+      wallet.environment.HELM_DEDICATED_NODE_URL,
+      'http://127.0.0.1:3333',
+    )
+    assert.equal((node.ports ?? []).length, 0)
+    assert.equal((wallet.ports ?? []).length, 0)
+  })
+
+  it('honors wallet and P2P ports under host networking', () => {
+    const overriddenEnv = makeEnvFile(
+      'WALLET_PORT=8181\nHELM_P2P_PORT=9123\n',
+    )
+    const overridden = composeConfig({
+      envFile: overriddenEnv,
+      files: ['compose.yaml', 'compose.local-discovery.yaml'],
+    })
+    const overriddenNode = service(overridden, 'helm-node')
+    const overriddenWallet = service(overridden, 'wallet')
+    assert.equal(overriddenNode.environment.HELM_P2P_PORT, '9123')
+    assert.equal(overriddenWallet.environment.PORT, '8181')
+    assert.match(
+      JSON.stringify(overriddenWallet.healthcheck?.test),
+      /127\.0\.0\.1:8181\/healthz/u,
+    )
+  })
+})
+
 describe('compose publication overrides', () => {
   it('honors WALLET_PORT and HELM_P2P_PORT from the environment file', () => {
     const envFile = makeEnvFile('WALLET_PORT=8181\nHELM_P2P_PORT=9123\n')

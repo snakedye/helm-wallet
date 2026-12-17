@@ -139,6 +139,19 @@ The Clipboard API may be unavailable outside a secure context. Select the addres
 - The node API is not published; use the internal dedicated-node URL.
 - Do not publish the node API to fix wallet access.
 
+## The Docker node does not discover a local node
+
+The default Compose node uses a private bridge network, so mDNS multicast cannot reach another node on your device. Start the stack with the local discovery override instead:
+
+```bash
+docker compose -f compose.yaml -f compose.local-discovery.yaml up --build
+```
+
+- Confirm both nodes use Helm 0.3 with compatible network identity and mDNS enabled (`HELM_MDNS=true`, `HELM_PEER_DISCOVERY=mdns` or `auto`).
+- Set a distinct `HELM_P2P_PORT` if another local node already uses `9000`.
+- Do not combine the local discovery override with `compose.dev.yaml`.
+- The override keeps the node API bound to `127.0.0.1:3333` and the wallet bound to `127.0.0.1:${WALLET_PORT:-8080}` on the host.
+
 ## Port 8080 is already in use
 
 `npm run test:e2e` and `npm start` use port 8080. Stop an existing Compose wallet or change the port before running them. Playwright starts its own server and does not reuse an existing deployment.

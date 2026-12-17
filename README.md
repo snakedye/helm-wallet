@@ -45,6 +45,20 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build
 
 The first start still builds the image and installs dependencies. After that, code changes are picked up automatically; re-run with `--build` only when `package.json` or `package-lock.json` changes.
 
+### Local peer discovery
+
+To let the bundled node discover and be discovered by another Helm 0.3 node on the same host or LAN using mDNS, add the local-discovery override:
+
+```bash
+docker compose -f compose.yaml -f compose.local-discovery.yaml up --build
+```
+
+This override switches both services to host networking so mDNS multicast is not isolated by the Docker bridge. It keeps the node API bound to `127.0.0.1:3333` on the host and the wallet bound to `127.0.0.1:${WALLET_PORT:-8080}`, with the wallet connecting through loopback. No bootstrap peer is required.
+
+- Set a distinct `HELM_P2P_PORT` (for example `9001`) if another local node already uses `9000`; the listener and host port are the same under host networking.
+- Both nodes must use compatible Helm 0.3 network identity and mDNS peer discovery.
+- Use this override with the production stack, not with `compose.dev.yaml`.
+
 ## Local development
 
 Run the gateway and Vite in two terminals:
