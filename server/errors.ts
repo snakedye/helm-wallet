@@ -1,9 +1,21 @@
 export type GatewayErrorCode =
-  | 'MISSING_NODE_URL' | 'INVALID_NODE_URL' | 'CROSS_ORIGIN_REQUEST'
-  | 'UNSUPPORTED_MEDIA_TYPE' | 'INVALID_JSON' | 'INVALID_QUERY'
-  | 'INVALID_REQUEST' | 'REQUEST_TOO_LARGE' | 'NOT_FOUND' | 'METHOD_NOT_ALLOWED'
-  | 'UPSTREAM_REDIRECT' | 'UPSTREAM_TOO_LARGE' | 'UPSTREAM_TIMEOUT'
-  | 'UPSTREAM_UNREACHABLE' | 'UPSTREAM_ERROR' | 'CONFIG_ERROR' | 'INTERNAL_ERROR'
+  | 'MISSING_NODE_URL'
+  | 'INVALID_NODE_URL'
+  | 'CROSS_ORIGIN_REQUEST'
+  | 'UNSUPPORTED_MEDIA_TYPE'
+  | 'INVALID_JSON'
+  | 'INVALID_QUERY'
+  | 'INVALID_REQUEST'
+  | 'REQUEST_TOO_LARGE'
+  | 'NOT_FOUND'
+  | 'METHOD_NOT_ALLOWED'
+  | 'UPSTREAM_REDIRECT'
+  | 'UPSTREAM_TOO_LARGE'
+  | 'UPSTREAM_TIMEOUT'
+  | 'UPSTREAM_UNREACHABLE'
+  | 'UPSTREAM_ERROR'
+  | 'CONFIG_ERROR'
+  | 'INTERNAL_ERROR'
 
 /** Maximum size of any error text exposed to the browser. */
 export const MAX_ERROR_TEXT_BYTES = 2 * 1024
@@ -40,9 +52,14 @@ export class ConfigurationError extends Error {
 }
 
 const isInvisibleCharacter = (code: number): boolean =>
-  code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x061c ||
-  code === 0x200b || code === 0x200e || code === 0x200f ||
-  (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
+  code < 0x20 ||
+  (code >= 0x7f && code <= 0x9f) ||
+  code === 0x061c ||
+  code === 0x200b ||
+  code === 0x200e ||
+  code === 0x200f ||
+  (code >= 0x202a && code <= 0x202e) ||
+  (code >= 0x2066 && code <= 0x2069) ||
   code === 0xfeff
 
 /**

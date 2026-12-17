@@ -3,14 +3,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as cryptoModule from '../../src/lib/vault/crypto'
 import { newAccountRecord } from '../../src/lib/vault/accounts'
 import { VaultService } from '../../src/lib/vault/service'
-import { createRepositories, deleteWalletDatabase, openWalletDatabase } from '../../src/lib/storage/db'
+import {
+  createRepositories,
+  deleteWalletDatabase,
+  openWalletDatabase,
+} from '../../src/lib/storage/db'
 import type { VaultAccountSecretRecord } from '../../src/lib/vault/types'
 
 const DB_NAME = 'helm-envelope-passes-test'
 const PASSWORD = 'correct horse battery'
 const open: VaultService[] = []
 const closers: Array<() => void> = []
-const account = (): Promise<VaultAccountSecretRecord> => newAccountRecord('Primary')
+const account = (): Promise<VaultAccountSecretRecord> =>
+  newAccountRecord('Primary')
 async function service(): Promise<VaultService> {
   const db = await openWalletDatabase({ name: DB_NAME })
   closers.push(() => db.close())
@@ -46,7 +51,10 @@ describe('vault envelope commit path', () => {
     const repos = createRepositories(db)
     const stored = await repos.vault.get()
     expect(stored).toBeDefined()
-    const rewritten = { ...stored!, cipher: { ...stored!.cipher, ivBase64: 'A'.repeat(16) } }
+    const rewritten = {
+      ...stored!,
+      cipher: { ...stored!.cipher, ivBase64: 'A'.repeat(16) },
+    }
     expect(await repos.vault.replace(rewritten, rewritten, [])).toBe(false)
     db.close()
   })
@@ -58,8 +66,13 @@ describe('vault envelope commit path', () => {
     const next = await vault.currentBackupRevision()
     expect(next).not.toBe(first)
     // The memoized value must equal the hash of the exported backup text.
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(await vault.exportBackup()))
-    const expected = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(await vault.exportBackup()),
+    )
+    const expected = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('')
     expect(next).toBe(expected)
   })
   it('returns a byte-identical envelope for the same plaintext fields', async () => {

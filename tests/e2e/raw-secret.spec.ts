@@ -1,8 +1,11 @@
 import { expect, test } from './fixtures'
 import { PASSWORD, fillAndUnlock, heading, navLink, resetStub } from './helpers'
 const SECRET = '11'.repeat(32)
-const EXPECTED_ADDRESS = '6f51df77b0b1f6ad4175862113589244a0b9fd783f1ee67a3be17a40b4d7bac9'
-test.beforeEach(async ({ request }) => { await resetStub(request) })
+const EXPECTED_ADDRESS =
+  '6f51df77b0b1f6ad4175862113589244a0b9fd783f1ee67a3be17a40b4d7bac9'
+test.beforeEach(async ({ request }) => {
+  await resetStub(request)
+})
 test('restores a raw secret to its exact derived address', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Restore secret' }).click()

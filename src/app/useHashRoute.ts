@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { parseViewHash, viewPath } from './router'
 import type { ViewId } from './router'
 export interface HashRoute {
-  view: ViewId; navigate: (view: ViewId) => void
+  view: ViewId
+  navigate: (view: ViewId) => void
 }
-const currentHash = () => (typeof window === 'undefined' ? '' : window.location.hash)
+const currentHash = () =>
+  typeof window === 'undefined' ? '' : window.location.hash
 export function useHashRoute(): HashRoute {
   const [view, setView] = useState<ViewId>(() => parseViewHash(currentHash()))
   useEffect(() => {
@@ -15,7 +17,10 @@ export function useHashRoute(): HashRoute {
     return () => window.removeEventListener('hashchange', update)
   }, [])
   const navigate = useCallback((next: ViewId) => {
-    if (typeof window === 'undefined' || window.location.hash === viewPath(next)) {
+    if (
+      typeof window === 'undefined' ||
+      window.location.hash === viewPath(next)
+    ) {
       setView(next)
       return
     }

@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect } from 'react'
 import type { ViewId } from './router'
 export interface ViewRefresh {
-  label: string; run: () => Promise<void>; busy: boolean
+  label: string
+  run: () => Promise<void>
+  busy: boolean
 }
 export interface RegisteredRefresh extends ViewRefresh {
   id: ViewId

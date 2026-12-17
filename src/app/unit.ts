@@ -8,7 +8,9 @@ const getStore = (storage?: Pick<Storage, 'getItem'>) =>
   storage ?? (typeof localStorage === 'undefined' ? undefined : localStorage)
 const setStore = (storage?: Pick<Storage, 'setItem'>) =>
   storage ?? (typeof localStorage === 'undefined' ? undefined : localStorage)
-export function readUnitPreference(storage?: Pick<Storage, 'getItem'>): UnitPreference {
+export function readUnitPreference(
+  storage?: Pick<Storage, 'getItem'>,
+): UnitPreference {
   try {
     const value = getStore(storage)?.getItem(UNIT_STORAGE_KEY)
     return isUnitPreference(value) ? value : 'helm'
@@ -16,7 +18,10 @@ export function readUnitPreference(storage?: Pick<Storage, 'getItem'>): UnitPref
     return 'helm'
   }
 }
-export function writeUnitPreference(preference: UnitPreference, storage?: Pick<Storage, 'setItem'>): void {
+export function writeUnitPreference(
+  preference: UnitPreference,
+  storage?: Pick<Storage, 'setItem'>,
+): void {
   try {
     setStore(storage)?.setItem(UNIT_STORAGE_KEY, preference)
   } catch {

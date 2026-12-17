@@ -1,10 +1,17 @@
 import { useEffect, useEffectEvent, useRef, type RefObject } from 'react'
 const controls = [
-  'a[href]', 'button:enabled', 'input:enabled', 'select:enabled',
-  'textarea:enabled', 'summary', '[tabindex]:not([tabindex="-1"])',
+  'a[href]',
+  'button:enabled',
+  'input:enabled',
+  'select:enabled',
+  'textarea:enabled',
+  'summary',
+  '[tabindex]:not([tabindex="-1"])',
 ].join(', ')
 export function useDialogFocus(
-  open: boolean, onClose: () => void, initialFocus?: RefObject<HTMLElement | null>,
+  open: boolean,
+  onClose: () => void,
+  initialFocus?: RefObject<HTMLElement | null>,
 ) {
   const panelRef = useRef<HTMLDivElement>(null)
   const close = useEffectEvent(onClose)
@@ -14,8 +21,10 @@ export function useDialogFocus(
     const previous = document.activeElement
     const overflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    const items = () => Array.from(panel.querySelectorAll<HTMLElement>(controls))
-    const timer = initialFocus && window.setTimeout(() => initialFocus.current?.focus(), 0)
+    const items = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>(controls))
+    const timer =
+      initialFocus && window.setTimeout(() => initialFocus.current?.focus(), 0)
     if (!initialFocus) (items()[0] ?? panel).focus()
     function handleKey(event: KeyboardEvent) {
       if (event.key === 'Escape') {

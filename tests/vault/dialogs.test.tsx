@@ -1,17 +1,34 @@
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DeleteVaultDialog, ResetDialog } from '../../src/features/vault/dialogs'
+import {
+  DeleteVaultDialog,
+  ResetDialog,
+} from '../../src/features/vault/dialogs'
 import { VaultError } from '../../src/lib/vault/crypto'
-import { appWithVault, makeVaultMock, renderWithApp } from './component-fixtures'
+import {
+  appWithVault,
+  makeVaultMock,
+  renderWithApp,
+} from './component-fixtures'
 const user = userEvent.setup()
 afterEach(cleanup)
 describe('delete and reset dialogs', () => {
   it.each([
-    ['deletes only after the password and typed confirmation', 'correct horse battery', false],
+    [
+      'deletes only after the password and typed confirmation',
+      'correct horse battery',
+      false,
+    ],
     ['keeps the vault when the password is wrong', 'wrong password', true],
   ])('%s', async (_, password, wrong) => {
-    const vault = wrong ? makeVaultMock({ deleteVault: vi.fn(async () => { throw new VaultError('internal detail', 'DECRYPT_FAILED') }) }) : makeVaultMock()
+    const vault = wrong
+      ? makeVaultMock({
+          deleteVault: vi.fn(async () => {
+            throw new VaultError('internal detail', 'DECRYPT_FAILED')
+          }),
+        })
+      : makeVaultMock()
     const onClose = vi.fn()
     const { app } = appWithVault(vault)
     renderWithApp(<DeleteVaultDialog open onClose={onClose} />, app)
@@ -21,12 +38,17 @@ describe('delete and reset dialogs', () => {
     await user.type(screen.getByLabelText('Type DELETE to confirm'), 'DELETE')
     await user.click(deleteButton)
     if (wrong) {
-      await waitFor(() => expect(screen.getByText(/password is incorrect/i)).toBeInTheDocument())
+      await waitFor(() =>
+        expect(screen.getByText(/password is incorrect/i)).toBeInTheDocument(),
+      )
       expect(onClose).not.toHaveBeenCalled()
       expect(screen.queryByText(/internal detail/)).not.toBeInTheDocument()
     } else {
       await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-      expect(vault.deleteVault).toHaveBeenCalledWith({ password, confirmation: 'DELETE' })
+      expect(vault.deleteVault).toHaveBeenCalledWith({
+        password,
+        confirmation: 'DELETE',
+      })
       expect(app.refreshVaultStatus).toHaveBeenCalled()
     }
   })
@@ -43,7 +65,10 @@ describe('delete and reset dialogs', () => {
   })
   it('closes on Escape', async () => {
     const onClose = vi.fn()
-    renderWithApp(<ResetDialog open onClose={onClose} />, appWithVault(makeVaultMock()).app)
+    renderWithApp(
+      <ResetDialog open onClose={onClose} />,
+      appWithVault(makeVaultMock()).app,
+    )
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)
   })

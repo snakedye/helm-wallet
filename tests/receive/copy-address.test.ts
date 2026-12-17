@@ -2,9 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { copyAddress } from '../../src/features/receive/copyAddress'
 
-const setClipboard = (value: unknown) => Object.defineProperty(navigator, 'clipboard', { value, configurable: true })
-const setExecCommand = (value: () => boolean) => Object.defineProperty(document, 'execCommand', { value, configurable: true })
-afterEach(() => { vi.restoreAllMocks(); setClipboard(undefined) })
+const setClipboard = (value: unknown) =>
+  Object.defineProperty(navigator, 'clipboard', { value, configurable: true })
+const setExecCommand = (value: () => boolean) =>
+  Object.defineProperty(document, 'execCommand', { value, configurable: true })
+afterEach(() => {
+  vi.restoreAllMocks()
+  setClipboard(undefined)
+})
 
 describe('copy address', () => {
   it('uses the Clipboard API when available', async () => {

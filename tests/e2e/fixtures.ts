@@ -6,7 +6,9 @@ export const test = base.extend({
   context: async ({ context }, use) => {
     await context.route('**/api/config', async (route) => {
       const response = await route.fetch()
-      const body = (await response.json()) as { dedicatedNode?: { baseUrl?: string } | null }
+      const body = (await response.json()) as {
+        dedicatedNode?: { baseUrl?: string } | null
+      }
       if (body.dedicatedNode != null) body.dedicatedNode.baseUrl = STUB_URL
       await route.fulfill({ response, json: body })
     })

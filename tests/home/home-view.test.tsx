@@ -1,6 +1,12 @@
 import { cachedBalance, nodeInfo } from '../fixtures/wallet'
 import 'fake-indexeddb/auto'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppContextHarness } from '../../src/app/appContext'
@@ -8,13 +14,21 @@ import type { AppContextValue, WalletServices } from '../../src/app/appContext'
 import { HomeView } from '../../src/features/home/HomeView'
 import { HelmClient } from '../../src/lib/helm/client'
 import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
-import { BACKUP_REMINDER_KEY, type ActivityRecord, type CachedBalance } from '../../src/lib/storage/db'
+import {
+  BACKUP_REMINDER_KEY,
+  type ActivityRecord,
+  type CachedBalance,
+} from '../../src/lib/storage/db'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 import { makeAppContext } from '../app/appFixture'
 import { makeVaultMock, type VaultMock } from '../vault/component-fixtures'
 import {
-  ACCOUNT, NODE_PROFILE, makeUtxo, openTestStorage, type TestStorage,
+  ACCOUNT,
+  NODE_PROFILE,
+  makeUtxo,
+  openTestStorage,
+  type TestStorage,
 } from '../workflows/fixtures'
 const FETCHED_AT = '2026-12-03T12:30:00.000Z'
 const REVISION = 'aa'.repeat(32)
@@ -29,7 +43,10 @@ afterEach(async () => {
   vi.restoreAllMocks()
   for (const opened of storages.splice(0)) await opened.close()
 })
-function homeServices(opened: TestStorage, vault: VaultMock = makeVaultMock()): WalletServices {
+function homeServices(
+  opened: TestStorage,
+  vault: VaultMock = makeVaultMock(),
+): WalletServices {
   return {
     db: opened.db,
     repos: opened.repos,
@@ -37,7 +54,10 @@ function homeServices(opened: TestStorage, vault: VaultMock = makeVaultMock()): 
     sync: createInMemoryVaultSync(),
   }
 }
-function homeApp(services: WalletServices, overrides: Partial<AppContextValue> = {}): AppContextValue {
+function homeApp(
+  services: WalletServices,
+  overrides: Partial<AppContextValue> = {},
+): AppContextValue {
   return makeAppContext({
     services,
     vaultStatus: { exists: true, locked: false, accountCount: 1 },
@@ -52,10 +72,17 @@ function homeApp(services: WalletServices, overrides: Partial<AppContextValue> =
   }).app
 }
 function renderHome(app: AppContextValue) {
-  return render(<AppContextHarness value={app}><HomeView /></AppContextHarness>)
+  return render(
+    <AppContextHarness value={app}>
+      <HomeView />
+    </AppContextHarness>,
+  )
 }
 function freshCache(overrides: Partial<CachedBalance> = {}): CachedBalance {
-  return cachedBalance(overrides.amount ?? '150', { fetchedAt: FETCHED_AT, ...overrides })
+  return cachedBalance(overrides.amount ?? '150', {
+    fetchedAt: FETCHED_AT,
+    ...overrides,
+  })
 }
 function activity(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
   return {
@@ -75,12 +102,20 @@ function activity(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
   }
 }
 async function expectAmount(text: string | RegExp) {
-  await waitFor(() => expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(text))
+  await waitFor(() =>
+    expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(text),
+  )
 }
 function expectWarningIcon() {
-  expect(within(screen.getByTestId('home-balance-amount')).getByRole('img').className).toContain('text-warning')
+  expect(
+    within(screen.getByTestId('home-balance-amount')).getByRole('img')
+      .className,
+  ).toContain('text-warning')
 }
-async function withCache(cache: Partial<CachedBalance> = {}, overrides: Partial<AppContextValue> = {}) {
+async function withCache(
+  cache: Partial<CachedBalance> = {},
+  overrides: Partial<AppContextValue> = {},
+) {
   const opened = await storage()
   await opened.repos.cache.put(freshCache(cache))
   return renderHome(homeApp(homeServices(opened), overrides))
@@ -89,12 +124,25 @@ describe('home view', () => {
   it('refreshes a cached balance automatically when the wallet opens', async () => {
     const opened = await storage()
     await opened.repos.cache.put(freshCache({ amount: '150' }))
-    const info: RevisedNodeInfo = nodeInfo({ tip_height: 42n, network_name: 'testnet' })
-    const getInfo = vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue(info)
-    const getAddressUtxos = vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
-      items: [{ ...makeUtxo(1_234_567n, ACCOUNT.address), spent_in_mempool: false, pending: false }],
-      next_cursor: null,
+    const info: RevisedNodeInfo = nodeInfo({
+      tip_height: 42n,
+      network_name: 'testnet',
     })
+    const getInfo = vi
+      .spyOn(HelmClient.prototype, 'getInfo')
+      .mockResolvedValue(info)
+    const getAddressUtxos = vi
+      .spyOn(HelmClient.prototype, 'getAddressUtxos')
+      .mockResolvedValue({
+        items: [
+          {
+            ...makeUtxo(1_234_567n, ACCOUNT.address),
+            spent_in_mempool: false,
+            pending: false,
+          },
+        ],
+        next_cursor: null,
+      })
     renderHome(homeApp(homeServices(opened)))
     await expectAmount('1.234567')
     expect(getInfo).toHaveBeenCalled()
@@ -102,23 +150,33 @@ describe('home view', () => {
   })
   it('shows a network mismatch warning and keeps the matching stale balance visible', async () => {
     await withCache({}, { nodeConnection: 'mismatch' })
-    expect(await screen.findByText(/different network than this profile expects/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/different network than this profile expects/i),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/quarantine|reindex/i)).not.toBeInTheDocument()
     await expectAmount('0.00015')
     expectWarningIcon()
   })
   it('shows an unbound network warning without confirmation', async () => {
     await withCache({}, { nodeConnection: 'unbound' })
-    expect(await screen.findByText(/network is not confirmed/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/network is not confirmed/i),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/quarantine|reindex/i)).not.toBeInTheDocument()
   })
   it('never shows a legacy unscoped balance as current', async () => {
     const opened = await storage()
-    await opened.repos.cache.put(freshCache({ networkId: undefined, amount: '150' }))
+    await opened.repos.cache.put(
+      freshCache({ networkId: undefined, amount: '150' }),
+    )
     renderHome(homeApp(homeServices(opened)))
     await expectAmount(/Balance unavailable/i)
-    expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent('0.00015')
-    expect(screen.queryByTestId('home-balance-components')).not.toBeInTheDocument()
+    expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent(
+      '0.00015',
+    )
+    expect(
+      screen.queryByTestId('home-balance-components'),
+    ).not.toBeInTheDocument()
   })
   it('shows a syncing banner without hiding matching stale reads', async () => {
     await withCache({}, { nodeConnection: 'ready', nodeSyncing: true })
@@ -127,18 +185,31 @@ describe('home view', () => {
     expectWarningIcon()
   })
   it('asks for an account when none is selected', () => {
-    renderHome(homeApp(homeServices({} as TestStorage), {
-      accounts: [], selectedAccountId: null, selectedAccount: null,
-    }))
-    expect(screen.getByRole('heading', { name: 'Your wallet is ready' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Add an account' })).toHaveAttribute('href', '#/accounts')
+    renderHome(
+      homeApp(homeServices({} as TestStorage), {
+        accounts: [],
+        selectedAccountId: null,
+        selectedAccount: null,
+      }),
+    )
+    expect(
+      screen.getByRole('heading', { name: 'Your wallet is ready' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Add an account' }),
+    ).toHaveAttribute('href', '#/accounts')
   })
   it('shows a loading balance while the first read is pending', async () => {
     const opened = await storage()
-    vi.spyOn(opened.repos.cache, 'get').mockReturnValue(new Promise<never>(() => undefined))
+    vi.spyOn(opened.repos.cache, 'get').mockReturnValue(
+      new Promise<never>(() => undefined),
+    )
     renderHome(homeApp(homeServices(opened)))
     await waitFor(() =>
-      expect(screen.getByTestId('home-balance-amount')).toHaveAttribute('aria-busy', 'true'),
+      expect(screen.getByTestId('home-balance-amount')).toHaveAttribute(
+        'aria-busy',
+        'true',
+      ),
     )
     expect(screen.getByText('Spendable balance')).toBeInTheDocument()
   })
@@ -146,17 +217,25 @@ describe('home view', () => {
     const opened = await storage()
     renderHome(homeApp(homeServices(opened)))
     await expectAmount('Balance unavailable')
-    expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent('0.00')
+    expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent(
+      '0.00',
+    )
   })
   it.each([
-    ['does not mark a backed-off idle balance as stale inside the slow tier', 12, false],
+    [
+      'does not mark a backed-off idle balance as stale inside the slow tier',
+      12,
+      false,
+    ],
     ['marks a balance past the slow-tier window as stale', 25, true],
   ] as const)('%s', async (_name, ageMinutes, warning) => {
     const opened = await storage()
-    await opened.repos.cache.put(freshCache({
-      amount: '500',
-      fetchedAt: new Date(Date.now() - ageMinutes * 60_000).toISOString(),
-    }))
+    await opened.repos.cache.put(
+      freshCache({
+        amount: '500',
+        fetchedAt: new Date(Date.now() - ageMinutes * 60_000).toISOString(),
+      }),
+    )
     renderHome(homeApp(homeServices(opened)))
     const time = await screen.findByText(/Updated/)
     expect(time.className.includes('text-warning')).toBe(warning)
@@ -164,12 +243,20 @@ describe('home view', () => {
   it('shows a fresh balance in ɛ and the exact refresh time on hover', async () => {
     await withCache({ amount: '1235789' })
     await expectAmount('1.235789')
-    expect(screen.getByText(/Updated/)).toHaveAttribute('title', expect.stringContaining('2026'))
+    expect(screen.getByText(/Updated/)).toHaveAttribute(
+      'title',
+      expect.stringContaining('2026'),
+    )
     expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
     expect(screen.queryByText(/units/i)).not.toBeInTheDocument()
   })
   it('leads with Spendable and explains the balance components', async () => {
-    await withCache({ amount: '180', spendableAmount: '100', mempoolSpentAmount: '50', unsupportedAmount: '30' })
+    await withCache({
+      amount: '180',
+      spendableAmount: '100',
+      mempoolSpentAmount: '50',
+      unsupportedAmount: '30',
+    })
     await expectAmount('0.0001')
     const components = screen.getByTestId('home-balance-components')
     expect(components).toHaveTextContent('0.00018')
@@ -179,13 +266,24 @@ describe('home view', () => {
     expect(components).toHaveTextContent('0.00003')
   })
   it('shows a real zero Spendable with a positive Balance', async () => {
-    await withCache({ amount: '100', spendableAmount: '0', unsupportedAmount: '100' })
+    await withCache({
+      amount: '100',
+      spendableAmount: '0',
+      unsupportedAmount: '100',
+    })
     await expectAmount('0.00')
-    expect(screen.getByTestId('home-balance-components')).toHaveTextContent('cannot spend')
+    expect(screen.getByTestId('home-balance-components')).toHaveTextContent(
+      'cannot spend',
+    )
     expect(screen.queryByText('Spendable unavailable')).toBeNull()
   })
   it('shows Spendable unavailable for a migrated cache but keeps the old total', async () => {
-    await withCache({ amount: '150', spendableAmount: '0', componentsKnown: false, stale: true })
+    await withCache({
+      amount: '150',
+      spendableAmount: '0',
+      componentsKnown: false,
+      stale: true,
+    })
     await expectAmount('Spendable unavailable')
     const components = screen.getByTestId('home-balance-components')
     expect(components).toHaveTextContent('0.00015')
@@ -200,18 +298,27 @@ describe('home view', () => {
     const opened = await storage()
     await opened.repos.cache.put(freshCache())
     await opened.repos.reconciliation.bump(
-      ACCOUNT.id, NODE_PROFILE.id, 'submission', () => Date.parse(FETCHED_AT),
+      ACCOUNT.id,
+      NODE_PROFILE.id,
+      'submission',
+      () => Date.parse(FETCHED_AT),
     )
     renderHome(homeApp(homeServices(opened)))
     await expectAmount('0.00015')
-    expect(screen.getByTestId('home-balance-amount').querySelector('.text-warning')).not.toBeNull()
+    expect(
+      screen.getByTestId('home-balance-amount').querySelector('.text-warning'),
+    ).not.toBeNull()
   })
   it('shows a storage error without turning it into a zero balance', async () => {
     const opened = await storage()
-    vi.spyOn(opened.repos.cache, 'get').mockRejectedValue(new Error('IndexedDB read failed'))
+    vi.spyOn(opened.repos.cache, 'get').mockRejectedValue(
+      new Error('IndexedDB read failed'),
+    )
     renderHome(homeApp(homeServices(opened)))
     expect(await screen.findByText(/IndexedDB read failed/)).toBeInTheDocument()
-    expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent('0.00')
+    expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent(
+      '0.00',
+    )
   })
   it('labels a legacy sent row in recent activity as Legacy network', async () => {
     const opened = await storage()
@@ -230,23 +337,35 @@ describe('home view', () => {
       { reason: 'submission', now: () => Date.parse(FETCHED_AT) },
     )
     view.rerender(
-      <AppContextHarness value={homeApp(services, { balanceVersion: 1, activityVersion: 1 })}>
+      <AppContextHarness
+        value={homeApp(services, { balanceVersion: 1, activityVersion: 1 })}
+      >
         <HomeView />
       </AppContextHarness>,
     )
-    await waitFor(() => expect(screen.getAllByText('Pending').length).toBeGreaterThan(0))
+    await waitFor(() =>
+      expect(screen.getAllByText('Pending').length).toBeGreaterThan(0),
+    )
   })
   it('shows a partial activity failure and points at the header refresh', async () => {
     const opened = await storage()
-    vi.spyOn(opened.repos.activity, 'list').mockRejectedValue(new Error('activity read failed'))
+    vi.spyOn(opened.repos.activity, 'list').mockRejectedValue(
+      new Error('activity read failed'),
+    )
     renderHome(homeApp(homeServices(opened)))
-    expect(await screen.findByText(/^Activity unavailable\./)).toBeInTheDocument()
-    expect(screen.getByText(/Refresh at the top of the screen to try again/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/^Activity unavailable\./),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Refresh at the top of the screen to try again/i),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
   it('shows the backup reminder only while unacknowledged', async () => {
     const opened = await storage()
-    const vault = makeVaultMock({ currentBackupRevision: vi.fn(async () => REVISION) })
+    const vault = makeVaultMock({
+      currentBackupRevision: vi.fn(async () => REVISION),
+    })
     const services = homeServices(opened, vault)
     const first = renderHome(homeApp(services))
     expect(await screen.findByText('Back up your wallet')).toBeInTheDocument()
@@ -258,12 +377,16 @@ describe('home view', () => {
     first.unmount()
     vault.currentBackupRevision.mockClear()
     renderHome(homeApp(services))
-    await waitFor(() => expect(vault.currentBackupRevision).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(vault.currentBackupRevision).toHaveBeenCalledTimes(1),
+    )
     expect(screen.queryByText('Back up your wallet')).not.toBeInTheDocument()
   })
   it('shows offline state with the last balance and no inline retry', async () => {
     await withCache({}, { online: false })
-    expect(screen.getByText(/You’re offline\. Showing the last known balance\./)).toBeInTheDocument()
+    expect(
+      screen.getByText(/You’re offline\. Showing the last known balance\./),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Retry/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /Refresh/i })).toBeNull()
     expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
@@ -271,7 +394,9 @@ describe('home view', () => {
   it('keeps technical connection details out of Wallet mode', async () => {
     const opened = await storage()
     renderHome(homeApp(homeServices(opened)))
-    expect(screen.queryByText('Connection and cache details')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Connection and cache details'),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('Advanced')).not.toBeInTheDocument()
   })
   it('reveals connection details only in Advanced mode', async () => {
@@ -285,7 +410,10 @@ describe('home view', () => {
   it('opens the saved address from the balance header', async () => {
     const opened = await storage()
     const writeText = vi.fn(async () => undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
     renderHome(homeApp(homeServices(opened)))
     const copy = screen.getByRole('button', { name: /Copy address/ })
     expect(within(copy).getByText(/…/)).toBeInTheDocument()

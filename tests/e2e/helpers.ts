@@ -1,6 +1,12 @@
 import { expect } from '@playwright/test'
 import type { APIRequestContext, Locator, Page } from '@playwright/test'
-import { confirmPayment, fillAndUnlock, heading, preparePayment, transactionDialog } from './pages'
+import {
+  confirmPayment,
+  fillAndUnlock,
+  heading,
+  preparePayment,
+  transactionDialog,
+} from './pages'
 import { PASSWORD, getStubState, setStubMode } from './stub-api'
 
 export * from './stub-api'
@@ -24,7 +30,10 @@ export async function unlockExisting(page: Page): Promise<void> {
   await page.goto('/')
   await unlockForm(page)
 }
-export async function unlockAndPrepare(page: Page, amount = '0.25'): Promise<void> {
+export async function unlockAndPrepare(
+  page: Page,
+  amount = '0.25',
+): Promise<void> {
   await createAndUnlock(page)
   await preparePayment(page, amount)
 }
@@ -38,14 +47,25 @@ export async function submitPaymentWithMode(
   await setStubMode(request, mode, extra)
   await confirmPayment(page)
 }
-export async function expectSettlementRequests(request: APIRequestContext, count: number): Promise<void> {
-  await expect.poll(async () => (await getStubState(request)).settlementRequests).toBe(count)
+export async function expectSettlementRequests(
+  request: APIRequestContext,
+  count: number,
+): Promise<void> {
+  await expect
+    .poll(async () => (await getStubState(request)).settlementRequests)
+    .toBe(count)
 }
-export async function expectCreditedWorkUnavailable(dialog: Locator): Promise<void> {
+export async function expectCreditedWorkUnavailable(
+  dialog: Locator,
+): Promise<void> {
   await expect(dialog.getByText('Credited work')).toBeVisible()
   await expect(dialog.getByText('Unavailable')).toBeVisible()
 }
-export async function openRowDialog(page: Page, row: Locator, viaKeyboard = false): Promise<Locator> {
+export async function openRowDialog(
+  page: Page,
+  row: Locator,
+  viaKeyboard = false,
+): Promise<Locator> {
   if (viaKeyboard) {
     await row.focus()
     await page.keyboard.press('Enter')
@@ -56,11 +76,17 @@ export async function openRowDialog(page: Page, row: Locator, viaKeyboard = fals
   await expect(dialog).toBeVisible()
   return dialog
 }
-export async function closeWithEscape(page: Page, dialog: Locator): Promise<void> {
+export async function closeWithEscape(
+  page: Page,
+  dialog: Locator,
+): Promise<void> {
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
 }
-export async function expectTextsVisible(page: Page, texts: Array<string | RegExp>): Promise<void> {
+export async function expectTextsVisible(
+  page: Page,
+  texts: Array<string | RegExp>,
+): Promise<void> {
   for (const text of texts) {
     await expect(page.getByText(text)).toBeVisible()
   }

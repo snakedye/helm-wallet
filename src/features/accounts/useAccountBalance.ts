@@ -2,8 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApp } from '../../app/appContext'
 import { HelmClient } from '../../lib/helm/client'
 import type { Hex32, NodeProfile } from '../../lib/helm/types'
-import type { AccountRecord, CachedBalance, WalletRepositories } from '../../lib/storage/db'
-import { refreshAccount, type NodeConnectionState } from '../../lib/workflows/wallet'
+import type {
+  AccountRecord,
+  CachedBalance,
+  WalletRepositories,
+} from '../../lib/storage/db'
+import {
+  refreshAccount,
+  type NodeConnectionState,
+} from '../../lib/workflows/wallet'
 export type BalanceFreshness = 'unknown' | 'loading' | 'fresh' | 'stale'
 export interface PendingPaymentCaveat {
   activityId: string
@@ -44,9 +51,23 @@ interface Snapshot {
   pending: PendingPaymentCaveat[]
   error: string | null
 }
-const EMPTY_SNAPSHOT: Snapshot = { key: '', cache: undefined, epoch: 0, pending: [], error: null }
-const SUPERSEDED: BalanceRefreshResult = { cache: undefined, error: null, superseded: true }
-const PENDING_STATUSES: ReadonlySet<string> = new Set(['submitting', 'submitted', 'submission_unknown'])
+const EMPTY_SNAPSHOT: Snapshot = {
+  key: '',
+  cache: undefined,
+  epoch: 0,
+  pending: [],
+  error: null,
+}
+const SUPERSEDED: BalanceRefreshResult = {
+  cache: undefined,
+  error: null,
+  superseded: true,
+}
+const PENDING_STATUSES: ReadonlySet<string> = new Set([
+  'submitting',
+  'submitted',
+  'submission_unknown',
+])
 /**
  * Boot-scoped share of one snapshot read. Several views mount a balance hook at the same time and
  * each used to repeat a full activity scan; the version is part of the key so any invalidation
@@ -68,15 +89,20 @@ function storeFor(repos: WalletRepositories): SnapshotStore {
   return store
 }
 export async function readSnapshotShared(
-  repos: WalletRepositories, accountId: string, profileId: string, version: string,
-  networkId: Hex32 | null, now: () => number = Date.now,
+  repos: WalletRepositories,
+  accountId: string,
+  profileId: string,
+  version: string,
+  networkId: Hex32 | null,
+  now: () => number = Date.now,
 ): Promise<Snapshot> {
   const { cache, inFlight } = storeFor(repos)
   const scope = networkId === null ? 'unbound' : `network:${networkId}`
   const prefix = `${accountId}|${profileId}|`
   const key = `${prefix}${version}|${scope}`
   const cached = cache.get(key)
-  if (cached !== undefined && now() - cached.at < SNAPSHOT_TTL_MS) return cached.snapshot
+  if (cached !== undefined && now() - cached.at < SNAPSHOT_TTL_MS)
+    return cached.snapshot
   const existing = inFlight.get(key)
   if (existing !== undefined) return existing
   const pending = readSnapshot(repos, accountId, profileId, networkId)
@@ -95,10 +121,15 @@ export async function readSnapshotShared(
   return pending
 }
 async function readSnapshot(
-  repos: WalletRepositories, accountId: string, profileId: string, networkId: Hex32 | null,
+  repos: WalletRepositories,
+  accountId: string,
+  profileId: string,
+  networkId: Hex32 | null,
 ): Promise<Snapshot> {
   const [cache, firstEpoch] = await Promise.all([
-    networkId === null ? Promise.resolve(undefined) : repos.cache.get(accountId, profileId, networkId),
+    networkId === null
+      ? Promise.resolve(undefined)
+      : repos.cache.get(accountId, profileId, networkId),
     repos.reconciliation.get(accountId, profileId),
   ])
   const secondEpoch = await repos.reconciliation.get(accountId, profileId)
@@ -109,9 +140,12 @@ async function readSnapshot(
     // Scoped index read: this hook only ever needs one account's records.
     const records = await repos.activity.listByAccount(accountId)
     pending = records
-      .filter((record) =>
-        record.nodeProfileId === profileId && networkId !== null &&
-        record.networkId === networkId && PENDING_STATUSES.has(record.status),
+      .filter(
+        (record) =>
+          record.nodeProfileId === profileId &&
+          networkId !== null &&
+          record.networkId === networkId &&
+          PENDING_STATUSES.has(record.status),
       )
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
       .map((record) => ({
@@ -127,18 +161,32 @@ async function readSnapshot(
   return { key: '', cache, epoch, pending, error }
 }
 function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.length > 0 ? error.message : 'The balance could not be refreshed.'
+  return error instanceof Error && error.message.length > 0
+    ? error.message
+    : 'The balance could not be refreshed.'
 }
 export function useAccountBalance(
-  account: AccountRecord | null, profile: NodeProfile | null, profileVersion: number,
+  account: AccountRecord | null,
+  profile: NodeProfile | null,
+  profileVersion: number,
 ): AccountBalance {
   const {
-    services, activityVersion, balanceVersion, reconciliationReady, vaultStatus,
-    online, nodeConnection, nodeSyncing, checkConnection,
+    services,
+    activityVersion,
+    balanceVersion,
+    reconciliationReady,
+    vaultStatus,
+    online,
+    nodeConnection,
+    nodeSyncing,
+    checkConnection,
   } = useApp()
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY_SNAPSHOT)
   const [loading, setLoading] = useState(false)
-  const [refreshing, setRefreshing] = useState<{ key: string; token: number } | null>(null)
+  const [refreshing, setRefreshing] = useState<{
+    key: string
+    token: number
+  } | null>(null)
   const request = useRef(0)
   const refreshRequest = useRef(0)
   const refreshAbort = useRef<AbortController | null>(null)
@@ -159,47 +207,85 @@ export function useAccountBalance(
   }, [key])
   const current = snapshot.key === key ? snapshot : EMPTY_SNAPSHOT
   const matchingCache = (() => {
-    if (accountId === null || profileId === null || profileNetworkId === null) return undefined
+    if (accountId === null || profileId === null || profileNetworkId === null)
+      return undefined
     const candidate = current.cache
-    return candidate !== undefined && candidate.accountId === accountId &&
-      candidate.nodeProfileId === profileId && candidate.networkId === profileNetworkId ? candidate : undefined
+    return candidate !== undefined &&
+      candidate.accountId === accountId &&
+      candidate.nodeProfileId === profileId &&
+      candidate.networkId === profileNetworkId
+      ? candidate
+      : undefined
   })()
-  const startRead = useCallback(async (showLoading: boolean): Promise<void> => {
-    const token = ++request.current
-    const expectedKey = key
-    if (services === null || accountId === null || profileId === null) {
-      setSnapshot(EMPTY_SNAPSHOT)
-      setLoading(false)
-      return
-    }
-    if (showLoading) setLoading(true)
-    const isCurrent = () => request.current === token && keyRef.current === expectedKey
-    try {
-      const next = await readSnapshotShared(services.repos, accountId, profileId, snapshotVersion, profileNetworkId)
-      if (isCurrent()) setSnapshot({ ...next, key: expectedKey })
-    } catch (error) {
-      if (isCurrent()) setSnapshot({ ...EMPTY_SNAPSHOT, key: expectedKey, error: errorMessage(error) })
-    } finally {
-      if (isCurrent()) setLoading(false)
-    }
-  }, [accountId, key, profileId, profileNetworkId, services, snapshotVersion])
+  const startRead = useCallback(
+    async (showLoading: boolean): Promise<void> => {
+      const token = ++request.current
+      const expectedKey = key
+      if (services === null || accountId === null || profileId === null) {
+        setSnapshot(EMPTY_SNAPSHOT)
+        setLoading(false)
+        return
+      }
+      if (showLoading) setLoading(true)
+      const isCurrent = () =>
+        request.current === token && keyRef.current === expectedKey
+      try {
+        const next = await readSnapshotShared(
+          services.repos,
+          accountId,
+          profileId,
+          snapshotVersion,
+          profileNetworkId,
+        )
+        if (isCurrent()) setSnapshot({ ...next, key: expectedKey })
+      } catch (error) {
+        if (isCurrent())
+          setSnapshot({
+            ...EMPTY_SNAPSHOT,
+            key: expectedKey,
+            error: errorMessage(error),
+          })
+      } finally {
+        if (isCurrent()) setLoading(false)
+      }
+    },
+    [accountId, key, profileId, profileNetworkId, services, snapshotVersion],
+  )
   const load = useCallback(() => startRead(false), [startRead])
   useEffect(() => {
     void startRead(true)
-    return () => { request.current += 1 }
-  }, [accountId, profileId, reconciliationReady, services, startRead, vaultStatus?.locked])
+    return () => {
+      request.current += 1
+    }
+  }, [
+    accountId,
+    profileId,
+    reconciliationReady,
+    services,
+    startRead,
+    vaultStatus?.locked,
+  ])
   const connectionBlocksFreshness =
-    nodeSyncing === true || (nodeConnection !== 'ready' && nodeConnection !== 'idle')
+    nodeSyncing === true ||
+    (nodeConnection !== 'ready' && nodeConnection !== 'idle')
   let freshness: BalanceFreshness
   if (!reconciliationReady) freshness = 'unknown'
-  else if (matchingCache === undefined) freshness = loading || snapshot.key !== key ? 'loading' : 'unknown'
+  else if (matchingCache === undefined)
+    freshness = loading || snapshot.key !== key ? 'loading' : 'unknown'
   else if (
-    connectionBlocksFreshness || matchingCache.stale !== false || matchingCache.epoch !== current.epoch
-  ) freshness = 'stale'
+    connectionBlocksFreshness ||
+    matchingCache.stale !== false ||
+    matchingCache.epoch !== current.epoch
+  )
+    freshness = 'stale'
   else freshness = 'fresh'
   const refresh = useCallback(async (): Promise<BalanceRefreshResult> => {
     if (services === null || account === null || profile === null) {
-      return { cache: undefined, error: 'Select an account and a node profile first.', superseded: false }
+      return {
+        cache: undefined,
+        error: 'Select an account and a node profile first.',
+        superseded: false,
+      }
     }
     const expectedKey = key
     const token = ++request.current
@@ -209,15 +295,25 @@ export function useAccountBalance(
     refreshAbort.current = controller
     setRefreshing({ key: expectedKey, token })
     const superseded = () =>
-      refreshRequest.current !== refreshToken || keyRef.current !== expectedKey || controller.signal.aborted
+      refreshRequest.current !== refreshToken ||
+      keyRef.current !== expectedKey ||
+      controller.signal.aborted
     const notify = () => {
-      services.sync.post({ type: 'balance', at: Date.now(), accountId: account.id, nodeProfileId: profile.id })
+      services.sync.post({
+        type: 'balance',
+        at: Date.now(),
+        accountId: account.id,
+        nodeProfileId: profile.id,
+      })
     }
     const response = (
-      cache: CachedBalance | undefined, error: string | null, state?: NodeConnectionState,
+      cache: CachedBalance | undefined,
+      error: string | null,
+      state?: NodeConnectionState,
     ): BalanceRefreshResult => ({ cache, error, superseded: false, state })
     const networkScope = profile.network?.networkId ?? null
-    const readFresh = () => readSnapshot(services.repos, account.id, profile.id, networkScope)
+    const readFresh = () =>
+      readSnapshot(services.repos, account.id, profile.id, networkScope)
     try {
       const result = await refreshAccount(account, profile, {
         client: new HelmClient({ nodeUrl: profile.baseUrl }),
@@ -238,41 +334,64 @@ export function useAccountBalance(
         return response(undefined, message, result.state)
       }
       if (result.error !== undefined) return fail(result.error.message)
-      if (result.invalidatedDuringRead || !result.ready || result.cache === undefined) {
-        return fail(result.invalidatedDuringRead
-          ? 'The balance changed while node data was loading. Refresh again.'
-          : 'The balance could not be refreshed.')
+      if (
+        result.invalidatedDuringRead ||
+        !result.ready ||
+        result.cache === undefined
+      ) {
+        return fail(
+          result.invalidatedDuringRead
+            ? 'The balance changed while node data was loading. Refresh again.'
+            : 'The balance could not be refreshed.',
+        )
       }
       setSnapshot({ ...next, key: expectedKey })
       const { cache } = result
       if (
-        cache.stale === true || cache.epoch !== next.epoch ||
-        networkScope === null || cache.networkId !== networkScope
-      ) return response(undefined, null, result.state)
+        cache.stale === true ||
+        cache.epoch !== next.epoch ||
+        networkScope === null ||
+        cache.networkId !== networkScope
+      )
+        return response(undefined, null, result.state)
       return response(cache, null, result.state)
     } catch (error) {
       if (superseded()) return SUPERSEDED
       const message = errorMessage(error)
       const next = await readFresh().catch(() => EMPTY_SNAPSHOT)
       notify()
-      if (keyRef.current === expectedKey && refreshRequest.current === refreshToken) {
+      if (
+        keyRef.current === expectedKey &&
+        refreshRequest.current === refreshToken
+      ) {
         request.current += 1
         setSnapshot({ ...next, key: expectedKey, error: message })
       }
       return { cache: undefined, error: message, superseded: false }
     } finally {
       setRefreshing((active) => (active?.token === token ? null : active))
-      if (request.current === token && keyRef.current === expectedKey) setLoading(false)
+      if (request.current === token && keyRef.current === expectedKey)
+        setLoading(false)
       if (refreshAbort.current === controller) refreshAbort.current = null
     }
   }, [account, checkConnection, key, profile, services])
-  const canPrepare = services !== null && account !== null && profile !== null &&
-    profileNetworkId !== null && reconciliationReady && online &&
-    nodeConnection === 'ready' && nodeSyncing !== true && freshness !== 'stale'
-  const shownCache = freshness === 'fresh' || freshness === 'stale' ? matchingCache : undefined
+  const canPrepare =
+    services !== null &&
+    account !== null &&
+    profile !== null &&
+    profileNetworkId !== null &&
+    reconciliationReady &&
+    online &&
+    nodeConnection === 'ready' &&
+    nodeSyncing !== true &&
+    freshness !== 'stale'
+  const shownCache =
+    freshness === 'fresh' || freshness === 'stale' ? matchingCache : undefined
   const componentsKnown = shownCache?.componentsKnown ?? null
   const componentAmount = (value: string | null | undefined) =>
-    shownCache !== undefined && shownCache.componentsKnown ? (value ?? null) : null
+    shownCache !== undefined && shownCache.componentsKnown
+      ? (value ?? null)
+      : null
   return {
     freshness,
     amount: shownCache?.amount ?? null,

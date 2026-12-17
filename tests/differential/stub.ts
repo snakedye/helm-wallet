@@ -1,16 +1,40 @@
-import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type ServerResponse,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { stringify as stringifyLosslessJson } from 'lossless-json'
 import { parseTransaction } from '../../src/lib/helm/json'
 import { computeTransactionHash } from '../../src/lib/helm/transaction'
 import type { OutputEntry } from '../../src/lib/helm/types'
 
-export interface RecordedRequest { readonly method: string; readonly path: string; readonly headers: IncomingHttpHeaders; readonly body: string; readonly json: unknown }
-export interface RecordingStub { readonly url: string; readonly outputsRequests: RecordedRequest[]; readonly transactionRequests: RecordedRequest[]; close(): Promise<void> }
+export interface RecordedRequest {
+  readonly method: string
+  readonly path: string
+  readonly headers: IncomingHttpHeaders
+  readonly body: string
+  readonly json: unknown
+}
+export interface RecordingStub {
+  readonly url: string
+  readonly outputsRequests: RecordedRequest[]
+  readonly transactionRequests: RecordedRequest[]
+  close(): Promise<void>
+}
 function serializeOutputEntry(entry: OutputEntry): string {
   const { id, output } = entry
-  const serialized = stringifyLosslessJson({ id: { tx_hash: id.tx_hash, index: id.index }, output: { version: output.version, amount: output.amount, data: output.data, commitment: output.commitment } })
-  if (serialized === undefined) throw new Error('stub output could not be serialized as JSON')
+  const serialized = stringifyLosslessJson({
+    id: { tx_hash: id.tx_hash, index: id.index },
+    output: {
+      version: output.version,
+      amount: output.amount,
+      data: output.data,
+      commitment: output.commitment,
+    },
+  })
+  if (serialized === undefined)
+    throw new Error('stub output could not be serialized as JSON')
   return serialized
 }
 async function readBody(stream: NodeJS.ReadableStream): Promise<string> {
@@ -18,13 +42,19 @@ async function readBody(stream: NodeJS.ReadableStream): Promise<string> {
   for await (const chunk of stream) chunks.push(Buffer.from(chunk))
   return Buffer.concat(chunks).toString('utf8')
 }
-const sendJson = (response: ServerResponse, statusCode: number, body: string): void => {
+const sendJson = (
+  response: ServerResponse,
+  statusCode: number,
+  body: string,
+): void => {
   response.statusCode = statusCode
   response.setHeader('Content-Type', 'application/json')
   response.end(body)
 }
 /** Minimal node stub: `/outputs/search` returns crafted UTXOs and `/transactions` records and hashes the signed body. */
-export async function startRecordingStub(outputs: readonly OutputEntry[]): Promise<RecordingStub> {
+export async function startRecordingStub(
+  outputs: readonly OutputEntry[],
+): Promise<RecordingStub> {
   const outputsRequests: RecordedRequest[] = []
   const transactionRequests: RecordedRequest[] = []
   const outputsJson = `[${outputs.map(serializeOutputEntry).join(',')}]`
@@ -40,7 +70,13 @@ export async function startRecordingStub(outputs: readonly OutputEntry[]): Promi
         sendJson(response, 400, JSON.stringify({ error: 'invalid JSON' }))
         return
       }
-      const recorded: RecordedRequest = { method, path, headers: request.headers, body, json }
+      const recorded: RecordedRequest = {
+        method,
+        path,
+        headers: request.headers,
+        body,
+        json,
+      }
       if (method === 'POST' && path === '/outputs/search') {
         outputsRequests.push(recorded)
         sendJson(response, 200, outputsJson)
@@ -54,7 +90,8 @@ export async function startRecordingStub(outputs: readonly OutputEntry[]): Promi
       }
       sendJson(response, 404, JSON.stringify({ error: 'not found' }))
     })().catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : 'internal stub error'
+      const message =
+        error instanceof Error ? error.message : 'internal stub error'
       sendJson(response, 500, JSON.stringify({ error: message }))
     })
   })

@@ -43,10 +43,15 @@ describe('accounts view', () => {
     await user.type(screen.getByLabelText('Account name'), 'Imported')
     await user.type(screen.getByLabelText('Raw secret key'), 'not-a-secret')
     await user.click(screen.getByRole('button', { name: 'Import account' }))
-    expect(screen.getByText(/exactly 32 bytes of hexadecimal/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/exactly 32 bytes of hexadecimal/i),
+    ).toBeInTheDocument()
     expect(vault.addAccount).not.toHaveBeenCalled()
     await user.clear(screen.getByLabelText('Raw secret key'))
-    await user.type(screen.getByLabelText('Raw secret key'), `0x${scenario.SECRET.toUpperCase()}`)
+    await user.type(
+      screen.getByLabelText('Raw secret key'),
+      `0x${scenario.SECRET.toUpperCase()}`,
+    )
     await user.click(screen.getByRole('button', { name: 'Import account' }))
     await waitFor(() => expect(vault.addAccount).toHaveBeenCalledTimes(1))
     expect(seen[0]?.secretKeyHex).toBe(scenario.SECRET)
@@ -62,7 +67,12 @@ describe('accounts view', () => {
     await user.clear(input)
     await user.type(input, 'Renamed')
     await user.click(screen.getByRole('button', { name: 'Save name' }))
-    await waitFor(() => expect(vault.renameAccount).toHaveBeenCalledWith(scenario.ACCOUNT_A.id, 'Renamed'))
+    await waitFor(() =>
+      expect(vault.renameAccount).toHaveBeenCalledWith(
+        scenario.ACCOUNT_A.id,
+        'Renamed',
+      ),
+    )
     expect(app.refreshAccounts).toHaveBeenCalled()
   })
 
@@ -80,78 +90,134 @@ describe('accounts view', () => {
   it('opens a keyboard-accessible account management disclosure', async () => {
     const user = userEvent.setup()
     scenario.renderAccounts()
-    const trigger = screen.getByRole('button', { name: 'Account management for Primary' })
+    const trigger = screen.getByRole('button', {
+      name: 'Account management for Primary',
+    })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
     expect(trigger).toHaveAttribute('aria-controls')
     trigger.focus()
     await user.keyboard('{Enter}')
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(trigger).toHaveFocus()
-    expect(screen.getByRole('button', { name: 'Show private key' })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Show private key' }),
+    ).toBeVisible()
     expect(screen.getByRole('button', { name: 'Remove account' })).toBeVisible()
     await user.keyboard(' ')
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
     expect(trigger).toHaveFocus()
-    expect(screen.queryByRole('button', { name: 'Show private key' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Show private key' }),
+    ).not.toBeInTheDocument()
   })
 
   it('does not expose an ambiguous Reveal control', () => {
     scenario.renderAccounts()
-    expect(screen.queryByRole('button', { name: 'Reveal' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Reveal' }),
+    ).not.toBeInTheDocument()
   })
 
   it('removes an account only after a named, backup-aware confirmation', async () => {
     const user = userEvent.setup()
     const { app, vault } = scenario.renderAccounts()
-    const trigger = screen.getByRole('button', { name: 'Account management for Primary' })
+    const trigger = screen.getByRole('button', {
+      name: 'Account management for Primary',
+    })
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Remove account' }))
     expect(screen.getByText(/Remove “Primary”/)).toBeInTheDocument()
-    expect(screen.getByText(/backup file and its password/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/backup file and its password/i),
+    ).toBeInTheDocument()
     expect(screen.getByText(/unrecoverable/i)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(trigger).toHaveFocus())
     await user.click(screen.getByRole('button', { name: 'Remove account' }))
-    await user.click(screen.getByRole('button', { name: 'Remove account permanently' }))
-    await waitFor(() => expect(vault.deleteAccount).toHaveBeenCalledWith(scenario.ACCOUNT_A.id))
+    await user.click(
+      screen.getByRole('button', { name: 'Remove account permanently' }),
+    )
+    await waitFor(() =>
+      expect(vault.deleteAccount).toHaveBeenCalledWith(scenario.ACCOUNT_A.id),
+    )
     expect(app.refreshAccounts).toHaveBeenCalled()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Account management for Savings' })).toHaveFocus())
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Account management for Savings' }),
+      ).toHaveFocus(),
+    )
   })
 
   it('adds another derived address to an account', async () => {
     const user = userEvent.setup()
     const vault = scenario.vaultAddingAddress()
     const { app } = scenario.renderAccounts({}, vault)
-    await user.click(screen.getByRole('button', { name: 'Account management for Primary' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Account management for Primary' }),
+    )
     await user.click(screen.getByRole('button', { name: 'New address' }))
-    await waitFor(() => expect(vault.addAccountAddress).toHaveBeenCalledWith(scenario.ACCOUNT_A.id))
+    await waitFor(() =>
+      expect(vault.addAccountAddress).toHaveBeenCalledWith(
+        scenario.ACCOUNT_A.id,
+      ),
+    )
     expect(app.refreshAccounts).toHaveBeenCalled()
   })
 
   it('shows every address that belongs to an account', () => {
-    scenario.renderAccounts({ accounts: [scenario.ACCOUNT_A_WITH_ADDRESS], selectedAccount: scenario.ACCOUNT_A_WITH_ADDRESS })
-    expect(screen.getByText(new RegExp(scenario.ACCOUNT_A.address))).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(`${'01'.repeat(32)}${'33'.repeat(32)}`))).toBeInTheDocument()
+    scenario.renderAccounts({
+      accounts: [scenario.ACCOUNT_A_WITH_ADDRESS],
+      selectedAccount: scenario.ACCOUNT_A_WITH_ADDRESS,
+    })
+    expect(
+      screen.getByText(new RegExp(scenario.ACCOUNT_A.address)),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(new RegExp(`${'01'.repeat(32)}${'33'.repeat(32)}`)),
+    ).toBeInTheDocument()
   })
 
   it('shows a private key only after the vault password and clears it on close', async () => {
     const user = userEvent.setup()
     const vault = scenario.vaultWithReveal()
     scenario.renderAccounts({}, vault)
-    const trigger = screen.getByRole('button', { name: 'Account management for Primary' })
+    const trigger = screen.getByRole('button', {
+      name: 'Account management for Primary',
+    })
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Show private key' }))
     const dialog = screen.getByRole('dialog', { name: 'Show private key' })
     expect(screen.queryByTestId('revealed-secret')).not.toBeInTheDocument()
-    await user.type(within(dialog).getByLabelText('Vault password'), 'wrong password')
-    await user.click(within(dialog).getByRole('button', { name: 'Show private key' }))
-    await waitFor(() => expect(within(dialog).getByText(/password is incorrect/i)).toBeInTheDocument())
+    await user.type(
+      within(dialog).getByLabelText('Vault password'),
+      'wrong password',
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Show private key' }),
+    )
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText(/password is incorrect/i),
+      ).toBeInTheDocument(),
+    )
     expect(screen.queryByTestId('revealed-secret')).not.toBeInTheDocument()
     await user.clear(within(dialog).getByLabelText('Vault password'))
-    await user.type(within(dialog).getByLabelText('Vault password'), 'correct horse battery')
-    await user.click(within(dialog).getByRole('button', { name: 'Show private key' }))
-    await waitFor(() => expect(screen.getByTestId('revealed-secret')).toHaveTextContent(scenario.SECRET))
-    expect(vault.revealSecret).toHaveBeenCalledWith(scenario.ACCOUNT_A.id, 'correct horse battery')
+    await user.type(
+      within(dialog).getByLabelText('Vault password'),
+      'correct horse battery',
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Show private key' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('revealed-secret')).toHaveTextContent(
+        scenario.SECRET,
+      ),
+    )
+    expect(vault.revealSecret).toHaveBeenCalledWith(
+      scenario.ACCOUNT_A.id,
+      'correct horse battery',
+    )
     await user.click(screen.getByRole('button', { name: 'Hide private key' }))
     expect(screen.queryByTestId('revealed-secret')).not.toBeInTheDocument()
     await waitFor(() => expect(trigger).toHaveFocus())

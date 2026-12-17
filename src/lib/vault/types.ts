@@ -12,7 +12,10 @@ export interface VaultAccountSecretRecord {
   /** Additional addresses from the same key with non-zero data; `address` stays the standard zero-data address. */
   additionalAddresses?: VaultAccountAddressRecord[]
 }
-export interface VaultPlaintext { version: 1; accounts: VaultAccountSecretRecord[] }
+export interface VaultPlaintext {
+  version: 1
+  accounts: VaultAccountSecretRecord[]
+}
 export interface VaultEnvelope {
   version: 1
   kdf: { name: 'PBKDF2-HMAC-SHA-256'; iterations: number; saltBase64: string }

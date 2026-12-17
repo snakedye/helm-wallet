@@ -17,15 +17,32 @@ export function DangerZoneSettings() {
     <section data-testid="danger-zone" className="grid gap-3 px-4 py-4 sm:px-5">
       <div>
         <h2 className="text-base font-semibold text-danger">Danger zone</h2>
-        <p className="text-sm text-muted">Both actions erase the wallet from this browser.</p>
+        <p className="text-sm text-muted">
+          Both actions erase the wallet from this browser.
+        </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="secondary" className="hover:border-danger" onClick={() => setDeleteOpen(true)}>
-          <Icon name="trash" size={15} />Delete vault
+        <Button
+          type="button"
+          variant="secondary"
+          className="hover:border-danger"
+          onClick={() => setDeleteOpen(true)}
+        >
+          <Icon name="trash" size={15} />
+          Delete vault
         </Button>
-        <Button type="button" variant="secondary" onClick={() => setResetOpen(true)}>Reset local wallet</Button>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => setResetOpen(true)}
+        >
+          Reset local wallet
+        </Button>
       </div>
-      <DeleteVaultDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} />
+      <DeleteVaultDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+      />
       <ResetDialog open={resetOpen} onClose={() => setResetOpen(false)} />
     </section>
   )

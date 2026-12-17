@@ -2,7 +2,11 @@ import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CreateVaultView } from '../../src/features/vault/CreateVaultView'
-import { appWithVault, makeVaultMock, renderWithApp } from './component-fixtures'
+import {
+  appWithVault,
+  makeVaultMock,
+  renderWithApp,
+} from './component-fixtures'
 const PASSWORD = 'correct horse battery'
 const user = userEvent.setup()
 afterEach(cleanup)
@@ -19,7 +23,13 @@ async function submit(password = PASSWORD, confirmation = password) {
 describe('create vault view', () => {
   it('creates an encrypted vault and reports only public account data', async () => {
     const seen: Array<Record<string, unknown>> = []
-    const vault = makeVaultMock({ create: vi.fn(async ({ account }: { account: Record<string, unknown> }) => { seen.push({ ...account }) }) })
+    const vault = makeVaultMock({
+      create: vi.fn(
+        async ({ account }: { account: Record<string, unknown> }) => {
+          seen.push({ ...account })
+        },
+      ),
+    })
     const { app, onCreated } = renderCreate(vault)
     await submit()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
@@ -37,7 +47,9 @@ describe('create vault view', () => {
     const vault = makeVaultMock()
     renderCreate(vault)
     await submit('short')
-    expect(screen.getByRole('alert')).toHaveTextContent(/at least 12 characters/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /at least 12 characters/i,
+    )
     expect(vault.create).not.toHaveBeenCalled()
     await user.clear(screen.getByLabelText('Vault password'))
     await user.type(screen.getByLabelText('Vault password'), PASSWORD)
@@ -47,9 +59,15 @@ describe('create vault view', () => {
     expect(vault.create).not.toHaveBeenCalled()
   })
   it('shows a bounded storage error', async () => {
-    const vault = makeVaultMock({ create: vi.fn(async () => { throw new Error('storage failed') }) })
+    const vault = makeVaultMock({
+      create: vi.fn(async () => {
+        throw new Error('storage failed')
+      }),
+    })
     renderCreate(vault)
     await submit()
-    await waitFor(() => expect(screen.getByText('storage failed')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByText('storage failed')).toBeInTheDocument(),
+    )
   })
 })

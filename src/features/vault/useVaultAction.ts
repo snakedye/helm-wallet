@@ -3,7 +3,8 @@ import { useApp } from '../../app/appContext'
 import type { WalletServices } from '../../app/appContext'
 import { MIN_VAULT_PASSWORD_LENGTH } from '../../lib/vault/crypto'
 import { vaultErrorMessage } from './vaultErrorMessage'
-export const STORAGE_NOT_READY = 'The encrypted wallet storage is not ready yet.'
+export const STORAGE_NOT_READY =
+  'The encrypted wallet storage is not ready yet.'
 export const PASSWORD_TOO_SHORT = `Use a password of at least ${MIN_VAULT_PASSWORD_LENGTH} characters.`
 export function useVaultAction() {
   const { services, refreshAccounts, refreshVaultStatus } = useApp()

@@ -2,7 +2,9 @@ import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { CachedBalance } from '../../src/lib/storage/db'
 import { ACCOUNT, NODE_PROFILE } from '../workflows/fixtures'
 
-export function nodeInfo(overrides: Partial<RevisedNodeInfo> = {}): RevisedNodeInfo {
+export function nodeInfo(
+  overrides: Partial<RevisedNodeInfo> = {},
+): RevisedNodeInfo {
   return {
     status: 'ok',
     syncing: false,
@@ -36,7 +38,10 @@ export function wireInfo(tip_height: number) {
   }
 }
 
-export function cachedBalance(amount: string, overrides: Partial<CachedBalance> = {}): CachedBalance {
+export function cachedBalance(
+  amount: string,
+  overrides: Partial<CachedBalance> = {},
+): CachedBalance {
   return {
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,

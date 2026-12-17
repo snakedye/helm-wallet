@@ -1,10 +1,19 @@
 import { wireInfo } from '../fixtures/wallet'
 import 'fake-indexeddb/auto'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppContextHarness } from '../../src/app/appContext'
-import { SELECTED_PROFILE_KEY, saveSelectedProfileId } from '../../src/features/settings/profileStore'
+import {
+  SELECTED_PROFILE_KEY,
+  saveSelectedProfileId,
+} from '../../src/features/settings/profileStore'
 import { makeAppContext } from '../app/appFixture'
 import { SendView } from '../../src/features/send/SendView'
 import { submissionErrorMessage } from '../../src/features/send/usePaymentSubmission'
@@ -17,7 +26,12 @@ import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import { newAccountRecord } from '../../src/lib/vault/accounts'
 import { VaultService } from '../../src/lib/vault/service'
 import type { VaultAccountSecretRecord } from '../../src/lib/vault/types'
-import { NODE_PROFILE, makeUtxo, openTestStorage, type TestStorage } from '../workflows/fixtures'
+import {
+  NODE_PROFILE,
+  makeUtxo,
+  openTestStorage,
+  type TestStorage,
+} from '../workflows/fixtures'
 const PASSWORD = 'correct horse battery'
 const RECIPIENT = 'cc'.repeat(32)
 const INFO = wireInfo(10)
@@ -32,9 +46,11 @@ let transactionDelay: Promise<void> | null
 let transactionPosts: number
 let transactionNodeUrls: Array<string | null>
 let nodeInfo: typeof INFO
-const jsonResponse = (value: unknown) => new Response(JSON.stringify(value), {
-  status: 200, headers: { 'content-type': 'application/json' },
-})
+const jsonResponse = (value: unknown) =>
+  new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
 function outputJson(entry: OutputEntry) {
   return {
     id: entry.id,
@@ -49,63 +65,88 @@ function outputJson(entry: OutputEntry) {
   }
 }
 function stubNode(): void {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    if (url.startsWith('/api/helm/addresses/') && url.includes('/utxos')) {
-      return jsonResponse({ items: outputs.map(outputJson), next_cursor: null })
-    }
-    if (url === '/api/helm/info') return jsonResponse(nodeInfo)
-    if (url === '/api/helm/transactions' && init?.method === 'POST') {
-      transactionPosts += 1
-      transactionNodeUrls.push(new Headers(init.headers ?? {}).get('X-Helm-Node-URL'))
-      if (transactionDelay !== null) await transactionDelay
-      if (transactionMode === 'rejected') {
-        return new Response(JSON.stringify({
-          code: 'invalid_request',
-          message: 'rejected by test node',
-          details: null,
-          request_id: '',
-        }), { status: 400, headers: { 'content-type': 'application/json' } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/helm/addresses/') && url.includes('/utxos')) {
+        return jsonResponse({
+          items: outputs.map(outputJson),
+          next_cursor: null,
+        })
       }
-      if (transactionMode === 'unknown') return new Response('ambiguous failure', { status: 500 })
-      const hash = computeTransactionHash(parseTransaction(String(init.body)))
-      return new Response(JSON.stringify(Array.from(hash)), {
-        status: 201, headers: { 'content-type': 'application/json' },
-      })
-    }
-    return new Response('not found', { status: 404 })
-  }))
+      if (url === '/api/helm/info') return jsonResponse(nodeInfo)
+      if (url === '/api/helm/transactions' && init?.method === 'POST') {
+        transactionPosts += 1
+        transactionNodeUrls.push(
+          new Headers(init.headers ?? {}).get('X-Helm-Node-URL'),
+        )
+        if (transactionDelay !== null) await transactionDelay
+        if (transactionMode === 'rejected') {
+          return new Response(
+            JSON.stringify({
+              code: 'invalid_request',
+              message: 'rejected by test node',
+              details: null,
+              request_id: '',
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (transactionMode === 'unknown')
+          return new Response('ambiguous failure', { status: 500 })
+        const hash = computeTransactionHash(parseTransaction(String(init.body)))
+        return new Response(JSON.stringify(Array.from(hash)), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response('not found', { status: 404 })
+    }),
+  )
 }
 function renderView() {
-  return render(<AppContextHarness value={app}><SendView /></AppContextHarness>)
+  return render(
+    <AppContextHarness value={app}>
+      <SendView />
+    </AppContextHarness>,
+  )
 }
 async function openReview(): Promise<void> {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText('To'), RECIPIENT)
   await user.type(screen.getByLabelText('Amount'), '0.0004')
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled(),
-  { timeout: 5000 })
+  await waitFor(
+    () => expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled(),
+    { timeout: 5000 },
+  )
   await user.click(screen.getByRole('button', { name: 'Review' }))
   await screen.findByRole('heading', { name: 'You send' })
 }
 function deferred() {
   let release!: () => void
-  const promise = new Promise<void>((resolve) => { release = resolve })
+  const promise = new Promise<void>((resolve) => {
+    release = resolve
+  })
   return { promise, release }
 }
 async function gateSubmittingWrite() {
-  const original = storage.repos.activity.createWithBalanceInvalidation.bind(storage.repos.activity)
-  let markWritten!: () => void
-  const written = new Promise<void>((resolve) => { markWritten = resolve })
-  const gate = deferred()
-  vi.spyOn(storage.repos.activity, 'createWithBalanceInvalidation').mockImplementation(
-    async (record, context) => {
-      await original(record, context)
-      markWritten()
-      await gate.promise
-    },
+  const original = storage.repos.activity.createWithBalanceInvalidation.bind(
+    storage.repos.activity,
   )
+  let markWritten!: () => void
+  const written = new Promise<void>((resolve) => {
+    markWritten = resolve
+  })
+  const gate = deferred()
+  vi.spyOn(
+    storage.repos.activity,
+    'createWithBalanceInvalidation',
+  ).mockImplementation(async (record, context) => {
+    await original(record, context)
+    markWritten()
+    await gate.promise
+  })
   return { written, release: gate.release }
 }
 function liveProfile(id: string, name: string, baseUrl: string) {
@@ -115,7 +156,8 @@ beforeEach(async () => {
   storage = await openTestStorage('helm-send-submit-test')
   vault = await VaultService.open({ db: storage.db })
   secretRecord = await newAccountRecord('Sender', {
-    id: 'account-sender', createdAt: '2026-01-01T00:00:00.000Z',
+    id: 'account-sender',
+    createdAt: '2026-01-01T00:00:00.000Z',
   })
   await vault.create({ password: PASSWORD, account: secretRecord })
   await vault.unlock(PASSWORD)
@@ -135,12 +177,21 @@ beforeEach(async () => {
   stubNode()
   Object.defineProperty(navigator, 'locks', {
     value: {
-      request: async (_name: string, _options: unknown, callback: () => Promise<unknown>) => callback(),
+      request: async (
+        _name: string,
+        _options: unknown,
+        callback: () => Promise<unknown>,
+      ) => callback(),
     },
     configurable: true,
   })
   app = makeAppContext({
-    services: { db: storage.db, repos: storage.repos, vault, sync: createInMemoryVaultSync() },
+    services: {
+      db: storage.db,
+      repos: storage.repos,
+      vault,
+      sync: createInMemoryVaultSync(),
+    },
     accounts: [account],
     selectedAccountId: account.id,
     selectedAccount: account,
@@ -178,9 +229,15 @@ describe('payment submission', () => {
     expect(records[0]?.status).toBe('submitted')
     expect(records[0]?.transactionHash).toMatch(/^[0-9a-f]{64}$/)
     expect(app.notifyActivityChanged).toHaveBeenCalledTimes(2)
-    expect(screen.getByText(/Accepted by the wallet service, not confirmed yet/i)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View activity' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Send another' })).toBeInTheDocument()
+    expect(
+      screen.getByText(/Accepted by the wallet service, not confirmed yet/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'View activity' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Send another' }),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
   it('blocks a double click from creating a second broadcast', async () => {
@@ -205,12 +262,20 @@ describe('payment submission', () => {
     await screen.findByRole('heading', { name: 'Outcome unknown' })
     const records = await storage.repos.activity.list()
     expect(records[0]?.status).toBe('submission_unknown')
-    expect(screen.queryByRole('button', { name: /retry|rebroadcast/i })).not.toBeInTheDocument()
-    expect(screen.getByText(/could not confirm whether the payment was accepted/i)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /retry|rebroadcast/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/could not confirm whether the payment was accepted/i),
+    ).toBeInTheDocument()
     expect(screen.getByText(/may have been accepted/i)).toBeInTheDocument()
     expect(screen.getByText(/Don.t retry this payment/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View activity' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Send another' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'View activity' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Send another' }),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
   it('records a definitive rejection with safe next steps', async () => {
@@ -224,9 +289,15 @@ describe('payment submission', () => {
     expect(records[0]?.status).toBe('rejected')
     expect(records[0]?.failureCode).toBe('invalid_request')
     expect(screen.getByText(/rejected by test node/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Send another' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Edit payment' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'View activity' })).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Send another' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Edit payment' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'View activity' }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
   it('returns to review when the UTXO set changes before signing', async () => {
@@ -236,11 +307,15 @@ describe('payment submission', () => {
     outputs = [makeUtxo(900n, secretRecord.address, '22')]
     await user.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() =>
-      expect(screen.getByText(/UTXOs changed|available UTXOs/i)).toBeInTheDocument(),
+      expect(
+        screen.getByText(/UTXOs changed|available UTXOs/i),
+      ).toBeInTheDocument(),
     )
     expect(transactionPosts).toBe(0)
     expect(await storage.repos.activity.list()).toHaveLength(0)
-    expect(screen.getByRole('heading', { name: 'You send' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'You send' }),
+    ).toBeInTheDocument()
   })
   it.each([
     ['the selected profile changes before broadcast', true],
@@ -255,7 +330,11 @@ describe('payment submission', () => {
     if (persisted) {
       await saveSelectedProfileId(storage.repos.settings, 'node-2')
     } else {
-      const live = liveProfile('node-live', 'Live node', 'http://127.0.0.1:5555')
+      const live = liveProfile(
+        'node-live',
+        'Live node',
+        'http://127.0.0.1:5555',
+      )
       app = {
         ...app,
         profiles: [NODE_PROFILE, live],
@@ -263,15 +342,23 @@ describe('payment submission', () => {
         selectedProfile: live,
         profileVersion: 1,
       }
-      view.rerender(<AppContextHarness value={app}><SendView /></AppContextHarness>)
+      view.rerender(
+        <AppContextHarness value={app}>
+          <SendView />
+        </AppContextHarness>,
+      )
     }
     write.release()
     await screen.findByRole('heading', { name: 'Payment not sent' })
-    expect(screen.getByText('The connection changed before sending.')).toBeInTheDocument()
+    expect(
+      screen.getByText('The connection changed before sending.'),
+    ).toBeInTheDocument()
     expect(transactionPosts).toBe(0)
     expect(transactionNodeUrls).toEqual([])
     if (!persisted) {
-      await expect(storage.repos.settings.get(SELECTED_PROFILE_KEY)).resolves.toBeUndefined()
+      await expect(
+        storage.repos.settings.get(SELECTED_PROFILE_KEY),
+      ).resolves.toBeUndefined()
     }
     const records = await storage.repos.activity.list()
     expect(records).toHaveLength(1)
@@ -294,7 +381,11 @@ describe('payment submission', () => {
       selectedProfile: other,
       profileVersion: 1,
     }
-    view.rerender(<AppContextHarness value={app}><SendView /></AppContextHarness>)
+    view.rerender(
+      <AppContextHarness value={app}>
+        <SendView />
+      </AppContextHarness>,
+    )
     delay.release()
     await screen.findByRole('heading', { name: 'Payment sent' })
     expect(transactionPosts).toBe(1)
@@ -302,7 +393,8 @@ describe('payment submission', () => {
     const records = await storage.repos.activity.list()
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({
-      status: 'submitted', networkId: NODE_PROFILE.network.networkId,
+      status: 'submitted',
+      networkId: NODE_PROFILE.network.networkId,
     })
   })
   it('blocks before posting and shows a safe message when the node starts syncing during preflight', async () => {
@@ -311,24 +403,35 @@ describe('payment submission', () => {
     await openReview()
     nodeInfo = { ...INFO, syncing: true }
     await user.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/syncing/i))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(/syncing/i),
+    )
     expect(transactionPosts).toBe(0)
     expect(await storage.repos.activity.list()).toHaveLength(0)
-    expect(screen.getByRole('heading', { name: 'You send' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'You send' }),
+    ).toBeInTheDocument()
   })
 })
 describe('submissionErrorMessage', () => {
   it('maps typed preflight failures and hides raw error text', () => {
-    expect(submissionErrorMessage(
-      new WalletWorkflowError('node mismatch detail', 'NODE_MISMATCH'),
-    )).toMatch(/different network/i)
-    expect(submissionErrorMessage(
-      new WalletWorkflowError('node sync detail', 'NODE_SYNCING'),
-    )).toMatch(/syncing/i)
-    expect(submissionErrorMessage(
-      new SubmissionWorkflowError('raw payload secret', 'INVALID_PLAN'),
-    )).toMatch(/payment plan is invalid/i)
-    expect(submissionErrorMessage(new Error('HTTP 500 payload signature deadbeef')))
-      .toBe('The payment could not be submitted.')
+    expect(
+      submissionErrorMessage(
+        new WalletWorkflowError('node mismatch detail', 'NODE_MISMATCH'),
+      ),
+    ).toMatch(/different network/i)
+    expect(
+      submissionErrorMessage(
+        new WalletWorkflowError('node sync detail', 'NODE_SYNCING'),
+      ),
+    ).toMatch(/syncing/i)
+    expect(
+      submissionErrorMessage(
+        new SubmissionWorkflowError('raw payload secret', 'INVALID_PLAN'),
+      ),
+    ).toMatch(/payment plan is invalid/i)
+    expect(
+      submissionErrorMessage(new Error('HTTP 500 payload signature deadbeef')),
+    ).toBe('The payment could not be submitted.')
   })
 })

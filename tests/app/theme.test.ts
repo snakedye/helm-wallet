@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  THEME_STORAGE_KEY, applyTheme, isThemePreference, readThemePreference,
-  resolveTheme, systemPrefersDark, writeThemePreference,
+  THEME_STORAGE_KEY,
+  applyTheme,
+  isThemePreference,
+  readThemePreference,
+  resolveTheme,
+  systemPrefersDark,
+  writeThemePreference,
 } from '../../src/app/theme'
 
 const fakeStorage = (initial: Record<string, string> = {}) => {
@@ -10,7 +15,9 @@ const fakeStorage = (initial: Record<string, string> = {}) => {
   return {
     values,
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value) },
+    setItem: (key: string, value: string) => {
+      values.set(key, value)
+    },
   }
 }
 
@@ -22,14 +29,22 @@ describe('theme preference', () => {
     expect(resolveTheme('system', false)).toBe('light')
   })
   it('reads only known stored values and defaults to system', () => {
-    expect(readThemePreference(fakeStorage({ [THEME_STORAGE_KEY]: 'dark' }))).toBe('dark')
-    expect(readThemePreference(fakeStorage({ [THEME_STORAGE_KEY]: 'sepia' }))).toBe('system')
+    expect(
+      readThemePreference(fakeStorage({ [THEME_STORAGE_KEY]: 'dark' })),
+    ).toBe('dark')
+    expect(
+      readThemePreference(fakeStorage({ [THEME_STORAGE_KEY]: 'sepia' })),
+    ).toBe('system')
     expect(readThemePreference(fakeStorage())).toBe('system')
   })
   it('survives storage failures', () => {
     const throwing = {
-      getItem: () => { throw new Error('blocked') },
-      setItem: () => { throw new Error('blocked') },
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('blocked')
+      },
     }
     expect(readThemePreference(throwing)).toBe('system')
     expect(() => writeThemePreference('dark', throwing)).not.toThrow()

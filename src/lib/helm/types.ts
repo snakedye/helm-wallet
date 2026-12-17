@@ -1,6 +1,9 @@
 export type Hex32 = string
 export type Amount = bigint
-export interface NetworkBinding { networkId: Hex32; genesisHash: Hex32 }
+export interface NetworkBinding {
+  networkId: Hex32
+  genesisHash: Hex32
+}
 
 export interface NodeProfile {
   id: string
@@ -12,7 +15,10 @@ export interface NodeProfile {
 }
 /** A node profile with an accepted network identity binding. */
 export type BoundNodeProfile = NodeProfile & { network: NetworkBinding }
-export interface OutputId { tx_hash: Hex32; index: number }
+export interface OutputId {
+  tx_hash: Hex32
+  index: number
+}
 
 export interface Output {
   version: 1
@@ -20,7 +26,10 @@ export interface Output {
   data: Hex32
   commitment: Hex32
 }
-export interface OutputEntry { id: OutputId; output: Output }
+export interface OutputEntry {
+  id: OutputId
+  output: Output
+}
 /** Nonzero output versions returned by read-only node listings. */
 export type OutputVersion = number
 
@@ -40,8 +49,12 @@ export interface WalletOutputEntry {
   spent_in_mempool: boolean
   pending: boolean
 }
-export interface UtxoPage { items: WalletOutputEntry[]; next_cursor: string | null }
-export type TransactionStatusCode = 'pending' | 'confirmed' | 'orphaned' | 'unknown'
+export interface UtxoPage {
+  items: WalletOutputEntry[]
+  next_cursor: string | null
+}
+export type TransactionStatusCode =
+  'pending' | 'confirmed' | 'orphaned' | 'unknown'
 
 export interface TransactionStatus {
   tx_hash: Hex32
@@ -69,7 +82,10 @@ export interface FeeEstimate {
   suggested_fee_rate: number
   suggested_fee: Amount | null
 }
-export interface BroadcastOutcome { hash: Hex32; duplicate: boolean }
+export interface BroadcastOutcome {
+  hash: Hex32
+  duplicate: boolean
+}
 
 export interface Input {
   output_id: OutputId
@@ -77,11 +93,20 @@ export interface Input {
   witness: string
   signature: string
 }
-export interface Transaction { inputs: Input[]; outputs: Output[] }
+export interface Transaction {
+  inputs: Input[]
+  outputs: Output[]
+}
 /** A read-only ordinary transaction with any nonzero output versions. */
-export interface OrdinaryTransaction { inputs: Input[]; outputs: OrdinaryOutput[] }
+export interface OrdinaryTransaction {
+  inputs: Input[]
+  outputs: OrdinaryOutput[]
+}
 /** A transaction waiting in the node mempool and the fee it pays. */
-export interface MempoolEntry { transaction: OrdinaryTransaction; fee: Amount }
+export interface MempoolEntry {
+  transaction: OrdinaryTransaction
+  fee: Amount
+}
 
 export interface TransactionPlan {
   accountId: string
@@ -96,4 +121,7 @@ export interface TransactionPlan {
   sighash: Uint8Array
   fingerprint: Hex32
 }
-export interface SignedTransaction { hash: Hex32; payload: Transaction }
+export interface SignedTransaction {
+  hash: Hex32
+  payload: Transaction
+}

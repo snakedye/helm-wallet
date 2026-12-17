@@ -1,7 +1,11 @@
 import { formatExactTime, formatRelativeTime, useSharedNow } from './time'
 
 /** Local relative time with the exact timestamp in the title attribute. */
-export function RelativeTime({ value, now, className }: {
+export function RelativeTime({
+  value,
+  now,
+  className,
+}: {
   value: string
   now?: number
   className?: string

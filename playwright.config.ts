@@ -10,7 +10,10 @@ export default defineConfig({
   expect: {
     timeout: 7_500,
   },
-  reporter: process.env.CI === undefined ? [['list']] : [['github'], ['html', { open: 'never' }]],
+  reporter:
+    process.env.CI === undefined
+      ? [['list']]
+      : [['github'], ['html', { open: 'never' }]],
   use: {
     baseURL: `http://127.0.0.1:${APP_PORT}`,
     trace: 'retain-on-failure',

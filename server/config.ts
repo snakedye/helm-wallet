@@ -13,7 +13,8 @@ export interface ServerSecurityConfig {
 const HOST_PORT_ERROR = 'HELM_ALLOWED_HOSTS entries must not include ports.'
 const NODE_DOT_ERROR = 'The Helm node URL contains a dot segment.'
 const NODE_CONTROL_ERROR = 'The Helm node URL contains control characters.'
-const NODE_QUERY_ERROR = 'The Helm node URL must not contain a query or fragment.'
+const NODE_QUERY_ERROR =
+  'The Helm node URL must not contain a query or fragment.'
 const NODE_SCHEME_ERROR = 'The Helm node URL must use http or https.'
 const PORT_ERROR = 'PORT must be an integer between 0 and 65535.'
 function failConfig(message: string): never {
@@ -132,8 +133,10 @@ export function normalizeNodeBaseUrl(value: string): string {
   }
   if (hasControlCharacters(trimmed)) failConfig(NODE_CONTROL_ERROR)
   if (!/^https?:\/\//iu.test(trimmed)) failConfig(NODE_SCHEME_ERROR)
-  if (trimmed.includes('?') || trimmed.includes('#')) failConfig(NODE_QUERY_ERROR)
-  if (trimmed.includes('\\')) failConfig('The Helm node URL contains a backslash.')
+  if (trimmed.includes('?') || trimmed.includes('#'))
+    failConfig(NODE_QUERY_ERROR)
+  if (trimmed.includes('\\'))
+    failConfig('The Helm node URL contains a backslash.')
   assertSafeRawPath(trimmed)
 
   let parsed: URL
@@ -149,7 +152,8 @@ export function normalizeNodeBaseUrl(value: string): string {
     failConfig('The Helm node URL must not contain credentials.')
   }
   if (parsed.search !== '' || parsed.hash !== '') failConfig(NODE_QUERY_ERROR)
-  const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/u, '')
+  const path =
+    parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/u, '')
   return `${parsed.origin}${path}`
 }
 export function loadRuntimeConfig(

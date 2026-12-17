@@ -5,12 +5,23 @@ import type { ViewId } from './router'
 export function RefreshProvider({ children }: { children: ReactNode }) {
   const [entry, setEntry] = useState<RegisteredRefresh | null>(null)
   const register = useCallback((id: ViewId, refresh: ViewRefresh) => {
-    setEntry((current) => current?.id === id && current.label === refresh.label &&
-      current.busy === refresh.busy && current.run === refresh.run ? current : { id, ...refresh })
+    setEntry((current) =>
+      current?.id === id &&
+      current.label === refresh.label &&
+      current.busy === refresh.busy &&
+      current.run === refresh.run
+        ? current
+        : { id, ...refresh },
+    )
   }, [])
   const unregister = useCallback((id: ViewId) => {
     setEntry((current) => (current?.id === id ? null : current))
   }, [])
-  const value = useMemo<RefreshRegistry>(() => ({ entry, register, unregister }), [entry, register, unregister])
-  return <RefreshContext.Provider value={value}>{children}</RefreshContext.Provider>
+  const value = useMemo<RefreshRegistry>(
+    () => ({ entry, register, unregister }),
+    [entry, register, unregister],
+  )
+  return (
+    <RefreshContext.Provider value={value}>{children}</RefreshContext.Provider>
+  )
 }

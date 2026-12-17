@@ -1,10 +1,27 @@
 import { expect, test } from './fixtures'
 import {
-  checkConnectionStatus, confirmNetworkBinding, createAndUnlock,
-  expectFitsWidth, expectNoSeriousViolations, focusIsInsideDialog, gotoActivity,
-  gotoReceive, gotoSend, gotoSettings, heading, navLink, openAddNodeProfile,
-  openNodeSettings, openRowDialog, resetStub, saveWithoutNetwork, setStubMode,
-  setStubNetwork, startNetworkConfirmation, submitAddProfile, undersizedTargets,
+  checkConnectionStatus,
+  confirmNetworkBinding,
+  createAndUnlock,
+  expectFitsWidth,
+  expectNoSeriousViolations,
+  focusIsInsideDialog,
+  gotoActivity,
+  gotoReceive,
+  gotoSend,
+  gotoSettings,
+  heading,
+  navLink,
+  openAddNodeProfile,
+  openNodeSettings,
+  openRowDialog,
+  resetStub,
+  saveWithoutNetwork,
+  setStubMode,
+  setStubNetwork,
+  startNetworkConfirmation,
+  submitAddProfile,
+  undersizedTargets,
   unlockExisting,
 } from './helpers'
 
@@ -31,19 +48,25 @@ test('core views have no serious axe violations', async ({ page }) => {
   await gotoSettings(page)
   await expectNoSeriousViolations(page)
 })
-test('accounts and settings expose deliberate management and recovery-first order', async ({ page }) => {
+test('accounts and settings expose deliberate management and recovery-first order', async ({
+  page,
+}) => {
   await createAndUnlock(page)
   await page.getByRole('button', { name: /Account 1/ }).click()
   await page.getByRole('link', { name: 'Add account' }).click()
   await expect(heading(page, 'Accounts', 1)).toBeVisible()
-  const management = page.getByRole('button', { name: /Account management for / }).first()
+  const management = page
+    .getByRole('button', { name: /Account management for / })
+    .first()
   await management.focus()
   await page.keyboard.press('Enter')
   await expect(management).toHaveAttribute('aria-expanded', 'true')
   await expect(management).toBeFocused()
   const showKey = page.getByRole('button', { name: 'Show private key' }).first()
   await expect(showKey).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Remove account' }).first()).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Remove account' }).first(),
+  ).toBeVisible()
   await expectNoSeriousViolations(page)
   await showKey.click()
   const keyDialog = page.getByRole('dialog', { name: 'Show private key' })
@@ -55,11 +78,17 @@ test('accounts and settings expose deliberate management and recovery-first orde
   await expect(management).toBeFocused()
   await gotoSettings(page)
   await expect(heading(page, 'Encrypted backup')).toBeVisible()
-  const headings = await page.locator('main h2').evaluateAll((elements) =>
-    elements.map((element) => element.textContent?.trim()),
-  )
-  const order = ['Encrypted backup', 'Appearance', 'Advanced mode', 'Danger zone']
-    .map((label) => headings.indexOf(label))
+  const headings = await page
+    .locator('main h2')
+    .evaluateAll((elements) =>
+      elements.map((element) => element.textContent?.trim()),
+    )
+  const order = [
+    'Encrypted backup',
+    'Appearance',
+    'Advanced mode',
+    'Danger zone',
+  ].map((label) => headings.indexOf(label))
   expect(order[0]).toBeGreaterThanOrEqual(0)
   expect(order[1]).toBeGreaterThan(order[0])
   expect(order[2]).toBeGreaterThan(order[1])
@@ -67,7 +96,9 @@ test('accounts and settings expose deliberate management and recovery-first orde
   expect(headings).not.toContain('Connection details')
   await expectNoSeriousViolations(page)
   await page.setViewportSize({ width: 320, height: 900 })
-  const backupHelp = page.getByRole('button', { name: 'About encrypted backups' })
+  const backupHelp = page.getByRole('button', {
+    name: 'About encrypted backups',
+  })
   await backupHelp.focus()
   await page.keyboard.press('Enter')
   await expect(backupHelp).toHaveAttribute('aria-expanded', 'true')
@@ -78,13 +109,21 @@ test('accounts and settings expose deliberate management and recovery-first orde
   await backupHelp.click()
   await expect(backupHelp).toHaveAttribute('aria-expanded', 'true')
   await expectFitsWidth(page)
-  await page.getByRole('main').getByRole('heading', { name: 'Settings', exact: true, level: 2 }).click()
+  await page
+    .getByRole('main')
+    .getByRole('heading', { name: 'Settings', exact: true, level: 2 })
+    .click()
   await expect(backupHelp).toHaveAttribute('aria-expanded', 'false')
-  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%'
+  })
   await page.setViewportSize({ width: 640, height: 900 })
   await expectFitsWidth(page)
 })
-test('node profiles, review states, and mismatch have no serious axe violations', async ({ page, request }) => {
+test('node profiles, review states, and mismatch have no serious axe violations', async ({
+  page,
+  request,
+}) => {
   await createAndUnlock(page)
   await openNodeSettings(page)
   await expectNoSeriousViolations(page)
@@ -115,13 +154,17 @@ test('node profiles, review states, and mismatch have no serious axe violations'
   await checkConnectionStatus(page, 'Network mismatch')
   await expectNoSeriousViolations(page)
 })
-test('transaction details traps focus inside the modal and restores it on close', async ({ page }) => {
+test('transaction details traps focus inside the modal and restores it on close', async ({
+  page,
+}) => {
   await createAndUnlock(page)
   await gotoActivity(page)
   const trigger = page.getByRole('link', { name: /Received into/i })
   await expect(trigger).toBeVisible()
   const dialog = await openRowDialog(page, trigger, true)
-  const close = dialog.getByRole('button', { name: 'Close transaction details' })
+  const close = dialog.getByRole('button', {
+    name: 'Close transaction details',
+  })
   await expect(close).toBeFocused()
   await dialog.focus()
   await page.keyboard.press('Tab')
@@ -147,12 +190,18 @@ test('dark theme has no serious axe violations', async ({ page }) => {
   await navLink(page, 'Home').click()
   await expectNoSeriousViolations(page)
 })
-test('supports skip navigation, reduced motion, 200% text, and tap targets', async ({ page }) => {
+test('supports skip navigation, reduced motion, 200% text, and tap targets', async ({
+  page,
+}) => {
   await createAndUnlock(page)
   expect(await undersizedTargets(page, 'button, a[href]', 24)).toEqual([])
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  const duration = await page.getByRole('button', { name: 'Lock wallet' }).evaluate((element) => getComputedStyle(element).transitionDuration)
-  const milliseconds = duration.endsWith('ms') ? Number.parseFloat(duration) : Number.parseFloat(duration) * 1000
+  const duration = await page
+    .getByRole('button', { name: 'Lock wallet' })
+    .evaluate((element) => getComputedStyle(element).transitionDuration)
+  const milliseconds = duration.endsWith('ms')
+    ? Number.parseFloat(duration)
+    : Number.parseFloat(duration) * 1000
   expect(milliseconds).toBeLessThanOrEqual(1)
   await page.evaluate(() => {
     document.body.tabIndex = -1
@@ -164,6 +213,8 @@ test('supports skip navigation, reduced motion, 200% text, and tap targets', asy
   await page.keyboard.press('Enter')
   await expect(page.locator('#main-content')).toBeFocused()
   await page.setViewportSize({ width: 640, height: 900 })
-  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%'
+  })
   await expectFitsWidth(page)
 })

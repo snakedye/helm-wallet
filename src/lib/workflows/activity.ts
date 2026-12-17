@@ -1,18 +1,36 @@
 import { CodedError } from '../CodedError'
 import { MAX_U64 } from '../helm/hex'
 import { isNodeUnavailable, isRateLimited } from '../helm/errors'
-import { canonicalNetworkId, resolveBoundProfileForNetwork } from '../helm/profile'
+import {
+  canonicalNetworkId,
+  resolveBoundProfileForNetwork,
+} from '../helm/profile'
 import type { RevisedNodeInfo } from '../helm/schemas'
-import type { BoundNodeProfile, Hex32, NodeProfile, TransactionStatus } from '../helm/types'
-import { isTrackableConfirmationStatus, type TrackedActivityRecord } from '../storage/activity'
-import type { ActivityRecord, ActivityRepository, ActivityStatus } from '../storage/db'
+import type {
+  BoundNodeProfile,
+  Hex32,
+  NodeProfile,
+  TransactionStatus,
+} from '../helm/types'
+import {
+  isTrackableConfirmationStatus,
+  type TrackedActivityRecord,
+} from '../storage/activity'
+import type {
+  ActivityRecord,
+  ActivityRepository,
+  ActivityStatus,
+} from '../storage/db'
 import { readBoundNodeInfo, WalletWorkflowError } from './wallet'
 export const CONFIRMATION_POLL_FAST_MS = 10_000
 export const CONFIRMATION_POLL_SLOW_MS = 60_000
 export const CONFIRMATION_FAST_WINDOW_MS = 5 * 60_000
 export interface ConfirmationClient {
   getInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
-  getTransactionStatus(hash: Hex32, options?: { signal?: AbortSignal }): Promise<TransactionStatus>
+  getTransactionStatus(
+    hash: Hex32,
+    options?: { signal?: AbortSignal },
+  ): Promise<TransactionStatus>
 }
 export type ActivityWorkflowErrorCode = 'CONFIRMATION_LOOKUP_FAILED'
 /** A typed, UI-safe confirmation lookup failure. */
@@ -22,44 +40,70 @@ export class ActivityWorkflowError extends CodedError<ActivityWorkflowErrorCode>
 export interface RefreshConfirmationsOptions {
   activity: ActivityRepository
   client: ConfirmationClient
-  resolveClient?: (record: ActivityRecord) => ConfirmationClient | null | undefined
+  resolveClient?: (
+    record: ActivityRecord,
+  ) => ConfirmationClient | null | undefined
   /** Saved profiles verify record network scope before polling. */
   profiles: readonly NodeProfile[]
-  now?: () => number; signal?: AbortSignal
+  now?: () => number
+  signal?: AbortSignal
   /** When present, only these records issue status reads. */
   dueRecordIds?: ReadonlySet<string>
   onUpdate?: (update: ConfirmationUpdate) => void
 }
 export interface RefreshConfirmationsResult {
-  updates: ConfirmationUpdate[]; retryAfterMs: number | null
+  updates: ConfirmationUpdate[]
+  retryAfterMs: number | null
 }
 export interface ConfirmationUpdate {
-  id: string; previousStatus: ActivityStatus; status: ActivityStatus
-  previousConfirmations: string; confirmations: string
-  changed: boolean; decreased: boolean; chainReorgWarning: boolean
-  record: ActivityRecord; error?: ActivityWorkflowError
+  id: string
+  previousStatus: ActivityStatus
+  status: ActivityStatus
+  previousConfirmations: string
+  confirmations: string
+  changed: boolean
+  decreased: boolean
+  chainReorgWarning: boolean
+  record: ActivityRecord
+  error?: ActivityWorkflowError
 }
 const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/
 /** True only for revised trackable records with a canonical network ID. */
 export function isRevisedTrackableActivity(
   record: Pick<ActivityRecord, 'status' | 'networkId'>,
 ): boolean {
-  return isTrackableConfirmationStatus(record.status) &&
+  return (
+    isTrackableConfirmationStatus(record.status) &&
     canonicalNetworkId(record.networkId) !== undefined
+  )
 }
 /** Missing, deleted, unbound, or rebound profiles never match. */
 export function resolveConfirmationProfile(
-  record: ActivityRecord, profiles: readonly NodeProfile[],
+  record: ActivityRecord,
+  profiles: readonly NodeProfile[],
 ): BoundNodeProfile | undefined {
-  return resolveBoundProfileForNetwork(record.nodeProfileId, record.networkId, profiles)
+  return resolveBoundProfileForNetwork(
+    record.nodeProfileId,
+    record.networkId,
+    profiles,
+  )
 }
-const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted === true
-const invalidCount = () => new ActivityWorkflowError(
-  'The node returned an invalid confirmation count.', 'CONFIRMATION_LOOKUP_FAILED')
+const isAborted = (signal: AbortSignal | undefined): boolean =>
+  signal?.aborted === true
+const invalidCount = () =>
+  new ActivityWorkflowError(
+    'The node returned an invalid confirmation count.',
+    'CONFIRMATION_LOOKUP_FAILED',
+  )
 function normalizeCount(value: unknown): bigint {
-  const parsed = typeof value === 'bigint' ? value
-    : typeof value === 'string' && DECIMAL_U64.test(value) ? BigInt(value) : undefined
-  if (parsed === undefined || parsed < 0n || parsed > MAX_U64) throw invalidCount()
+  const parsed =
+    typeof value === 'bigint'
+      ? value
+      : typeof value === 'string' && DECIMAL_U64.test(value)
+        ? BigInt(value)
+        : undefined
+  if (parsed === undefined || parsed < 0n || parsed > MAX_U64)
+    throw invalidCount()
   return parsed
 }
 function storedCount(value: string): bigint {
@@ -82,87 +126,159 @@ export async function refreshConfirmations(
   }
   const noteFailure = (error: unknown): void => {
     if (isRateLimited(error)) noteRetryHint(error)
-    else if (isNodeUnavailable(error)) retryAfterMs = retryAfterMs ?? CONFIRMATION_POLL_SLOW_MS
+    else if (isNodeUnavailable(error))
+      retryAfterMs = retryAfterMs ?? CONFIRMATION_POLL_SLOW_MS
   }
   // One fresh `/info` binding check per profile per cycle, reused for due records.
   const profileChecks = new Map<string, Promise<WalletWorkflowError | null>>()
   const checkProfile = (
-    profile: BoundNodeProfile, client: ConfirmationClient,
+    profile: BoundNodeProfile,
+    client: ConfirmationClient,
   ): Promise<WalletWorkflowError | null> => {
     const key = `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
     const existing = profileChecks.get(key)
     if (existing !== undefined) return existing
     const pending = readBoundNodeInfo(client, profile, {
-      ...(options.signal === undefined ? {} : { signal: options.signal }), allowSyncing: true,
-    }).then(() => null, (error: unknown) => error instanceof WalletWorkflowError ? error
-      : new WalletWorkflowError('The node profile could not be checked.', 'NODE_INCOMPATIBLE', { cause: error }))
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      allowSyncing: true,
+    }).then(
+      () => null,
+      (error: unknown) =>
+        error instanceof WalletWorkflowError
+          ? error
+          : new WalletWorkflowError(
+              'The node profile could not be checked.',
+              'NODE_INCOMPATIBLE',
+              { cause: error },
+            ),
+    )
     profileChecks.set(key, pending)
     return pending
   }
   for (const initialRecord of records) {
     if (!isRevisedTrackableActivity(initialRecord)) continue
-    if (resolveConfirmationProfile(initialRecord, options.profiles) === undefined) continue
-    if (options.dueRecordIds !== undefined && !options.dueRecordIds.has(initialRecord.id)) continue
+    if (
+      resolveConfirmationProfile(initialRecord, options.profiles) === undefined
+    )
+      continue
+    if (
+      options.dueRecordIds !== undefined &&
+      !options.dueRecordIds.has(initialRecord.id)
+    )
+      continue
     if (isAborted(options.signal)) break
     const record = await options.activity.get(initialRecord.id)
     if (record === undefined || !isRevisedTrackableActivity(record)) continue
     const profile = resolveConfirmationProfile(record, options.profiles)
     if (profile === undefined) continue
-    const client = options.resolveClient === undefined
-      ? options.client : options.resolveClient(record)
+    const client =
+      options.resolveClient === undefined
+        ? options.client
+        : options.resolveClient(record)
     if (client === null || client === undefined) continue
     const previousConfirmations = record.confirmations
-    const base = { id: record.id, previousStatus: record.status, previousConfirmations }
+    const base = {
+      id: record.id,
+      previousStatus: record.status,
+      previousConfirmations,
+    }
     const failedLookup = (cause: unknown): void => {
       updates.push({
-        ...base, status: record.status, confirmations: previousConfirmations,
-        changed: false, decreased: false, chainReorgWarning: false, record,
-        error: cause instanceof ActivityWorkflowError ? cause : new ActivityWorkflowError(
-          'The confirmation count could not be refreshed.', 'CONFIRMATION_LOOKUP_FAILED', { cause }),
+        ...base,
+        status: record.status,
+        confirmations: previousConfirmations,
+        changed: false,
+        decreased: false,
+        chainReorgWarning: false,
+        record,
+        error:
+          cause instanceof ActivityWorkflowError
+            ? cause
+            : new ActivityWorkflowError(
+                'The confirmation count could not be refreshed.',
+                'CONFIRMATION_LOOKUP_FAILED',
+                { cause },
+              ),
       })
     }
     const probeError = await checkProfile(profile, client)
     if (isAborted(options.signal)) break
     if (probeError !== null) {
-      noteFailure(probeError.cause); failedLookup(probeError); continue
+      noteFailure(probeError.cause)
+      failedLookup(probeError)
+      continue
     }
     let response: TransactionStatus
     try {
-      response = options.signal === undefined
-        ? await client.getTransactionStatus(record.transactionHash)
-        : await client.getTransactionStatus(record.transactionHash, { signal: options.signal })
+      response =
+        options.signal === undefined
+          ? await client.getTransactionStatus(record.transactionHash)
+          : await client.getTransactionStatus(record.transactionHash, {
+              signal: options.signal,
+            })
     } catch (error) {
       if (isAborted(options.signal)) break
-      noteFailure(error); failedLookup(error); continue
+      noteFailure(error)
+      failedLookup(error)
+      continue
     }
     if (isAborted(options.signal)) break
     let count: bigint
-    try { count = normalizeCount(response.confirmations) } catch (error) {
-      failedLookup(error); continue
+    try {
+      count = normalizeCount(response.confirmations)
+    } catch (error) {
+      failedLookup(error)
+      continue
     }
     const previousCount = storedCount(previousConfirmations)
     let confirmations = count.toString()
     let status = record.status
     switch (response.status) {
-      case 'confirmed': status = 'confirmed'; break
-      case 'pending': status = 'submitted'; confirmations = '0'; break
-      case 'orphaned': status = 'orphaned'; confirmations = '0'; break
-      case 'unknown': confirmations = previousConfirmations; break
+      case 'confirmed':
+        status = 'confirmed'
+        break
+      case 'pending':
+        status = 'submitted'
+        confirmations = '0'
+        break
+      case 'orphaned':
+        status = 'orphaned'
+        confirmations = '0'
+        break
+      case 'unknown':
+        confirmations = previousConfirmations
+        break
     }
-    const decreased = response.status === 'confirmed' && previousCount > BigInt(confirmations)
-    const changed = status !== record.status || confirmations !== previousConfirmations
+    const decreased =
+      response.status === 'confirmed' && previousCount > BigInt(confirmations)
+    const changed =
+      status !== record.status || confirmations !== previousConfirmations
     let nextRecord: TrackedActivityRecord = record
     if (changed) {
       if (isAborted(options.signal)) break
-      nextRecord = { ...record, status, confirmations, updatedAt: new Date(now()).toISOString() }
-      const committed = await options.activity.compareAndPutWithBalanceInvalidation(
-        record, nextRecord, { reason: 'confirmation', now })
+      nextRecord = {
+        ...record,
+        status,
+        confirmations,
+        updatedAt: new Date(now()).toISOString(),
+      }
+      const committed =
+        await options.activity.compareAndPutWithBalanceInvalidation(
+          record,
+          nextRecord,
+          { reason: 'confirmation', now },
+        )
       if (!committed) continue
     }
     const update: ConfirmationUpdate = {
-      ...base, status, confirmations, changed, decreased,
+      ...base,
+      status,
+      confirmations,
+      changed,
+      decreased,
       chainReorgWarning:
-        decreased || (response.status === 'orphaned' && record.status === 'confirmed'),
+        decreased ||
+        (response.status === 'orphaned' && record.status === 'confirmed'),
       record: nextRecord,
     }
     updates.push(update)
@@ -171,14 +287,18 @@ export async function refreshConfirmations(
   return { updates, retryAfterMs }
 }
 export function confirmationPollDelay(
-  record: Pick<ActivityRecord, 'createdAt'>, now: number = Date.now(),
+  record: Pick<ActivityRecord, 'createdAt'>,
+  now: number = Date.now(),
 ): number {
   const createdAt = Date.parse(record.createdAt)
   const age = Number.isFinite(createdAt) ? Math.max(0, now - createdAt) : 0
-  return age >= CONFIRMATION_FAST_WINDOW_MS ? CONFIRMATION_POLL_SLOW_MS : CONFIRMATION_POLL_FAST_MS
+  return age >= CONFIRMATION_FAST_WINDOW_MS
+    ? CONFIRMATION_POLL_SLOW_MS
+    : CONFIRMATION_POLL_FAST_MS
 }
 export function nextConfirmationPollDelay(
-  records: readonly ActivityRecord[], now: number = Date.now(),
+  records: readonly ActivityRecord[],
+  now: number = Date.now(),
 ): number | null {
   let shortest: number | null = null
   for (const record of records) {
@@ -190,17 +310,27 @@ export function nextConfirmationPollDelay(
 }
 /** Tier age basis is `updatedAt` only; a confirmation change restarts fast. */
 export type PollRecord = Pick<ActivityRecord, 'status' | 'updatedAt'>
-export const CONFIRMATION_SLOW_STEPS_MS = [60_000, 180_000, 600_000, 900_000] as const
+export const CONFIRMATION_SLOW_STEPS_MS = [
+  60_000, 180_000, 600_000, 900_000,
+] as const
 const MINUTE = 60_000
 /** In-flight statuses stay fast at any age; confirmed only inside 5 minutes. */
-export function isFastTier(record: PollRecord, now: number = Date.now()): boolean {
-  if (record.status !== 'confirmed') return isTrackableConfirmationStatus(record.status)
+export function isFastTier(
+  record: PollRecord,
+  now: number = Date.now(),
+): boolean {
+  if (record.status !== 'confirmed')
+    return isTrackableConfirmationStatus(record.status)
   const updatedAt = Date.parse(record.updatedAt)
-  return Number.isFinite(updatedAt) && Math.max(0, now - updatedAt) < CONFIRMATION_FAST_WINDOW_MS
+  return (
+    Number.isFinite(updatedAt) &&
+    Math.max(0, now - updatedAt) < CONFIRMATION_FAST_WINDOW_MS
+  )
 }
 /** Half-open slow buckets: <5m fast, 5-30m 60s, 30-120m 180s, 120-240m 600s, else 900s. */
 export function confirmationPollDelayFor(
-  record: PollRecord, now: number = Date.now(),
+  record: PollRecord,
+  now: number = Date.now(),
 ): number {
   if (isFastTier(record, now)) return CONFIRMATION_POLL_FAST_MS
   const updatedAt = Date.parse(record.updatedAt)
@@ -212,7 +342,10 @@ export function confirmationPollDelayFor(
   return CONFIRMATION_SLOW_STEPS_MS[3]
 }
 export interface ConfirmationScheduleEntry {
-  recordId: string; tier: 'fast' | 'slow'; delayMs: number; ageSource: 'updatedAt'
+  recordId: string
+  tier: 'fast' | 'slow'
+  delayMs: number
+  ageSource: 'updatedAt'
   dueAt: number
 }
 export function confirmationSchedule(
@@ -226,14 +359,18 @@ export function confirmationSchedule(
     const delayMs = confirmationPollDelayFor(record, now)
     const checkedAt = lastChecked.get(record.id)
     schedule.push({
-      recordId: record.id, tier: delayMs === CONFIRMATION_POLL_FAST_MS ? 'fast' : 'slow',
-      delayMs, ageSource: 'updatedAt', dueAt: checkedAt === undefined ? now : checkedAt + delayMs,
+      recordId: record.id,
+      tier: delayMs === CONFIRMATION_POLL_FAST_MS ? 'fast' : 'slow',
+      delayMs,
+      ageSource: 'updatedAt',
+      dueAt: checkedAt === undefined ? now : checkedAt + delayMs,
     })
   }
   return schedule
 }
 export function dueRecordIds(
-  schedule: readonly ConfirmationScheduleEntry[], now: number = Date.now(),
+  schedule: readonly ConfirmationScheduleEntry[],
+  now: number = Date.now(),
 ): Set<string> {
   const due = new Set<string>()
   for (const entry of schedule) if (entry.dueAt <= now) due.add(entry.recordId)
@@ -248,17 +385,26 @@ export function nextConfirmationDueAt(
   }
   return earliest
 }
-export interface PollTimer { cancel(): void }
-export interface PollScheduler { setTimeout(callback: () => void, delayMs: number): PollTimer }
+export interface PollTimer {
+  cancel(): void
+}
+export interface PollScheduler {
+  setTimeout(callback: () => void, delayMs: number): PollTimer
+}
 export interface VisibilityAdapter {
-  isVisible(): boolean; subscribe(listener: () => void): () => void
+  isVisible(): boolean
+  subscribe(listener: () => void): () => void
 }
 export interface ActivityPollerOptions {
   activity: ActivityRepository
   client: ConfirmationClient
-  resolveClient?: (record: ActivityRecord) => ConfirmationClient | null | undefined
+  resolveClient?: (
+    record: ActivityRecord,
+  ) => ConfirmationClient | null | undefined
   profiles: readonly NodeProfile[]
-  now?: () => number; scheduler?: PollScheduler; visibility?: VisibilityAdapter
+  now?: () => number
+  scheduler?: PollScheduler
+  visibility?: VisibilityAdapter
   isLocked?: () => boolean
   onUpdate?: (update: ConfirmationUpdate) => void
   onError?: (error: unknown) => void
@@ -267,7 +413,11 @@ function defaultScheduler(): PollScheduler {
   return {
     setTimeout(callback, delayMs) {
       const handle = setTimeout(callback, delayMs)
-      return { cancel() { clearTimeout(handle) } }
+      return {
+        cancel() {
+          clearTimeout(handle)
+        },
+      }
     },
   }
 }
@@ -295,7 +445,9 @@ function spreadFraction(id: string): number {
 /** Polls only while visible; hidden or closed tabs schedule no background work. */
 export class ActivityPoller {
   private readonly options: ActivityPollerOptions & {
-    now: () => number; scheduler: PollScheduler; visibility: VisibilityAdapter
+    now: () => number
+    scheduler: PollScheduler
+    visibility: VisibilityAdapter
   }
   private timer: PollTimer | null = null
   private unsubscribe: (() => void) | null = null
@@ -305,20 +457,34 @@ export class ActivityPoller {
   /** Last read time per record, driving its own due time. */
   private readonly lastChecked = new Map<string, number>()
   constructor(options: ActivityPollerOptions) {
-    this.options = { ...options, now: options.now ?? Date.now,
-      scheduler: options.scheduler ?? defaultScheduler(), visibility: options.visibility ?? defaultVisibility() }
+    this.options = {
+      ...options,
+      now: options.now ?? Date.now,
+      scheduler: options.scheduler ?? defaultScheduler(),
+      visibility: options.visibility ?? defaultVisibility(),
+    }
   }
-  private pollableRecords(records: readonly ActivityRecord[]): ActivityRecord[] {
-    return records.filter((record) =>
-      isRevisedTrackableActivity(record) &&
-      resolveConfirmationProfile(record, this.options.profiles) !== undefined)
+  private pollableRecords(
+    records: readonly ActivityRecord[],
+  ): ActivityRecord[] {
+    return records.filter(
+      (record) =>
+        isRevisedTrackableActivity(record) &&
+        resolveConfirmationProfile(record, this.options.profiles) !== undefined,
+    )
   }
   /** True only when visible and the vault is not locked. */
   private canPoll(): boolean {
-    return this.options.visibility.isVisible() && this.options.isLocked?.() !== true
+    return (
+      this.options.visibility.isVisible() && this.options.isLocked?.() !== true
+    )
   }
-  resetSchedule(): void { this.lastChecked.clear() }
-  get isRunning(): boolean { return this.running }
+  resetSchedule(): void {
+    this.lastChecked.clear()
+  }
+  get isRunning(): boolean {
+    return this.running
+  }
   start(): void {
     if (this.running) return
     this.running = true
@@ -326,15 +492,20 @@ export class ActivityPoller {
     this.handleVisibility()
   }
   stop(): void {
-    this.running = false; this.cancelTimer()
-    this.inFlight?.abort(); this.inFlight = null
-    this.unsubscribe?.(); this.unsubscribe = null
+    this.running = false
+    this.cancelTimer()
+    this.inFlight?.abort()
+    this.inFlight = null
+    this.unsubscribe?.()
+    this.unsubscribe = null
   }
   /** Prompt poll after submission, staying on the fast tier so pending cannot overwrite unknown. */
   wake(): void {
     if (this.running && this.canPoll()) this.schedule(CONFIRMATION_POLL_FAST_MS)
   }
-  async pollOnce(options: { force?: boolean } = {}): Promise<RefreshConfirmationsResult> {
+  async pollOnce(
+    options: { force?: boolean } = {},
+  ): Promise<RefreshConfirmationsResult> {
     if (!this.canPoll()) return { updates: [], retryAfterMs: null }
     const controller = new AbortController()
     this.inFlight?.abort()
@@ -348,27 +519,45 @@ export class ActivityPoller {
         for (const record of records) {
           if (this.lastChecked.has(record.id)) continue
           const delay = confirmationPollDelayFor(record, now)
-          const offset = delay === CONFIRMATION_POLL_FAST_MS
-            ? delay : Math.floor(delay * spreadFraction(record.id))
+          const offset =
+            delay === CONFIRMATION_POLL_FAST_MS
+              ? delay
+              : Math.floor(delay * spreadFraction(record.id))
           this.lastChecked.set(record.id, now - offset)
         }
       }
       const schedule = confirmationSchedule(records, this.lastChecked, now)
-      const due = options.force === true
-        ? records.map((record) => record.id) : [...dueRecordIds(schedule, now)]
-      const scheduleById = new Map(schedule.map((entry) => [entry.recordId, entry]))
+      const due =
+        options.force === true
+          ? records.map((record) => record.id)
+          : [...dueRecordIds(schedule, now)]
+      const scheduleById = new Map(
+        schedule.map((entry) => [entry.recordId, entry]),
+      )
       // Fast first, then oldest due; cap the batch so a slow node cannot pin one sweep.
-      const dueIds = new Set(due.map((id) => scheduleById.get(id)!)
-        .sort((left, right) => left.tier !== right.tier
-          ? left.tier === 'fast' ? -1 : 1 : left.dueAt - right.dueAt)
-        .slice(0, MAX_READS_PER_TICK)
-        .map((entry) => entry.recordId))
+      const dueIds = new Set(
+        due
+          .map((id) => scheduleById.get(id)!)
+          .sort((left, right) =>
+            left.tier !== right.tier
+              ? left.tier === 'fast'
+                ? -1
+                : 1
+              : left.dueAt - right.dueAt,
+          )
+          .slice(0, MAX_READS_PER_TICK)
+          .map((entry) => entry.recordId),
+      )
       // Remember every attempted read so a failing read still backs off.
       for (const id of dueIds) this.lastChecked.set(id, now)
       return await refreshConfirmations({
-        activity: this.options.activity, client: this.options.client,
-        resolveClient: this.options.resolveClient, profiles: this.options.profiles,
-        now: this.options.now, signal: controller.signal, dueRecordIds: dueIds,
+        activity: this.options.activity,
+        client: this.options.client,
+        resolveClient: this.options.resolveClient,
+        profiles: this.options.profiles,
+        now: this.options.now,
+        signal: controller.signal,
+        dueRecordIds: dueIds,
         onUpdate: this.options.onUpdate,
       })
     } finally {
@@ -378,7 +567,9 @@ export class ActivityPoller {
   private readonly handleVisibility = (): void => {
     if (!this.running) return
     if (!this.canPoll()) {
-      this.cancelTimer(); this.inFlight?.abort(); this.inFlight = null
+      this.cancelTimer()
+      this.inFlight?.abort()
+      this.inFlight = null
       return
     }
     this.schedule(CONFIRMATION_POLL_FAST_MS)
@@ -386,9 +577,13 @@ export class ActivityPoller {
   private schedule(delayMs: number): void {
     this.cancelTimer()
     if (!this.running || !this.canPoll()) return
-    this.timer = this.options.scheduler.setTimeout(() => {
-      this.timer = null; void this.tick()
-    }, Math.max(0, delayMs))
+    this.timer = this.options.scheduler.setTimeout(
+      () => {
+        this.timer = null
+        void this.tick()
+      },
+      Math.max(0, delayMs),
+    )
   }
   private async tick(): Promise<void> {
     if (!this.running || !this.canPoll() || this.ticking) return
@@ -398,19 +593,28 @@ export class ActivityPoller {
       if (!this.running || !this.canPoll()) return
       const records = this.pollableRecords(await this.options.activity.list())
       // Wake at the earliest actually-due record so one fast payment cannot pin history.
-      const schedule = confirmationSchedule(records, this.lastChecked, this.options.now())
+      const schedule = confirmationSchedule(
+        records,
+        this.lastChecked,
+        this.options.now(),
+      )
       const earliest = nextConfirmationDueAt(schedule)
-      const next = result.retryAfterMs ??
+      const next =
+        result.retryAfterMs ??
         (earliest === null ? null : Math.max(0, earliest - this.options.now()))
       this.schedule(next ?? CONFIRMATION_POLL_SLOW_MS)
     } catch (error) {
       this.options.onError?.(error)
-      if (this.running && this.canPoll()) this.schedule(CONFIRMATION_POLL_SLOW_MS)
+      if (this.running && this.canPoll())
+        this.schedule(CONFIRMATION_POLL_SLOW_MS)
     } finally {
       this.ticking = false
     }
   }
   private cancelTimer(): void {
-    if (this.timer !== null) { this.timer.cancel(); this.timer = null }
+    if (this.timer !== null) {
+      this.timer.cancel()
+      this.timer = null
+    }
   }
 }

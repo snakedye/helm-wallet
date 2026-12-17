@@ -2,15 +2,26 @@ import { describe, expect, it } from 'vitest'
 
 import type { NodeProfile } from '../../src/lib/helm/types'
 import { NODE_PROFILE } from './fixtures'
-import { OTHER_NETWORK_ID, POLLER_INFO, POLLER_START as START, confirmedTxStatus,
-  countingPollerClient, createActivityPoller as makePoller, makeActivityRepository,
-  pollerRecord, reboundProfile,
+import {
+  OTHER_NETWORK_ID,
+  POLLER_INFO,
+  POLLER_START as START,
+  confirmedTxStatus,
+  countingPollerClient,
+  createActivityPoller as makePoller,
+  makeActivityRepository,
+  pollerRecord,
+  reboundProfile,
 } from '../fixtures/workflowScenarios'
 
 describe('ActivityPoller due scheduling', () => {
   it('reads the fast record promptly and spreads settled history', async () => {
-    const records = [pollerRecord('fast-one', 'submitted', 0),
-      ...Array.from({ length: 20 }, (_, index) => pollerRecord(`old-${index}`, 'confirmed', 10_080))]
+    const records = [
+      pollerRecord('fast-one', 'submitted', 0),
+      ...Array.from({ length: 20 }, (_, index) =>
+        pollerRecord(`old-${index}`, 'confirmed', 10_080),
+      ),
+    ]
     const { hashes, client } = countingPollerClient()
     let clock = START
     const poller = makePoller(records, { client, now: () => clock })
@@ -50,7 +61,10 @@ describe('ActivityPoller due scheduling', () => {
   it('does not poll at all when the vault is locked', async () => {
     const { hashes, client } = countingPollerClient()
     let locked = true
-    const poller = makePoller([pollerRecord('a', 'submitted', 0)], { client, isLocked: () => locked })
+    const poller = makePoller([pollerRecord('a', 'submitted', 0)], {
+      client,
+      isLocked: () => locked,
+    })
     await poller.pollOnce()
     expect(hashes).toHaveLength(0)
     locked = false
@@ -60,36 +74,60 @@ describe('ActivityPoller due scheduling', () => {
   it('does not poll while the document is hidden', async () => {
     const { hashes, client } = countingPollerClient()
     const poller = makePoller([pollerRecord('a', 'submitted', 0)], {
-      client, visibility: { isVisible: () => false, subscribe: () => () => undefined },
+      client,
+      visibility: { isVisible: () => false, subscribe: () => () => undefined },
     })
     await poller.pollOnce()
     expect(hashes).toHaveLength(0)
   })
   it('never reads legacy, missing, unbound, or rebound profile records', async () => {
     const matchingProfile: NodeProfile = {
-      ...NODE_PROFILE, id: 'profile-matching', baseUrl: 'http://127.0.0.1:5555',
+      ...NODE_PROFILE,
+      id: 'profile-matching',
+      baseUrl: 'http://127.0.0.1:5555',
     }
     const unboundProfile: NodeProfile = {
-      ...NODE_PROFILE, id: 'profile-unbound', network: undefined,
+      ...NODE_PROFILE,
+      id: 'profile-unbound',
+      network: undefined,
     }
-    const rebound: NodeProfile = reboundProfile(NODE_PROFILE, OTHER_NETWORK_ID, {
-      id: 'profile-rebound',
-    })
+    const rebound: NodeProfile = reboundProfile(
+      NODE_PROFILE,
+      OTHER_NETWORK_ID,
+      {
+        id: 'profile-rebound',
+      },
+    )
     const profiles = [matchingProfile, unboundProfile, rebound]
     const records = [
       pollerRecord('legacy', 'submitted', 0, {
-        nodeProfileId: matchingProfile.id, networkId: undefined, transactionHash: 'aa'.repeat(32),
+        nodeProfileId: matchingProfile.id,
+        networkId: undefined,
+        transactionHash: 'aa'.repeat(32),
       }),
-      pollerRecord('missing', 'submitted', 0, { nodeProfileId: 'profile-missing', transactionHash: 'bb'.repeat(32) }),
-      pollerRecord('unbound', 'submitted', 0, { nodeProfileId: unboundProfile.id, transactionHash: 'cc'.repeat(32) }),
-      pollerRecord('rebound', 'submitted', 0, { nodeProfileId: rebound.id, transactionHash: 'dd'.repeat(32) }),
-      pollerRecord('matching', 'submitted', 0, { nodeProfileId: matchingProfile.id, transactionHash: 'ee'.repeat(32) }),
+      pollerRecord('missing', 'submitted', 0, {
+        nodeProfileId: 'profile-missing',
+        transactionHash: 'bb'.repeat(32),
+      }),
+      pollerRecord('unbound', 'submitted', 0, {
+        nodeProfileId: unboundProfile.id,
+        transactionHash: 'cc'.repeat(32),
+      }),
+      pollerRecord('rebound', 'submitted', 0, {
+        nodeProfileId: rebound.id,
+        transactionHash: 'dd'.repeat(32),
+      }),
+      pollerRecord('matching', 'submitted', 0, {
+        nodeProfileId: matchingProfile.id,
+        transactionHash: 'ee'.repeat(32),
+      }),
     ]
     const { hashes, client } = countingPollerClient()
     const poller = makePoller(records, {
       client,
       profiles,
-      resolveClient: (record) => record.nodeProfileId === matchingProfile.id ? client : null,
+      resolveClient: (record) =>
+        record.nodeProfileId === matchingProfile.id ? client : null,
     })
     await poller.pollOnce()
     expect(hashes).toEqual(['ee'.repeat(32)])
@@ -103,7 +141,9 @@ describe('ActivityPoller due scheduling', () => {
       client: {
         getInfo: async () => POLLER_INFO,
         getTransactionStatus: async () => ({
-          ...confirmedTxStatus(), status: 'orphaned', confirmations: 0n,
+          ...confirmedTxStatus(),
+          status: 'orphaned',
+          confirmations: 0n,
         }),
       },
       now: () => clock,
@@ -121,7 +161,8 @@ describe('ActivityPoller due scheduling', () => {
     const { hashes, client } = countingPollerClient()
     let clock = START
     const poller = makePoller([pollerRecord('slow', 'confirmed', 10_080)], {
-      client, now: () => clock,
+      client,
+      now: () => clock,
     })
     await poller.pollOnce()
     hashes.length = 0
@@ -137,7 +178,9 @@ describe('ActivityPoller due scheduling', () => {
     // A node or profile switch invalidates every cached read, so the next tick
     // must be willing to read again rather than waiting out the old delay.
     const { hashes, client } = countingPollerClient()
-    const poller = makePoller([pollerRecord('fast', 'submitted', 0)], { client })
+    const poller = makePoller([pollerRecord('fast', 'submitted', 0)], {
+      client,
+    })
     await poller.pollOnce()
     expect(hashes).toHaveLength(1)
     hashes.length = 0

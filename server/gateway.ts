@@ -33,15 +33,27 @@ interface RouteDefinition {
 // Only exact, canonical paths from this allowlist can be forwarded.
 const ROUTES: readonly RouteDefinition[] = [
   { method: 'GET', pattern: /^\/api\/helm\/info$/u },
-  { method: 'GET', pattern: /^\/api\/helm\/addresses\/[0-9a-f]{64}\/utxos$/u, query: 'utxos' },
-  { method: 'GET', pattern: /^\/api\/helm\/transactions\/[0-9a-f]{64}\/status$/u },
-  { method: 'GET', pattern: /^\/api\/helm\/transactions\/[0-9a-f]{64}\/settlement$/u },
+  {
+    method: 'GET',
+    pattern: /^\/api\/helm\/addresses\/[0-9a-f]{64}\/utxos$/u,
+    query: 'utxos',
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/helm\/transactions\/[0-9a-f]{64}\/status$/u,
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/helm\/transactions\/[0-9a-f]{64}\/settlement$/u,
+  },
   { method: 'GET', pattern: /^\/api\/helm\/fees$/u, query: 'fees' },
   { method: 'POST', pattern: /^\/api\/helm\/transactions$/u },
   { method: 'GET', pattern: /^\/api\/helm\/mempool$/u },
 ]
 export function isGatewayPath(pathname: string): boolean {
-  return pathname === GATEWAY_PREFIX || pathname.startsWith(`${GATEWAY_PREFIX}/`)
+  return (
+    pathname === GATEWAY_PREFIX || pathname.startsWith(`${GATEWAY_PREFIX}/`)
+  )
 }
 
 const LIMIT_PATTERN = /^(?:[1-9][0-9]{0,2}|1000)$/u
@@ -49,22 +61,78 @@ const UNSIGNED_DECIMAL_PATTERN = /^(0|[1-9][0-9]*)$/u
 const MAX_U64 = 18446744073709551615n
 
 const ERROR_SPECS = {
-  invalidQuery: ['INVALID_QUERY', 400, 'The Helm gateway query parameters are invalid.'],
-  crossOrigin: ['CROSS_ORIGIN_REQUEST', 403, 'Cross-origin requests are not allowed.'],
-  missingNodeUrl: ['MISSING_NODE_URL', 400, 'The X-Helm-Node-URL header is required.'],
-  invalidNodeUrl: ['INVALID_NODE_URL', 400, 'The X-Helm-Node-URL header is invalid.'],
-  unsupportedMediaType: ['UNSUPPORTED_MEDIA_TYPE', 415, 'POST requests must use the application/json content type.'],
-  requestTooLarge: ['REQUEST_TOO_LARGE', 413, 'The request body exceeds the 1 MiB limit.'],
-  invalidRequest: ['INVALID_REQUEST', 400, 'The request body could not be read.'],
+  invalidQuery: [
+    'INVALID_QUERY',
+    400,
+    'The Helm gateway query parameters are invalid.',
+  ],
+  crossOrigin: [
+    'CROSS_ORIGIN_REQUEST',
+    403,
+    'Cross-origin requests are not allowed.',
+  ],
+  missingNodeUrl: [
+    'MISSING_NODE_URL',
+    400,
+    'The X-Helm-Node-URL header is required.',
+  ],
+  invalidNodeUrl: [
+    'INVALID_NODE_URL',
+    400,
+    'The X-Helm-Node-URL header is invalid.',
+  ],
+  unsupportedMediaType: [
+    'UNSUPPORTED_MEDIA_TYPE',
+    415,
+    'POST requests must use the application/json content type.',
+  ],
+  requestTooLarge: [
+    'REQUEST_TOO_LARGE',
+    413,
+    'The request body exceeds the 1 MiB limit.',
+  ],
+  invalidRequest: [
+    'INVALID_REQUEST',
+    400,
+    'The request body could not be read.',
+  ],
   invalidJson: ['INVALID_JSON', 400, 'The request body must be valid JSON.'],
-  upstreamTooLarge: ['UPSTREAM_TOO_LARGE', 502, 'The Helm node response exceeds the 10 MiB limit.'],
-  timeout: ['UPSTREAM_TIMEOUT', 504, 'The Helm node did not respond within 10 seconds.'],
-  unreachable: ['UPSTREAM_UNREACHABLE', 502, 'The Helm node could not be reached.'],
-  redirect: ['UPSTREAM_REDIRECT', 502, 'The Helm node attempted a redirect, which is not allowed.'],
-  upstreamError: ['UPSTREAM_ERROR', 502, 'The Helm node response could not be read.'],
+  upstreamTooLarge: [
+    'UPSTREAM_TOO_LARGE',
+    502,
+    'The Helm node response exceeds the 10 MiB limit.',
+  ],
+  timeout: [
+    'UPSTREAM_TIMEOUT',
+    504,
+    'The Helm node did not respond within 10 seconds.',
+  ],
+  unreachable: [
+    'UPSTREAM_UNREACHABLE',
+    502,
+    'The Helm node could not be reached.',
+  ],
+  redirect: [
+    'UPSTREAM_REDIRECT',
+    502,
+    'The Helm node attempted a redirect, which is not allowed.',
+  ],
+  upstreamError: [
+    'UPSTREAM_ERROR',
+    502,
+    'The Helm node response could not be read.',
+  ],
   notFound: ['NOT_FOUND', 404, 'Unknown Helm gateway route.'],
-  methodNotAllowed: ['METHOD_NOT_ALLOWED', 405, 'This method is not allowed on the Helm gateway route.'],
-  internal: ['INTERNAL_ERROR', 500, 'The gateway could not complete the request.'],
+  methodNotAllowed: [
+    'METHOD_NOT_ALLOWED',
+    405,
+    'This method is not allowed on the Helm gateway route.',
+  ],
+  internal: [
+    'INTERNAL_ERROR',
+    500,
+    'The gateway could not complete the request.',
+  ],
 } as const satisfies Record<string, readonly [GatewayErrorCode, number, string]>
 
 type ErrorKind = keyof typeof ERROR_SPECS
@@ -75,7 +143,10 @@ function makeError(kind: ErrorKind): GatewayError {
 function fail(kind: ErrorKind): never {
   throw makeError(kind)
 }
-function splitRequestUrl(rawUrl: string): { pathname: string; query: string | null } {
+function splitRequestUrl(rawUrl: string): {
+  pathname: string
+  query: string | null
+} {
   if (rawUrl.includes('#')) fail('invalidQuery')
   const queryIndex = rawUrl.indexOf('?')
   if (queryIndex === -1) return { pathname: rawUrl, query: null }
@@ -135,13 +206,18 @@ function canonicalFeeQuery(parameters: Map<string, string>): string {
   }
   return `?tx_vsize=${txVsize}`
 }
-function upstreamQuery(kind: RouteDefinition['query'], rawQuery: string | null): string {
+function upstreamQuery(
+  kind: RouteDefinition['query'],
+  rawQuery: string | null,
+): string {
   if (kind === undefined) {
     if (rawQuery !== null) fail('invalidQuery')
     return ''
   }
   const parameters = parseAllowedQuery(rawQuery)
-  return kind === 'utxos' ? canonicalUtxoQuery(parameters) : canonicalFeeQuery(parameters)
+  return kind === 'utxos'
+    ? canonicalUtxoQuery(parameters)
+    : canonicalFeeQuery(parameters)
 }
 
 function rawHeaderValues(req: IncomingMessage, name: string): string[] {
@@ -150,7 +226,8 @@ function rawHeaderValues(req: IncomingMessage, name: string): string[] {
   for (let index = 0; index < req.rawHeaders.length; index += 2) {
     const key = req.rawHeaders[index]
     const value = req.rawHeaders[index + 1]
-    if (key?.toLowerCase() === normalized && value !== undefined) values.push(value)
+    if (key?.toLowerCase() === normalized && value !== undefined)
+      values.push(value)
   }
   return values
 }
@@ -178,7 +255,10 @@ function parseRootUrl(value: string): URL {
   }
   return parsed
 }
-function trustedRequestHost(req: IncomingMessage, deps: GatewayDependencies): string {
+function trustedRequestHost(
+  req: IncomingMessage,
+  deps: GatewayDependencies,
+): string {
   const hosts = rawHeaderValues(req, 'host')
   if (hosts.length !== 1) fail('crossOrigin')
   const host = hosts[0]?.trim() ?? ''
@@ -187,23 +267,35 @@ function trustedRequestHost(req: IncomingMessage, deps: GatewayDependencies): st
   const parsed = parseRootUrl(`http://${host}`)
   const allowed = deps.allowedHosts ?? DEFAULT_ALLOWED_HOSTS
   const hostname = normalizeAllowedHostname(parsed.hostname)
-  if (!allowed.some((candidate) => normalizeAllowedHostname(candidate) === hostname)) {
+  if (
+    !allowed.some(
+      (candidate) => normalizeAllowedHostname(candidate) === hostname,
+    )
+  ) {
     fail('crossOrigin')
   }
   return host
 }
-function assertSameOrigin(req: IncomingMessage, deps: GatewayDependencies): void {
+function assertSameOrigin(
+  req: IncomingMessage,
+  deps: GatewayDependencies,
+): void {
   const fetchSites = rawHeaderValues(req, 'sec-fetch-site')
   if (fetchSites.length > 1) fail('crossOrigin')
   const fetchSite = fetchSites[0]
   if (fetchSite !== undefined) {
     const normalized = fetchSite.trim().toLowerCase()
-    if (normalized !== 'same-origin' && normalized !== 'none') fail('crossOrigin')
+    if (normalized !== 'same-origin' && normalized !== 'none')
+      fail('crossOrigin')
   }
 
   const host = trustedRequestHost(req, deps)
-  const scheme = (req.socket as { encrypted?: boolean }).encrypted === true ? 'https' : 'http'
-  const expectedOrigin = deps.publicOrigin ?? `${scheme}://${host}`.toLowerCase()
+  const scheme =
+    (req.socket as { encrypted?: boolean }).encrypted === true
+      ? 'https'
+      : 'http'
+  const expectedOrigin =
+    deps.publicOrigin ?? `${scheme}://${host}`.toLowerCase()
 
   const origins = rawHeaderValues(req, 'origin')
   if (origins.length > 1) fail('crossOrigin')
@@ -211,7 +303,8 @@ function assertSameOrigin(req: IncomingMessage, deps: GatewayDependencies): void
   if (origin === undefined) return
 
   const trimmed = origin.trim()
-  if (trimmed.length === 0 || trimmed.toLowerCase() === 'null') fail('crossOrigin')
+  if (trimmed.length === 0 || trimmed.toLowerCase() === 'null')
+    fail('crossOrigin')
   const parsed = parseRootUrl(trimmed)
   if (
     (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
@@ -233,10 +326,13 @@ function resolveNodeBaseUrl(req: IncomingMessage): string {
 function assertJsonContentType(req: IncomingMessage): void {
   const values = rawHeaderValues(req, 'content-type')
   const mediaType = values[0]?.split(';', 1)[0]?.trim().toLowerCase() ?? ''
-  if (values.length !== 1 || mediaType !== 'application/json') fail('unsupportedMediaType')
+  if (values.length !== 1 || mediaType !== 'application/json')
+    fail('unsupportedMediaType')
 }
 function declaredLengthExceeds(value: unknown, limit: number): boolean {
-  return typeof value === 'string' && /^\d+$/u.test(value) && Number(value) > limit
+  return (
+    typeof value === 'string' && /^\d+$/u.test(value) && Number(value) > limit
+  )
 }
 function readRequestBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   if (declaredLengthExceeds(req.headers['content-length'], limit)) {
@@ -250,7 +346,11 @@ function readRequestBody(req: IncomingMessage, limit: number): Promise<Buffer> {
     const finish = (action: () => void): void => {
       if (settled) return
       settled = true
-      req.off('data', onData).off('end', onEnd).off('error', onError).off('aborted', onError)
+      req
+        .off('data', onData)
+        .off('end', onEnd)
+        .off('error', onError)
+        .off('aborted', onError)
       action()
     }
     const onData = (chunk: Buffer | string): void => {
@@ -266,9 +366,15 @@ function readRequestBody(req: IncomingMessage, limit: number): Promise<Buffer> {
       }
       chunks.push(buffer)
     }
-    const onEnd = (): void => finish(() => resolve(Buffer.concat(chunks, total)))
-    const onError = (): void => finish(() => reject(makeError('invalidRequest')))
-    req.on('data', onData).on('end', onEnd).on('error', onError).on('aborted', onError)
+    const onEnd = (): void =>
+      finish(() => resolve(Buffer.concat(chunks, total)))
+    const onError = (): void =>
+      finish(() => reject(makeError('invalidRequest')))
+    req
+      .on('data', onData)
+      .on('end', onEnd)
+      .on('error', onError)
+      .on('aborted', onError)
   })
 }
 function decodeJsonBody(body: Buffer): string {
@@ -282,12 +388,19 @@ function decodeJsonBody(body: Buffer): string {
   return text
 }
 function isAbortError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  )
 }
 function cancelResponseBody(response: Response): void {
   if (response.body !== null) void response.body.cancel().catch(() => undefined)
 }
-async function readBoundedResponse(response: Response, limit: number): Promise<Buffer> {
+async function readBoundedResponse(
+  response: Response,
+  limit: number,
+): Promise<Buffer> {
   if (declaredLengthExceeds(response.headers.get('content-length'), limit)) {
     cancelResponseBody(response)
     fail('upstreamTooLarge')
@@ -298,7 +411,6 @@ async function readBoundedResponse(response: Response, limit: number): Promise<B
   const chunks: Uint8Array[] = []
   let total = 0
   try {
-
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
@@ -316,7 +428,10 @@ async function readBoundedResponse(response: Response, limit: number): Promise<B
   } finally {
     reader.releaseLock()
   }
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total)
+  return Buffer.concat(
+    chunks.map((chunk) => Buffer.from(chunk)),
+    total,
+  )
 }
 function sendJsonBuffer(
   res: ServerResponse,
@@ -329,7 +444,8 @@ function sendJsonBuffer(
   res.setHeader('cache-control', 'no-store')
   res.setHeader('x-content-type-options', 'nosniff')
   res.setHeader('content-length', String(body.byteLength))
-  for (const [name, value] of Object.entries(extraHeaders)) res.setHeader(name, value)
+  for (const [name, value] of Object.entries(extraHeaders))
+    res.setHeader(name, value)
   res.end(body)
 }
 
@@ -392,7 +508,12 @@ async function forwardRequest(
       if (timedOut || isAbortError(error)) fail('timeout')
       fail('upstreamError')
     }
-    sendJsonBuffer(res, response.status, responseBody, forwardedResponseHeaders(response))
+    sendJsonBuffer(
+      res,
+      response.status,
+      responseBody,
+      forwardedResponseHeaders(response),
+    )
   } finally {
     clearTimeout(timer)
     req.off('close', abortForClient)
@@ -409,7 +530,10 @@ async function dispatchGateway(
   if (matches.length === 0) fail('notFound')
   const selected = matches.find((candidate) => candidate.method === req.method)
   if (selected === undefined) {
-    res.setHeader('allow', matches.map((candidate) => candidate.method).join(', '))
+    res.setHeader(
+      'allow',
+      matches.map((candidate) => candidate.method).join(', '),
+    )
     fail('methodNotAllowed')
   }
 
@@ -420,11 +544,22 @@ async function dispatchGateway(
   if (selected.method === 'POST') {
     assertJsonContentType(req)
     body = decodeJsonBody(
-      await readRequestBody(req, deps.maxRequestBodyBytes ?? MAX_REQUEST_BODY_BYTES),
+      await readRequestBody(
+        req,
+        deps.maxRequestBodyBytes ?? MAX_REQUEST_BODY_BYTES,
+      ),
     )
   }
   const upstreamPath = `${pathname.slice(GATEWAY_PREFIX.length)}${queryString}`
-  await forwardRequest(req, res, deps, selected.method, baseUrl, upstreamPath, body)
+  await forwardRequest(
+    req,
+    res,
+    deps,
+    selected.method,
+    baseUrl,
+    upstreamPath,
+    body,
+  )
 }
 
 // Returns a sanitized JSON error for any failure; upstream bodies only cross with gateway-owned headers.
@@ -441,7 +576,8 @@ export async function handleGatewayRequest(
       res.destroy()
       return
     }
-    const gatewayError = error instanceof GatewayError ? error : makeError('internal')
+    const gatewayError =
+      error instanceof GatewayError ? error : makeError('internal')
     if (!req.readableEnded) req.resume()
     const body = Buffer.from(JSON.stringify(errorPayload(gatewayError)), 'utf8')
     sendJsonBuffer(res, gatewayError.status, body)

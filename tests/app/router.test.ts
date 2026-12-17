@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  VIEWS, isViewId, parseViewHash, viewMeta, viewPath,
+  VIEWS,
+  isViewId,
+  parseViewHash,
+  viewMeta,
+  viewPath,
 } from '../../src/app/router'
 
 describe('application router', () => {
   it('maps empty and unknown hashes to home', () => {
-    for (const hash of ['', '#', '#/', '#/unknown', '#/send/extra']) expect(parseViewHash(hash)).toBe('home')
+    for (const hash of ['', '#', '#/', '#/unknown', '#/send/extra'])
+      expect(parseViewHash(hash)).toBe('home')
   })
   it('accepts slash and non-slash forms with a query', () => {
     expect(parseViewHash('#/send')).toBe('send')
@@ -26,7 +31,10 @@ describe('application router', () => {
   })
   it('keeps the activity route on its existing id and path', () => {
     expect(viewMeta('activity')).toMatchObject({
-      id: 'activity', path: '#/activity', label: 'Activity', title: 'Activity',
+      id: 'activity',
+      path: '#/activity',
+      label: 'Activity',
+      title: 'Activity',
     })
     expect(viewPath('activity')).toBe('#/activity')
     expect(parseViewHash('#/activity')).toBe('activity')

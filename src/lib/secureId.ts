@@ -1,6 +1,10 @@
 import { toHex } from './helm/hex'
 /** Some existing account and activity IDs use bare UUIDs but prefixed random bytes. */
-export function secureId(prefix: string, unavailable: () => Error, bareUuid = false): string {
+export function secureId(
+  prefix: string,
+  unavailable: () => Error,
+  bareUuid = false,
+): string {
   const crypto = globalThis.crypto
   if (typeof crypto?.randomUUID === 'function') {
     const id = crypto.randomUUID()

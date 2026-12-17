@@ -1,10 +1,15 @@
 import { useEffect, useEffectEvent, type RefObject } from 'react'
-export function useDismiss(open: boolean, close: () => void, ref: RefObject<HTMLElement | null>) {
+export function useDismiss(
+  open: boolean,
+  close: () => void,
+  ref: RefObject<HTMLElement | null>,
+) {
   const dismiss = useEffectEvent(close)
   useEffect(() => {
     if (!open) return
     const onPointer = (event: PointerEvent) => {
-      if (ref.current !== null && !ref.current.contains(event.target as Node)) dismiss()
+      if (ref.current !== null && !ref.current.contains(event.target as Node))
+        dismiss()
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') dismiss()

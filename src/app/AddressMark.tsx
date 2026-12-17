@@ -11,13 +11,17 @@ function cellsFor(address: string): boolean[] {
   })
   const cells: boolean[] = []
   for (let row = 0; row < 5; row += 1) {
-    for (let col = 0; col < 5; col += 1) cells.push(bits[row * 3 + Math.min(col, 4 - col)] ?? false)
+    for (let col = 0; col < 5; col += 1)
+      cells.push(bits[row * 3 + Math.min(col, 4 - col)] ?? false)
   }
   return cells
 }
 
 export const AddressMark = memo(function AddressMark({
-  address, size = 40, className, tone = 'accent',
+  address,
+  size = 40,
+  className,
+  tone = 'accent',
 }: {
   address: string
   size?: number
@@ -45,7 +49,14 @@ export const AddressMark = memo(function AddressMark({
         fill="none"
         shapeRendering="geometricPrecision"
       >
-        <circle cx="12" cy="12" r="10.4" stroke="currentColor" strokeWidth="1" opacity="0.16" />
+        <circle
+          cx="12"
+          cy="12"
+          r="10.4"
+          stroke="currentColor"
+          strokeWidth="1"
+          opacity="0.16"
+        />
         <g transform={`rotate(${rotation} 12 12)`}>
           {cells.map((filled, index) =>
             filled ? (
@@ -61,7 +72,13 @@ export const AddressMark = memo(function AddressMark({
             ) : null,
           )}
         </g>
-        <path d="M12 1.6v2.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity="0.7" />
+        <path
+          d="M12 1.6v2.2"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          opacity="0.7"
+        />
       </svg>
     </span>
   )

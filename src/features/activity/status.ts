@@ -1,4 +1,7 @@
-import { canonicalNetworkId, resolveBoundProfileForNetwork } from '../../lib/helm/profile'
+import {
+  canonicalNetworkId,
+  resolveBoundProfileForNetwork,
+} from '../../lib/helm/profile'
 import type { BoundNodeProfile, NodeProfile } from '../../lib/helm/types'
 import type { ActivityRecord, ActivityStatus } from '../../lib/storage/db'
 export { canonicalNetworkId } from '../../lib/helm/profile'
@@ -22,7 +25,9 @@ export const STATUS_CLASS: Record<ActivityStatus, string> = {
 export const isPending = (status: ActivityStatus): boolean =>
   status === 'submitting' || status === 'submitted'
 /** True when a local record has no valid network provenance. */
-export function isLegacyActivityRecord(record: Pick<ActivityRecord, 'networkId'>): boolean {
+export function isLegacyActivityRecord(
+  record: Pick<ActivityRecord, 'networkId'>,
+): boolean {
   return canonicalNetworkId(record.networkId) === undefined
 }
 /**

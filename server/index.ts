@@ -99,7 +99,12 @@ function sendMethodNotAllowed(
   allowed: readonly string[],
 ): void {
   res.setHeader('allow', allowed.join(', '))
-  sendApiError(res, 'METHOD_NOT_ALLOWED', 405, 'This method is not allowed on this route.')
+  sendApiError(
+    res,
+    'METHOD_NOT_ALLOWED',
+    405,
+    'This method is not allowed on this route.',
+  )
 }
 function sendTextNotFound(res: ServerResponse): void {
   const body = Buffer.from('Not found', 'utf8')
@@ -146,18 +151,24 @@ async function handleStatic(
   if (decoded.includes('\0') || decoded.includes('\\')) return notFound()
 
   const relative = decoded.replace(/^\/+/u, '')
-  const invalidSegment = relative.split('/').some(
-    (segment) => segment === '..' || (segment.startsWith('.') && segment !== '.well-known'),
-  )
+  const invalidSegment = relative
+    .split('/')
+    .some(
+      (segment) =>
+        segment === '..' ||
+        (segment.startsWith('.') && segment !== '.well-known'),
+    )
   if (invalidSegment) return notFound()
 
   const root = resolve(distDir)
   const candidate = resolve(root, relative)
-  if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) return notFound()
+  if (candidate !== root && !candidate.startsWith(`${root}${sep}`))
+    return notFound()
 
   let filePath = candidate
   const candidateStat = await statOrNull(candidate)
-  if (candidateStat?.isDirectory() === true) filePath = resolve(candidate, 'index.html')
+  if (candidateStat?.isDirectory() === true)
+    filePath = resolve(candidate, 'index.html')
   let fileStat = await statOrNull(filePath)
   if (fileStat?.isFile() !== true) {
     if (hasFileExtension(decoded)) return notFound()
@@ -197,16 +208,20 @@ async function handleStatic(
     'cache-control': cacheControlFor(decoded),
     // The variant depends on the request header, so caches must key on it.
     vary: 'accept-encoding',
-    ...(contentEncoding === null ? {} : { 'content-encoding': contentEncoding }),
+    ...(contentEncoding === null
+      ? {}
+      : { 'content-encoding': contentEncoding }),
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'no-referrer',
-    'permissions-policy': 'camera=(self), microphone=(), geolocation=(), payment=()',
+    'permissions-policy':
+      'camera=(self), microphone=(), geolocation=(), payment=()',
     'content-security-policy':
       "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   }
   res.statusCode = 200
-  for (const [name, value] of Object.entries(headers)) res.setHeader(name, value)
+  for (const [name, value] of Object.entries(headers))
+    res.setHeader(name, value)
   res.end(req.method === 'HEAD' ? undefined : body)
 }
 function handleRuntimeConfig(
@@ -222,7 +237,12 @@ function handleRuntimeConfig(
   try {
     config = loadRuntimeConfig(env)
   } catch {
-    sendApiError(res, 'CONFIG_ERROR', 500, 'The runtime configuration is invalid.')
+    sendApiError(
+      res,
+      'CONFIG_ERROR',
+      500,
+      'The runtime configuration is invalid.',
+    )
     return
   }
   sendJson(res, 200, config, req.method !== 'HEAD')
@@ -282,8 +302,12 @@ export async function startServer(
     fetch: options.fetch ?? globalThis.fetch,
     allowedHosts: options.allowedHosts ?? security.allowedHosts,
     publicOrigin:
-      options.publicOrigin === undefined ? security.publicOrigin : options.publicOrigin,
-    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+      options.publicOrigin === undefined
+        ? security.publicOrigin
+        : options.publicOrigin,
+    ...(options.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.timeoutMs }),
     ...(options.maxRequestBodyBytes === undefined
       ? {}
       : { maxRequestBodyBytes: options.maxRequestBodyBytes }),
@@ -302,7 +326,11 @@ export async function startServer(
       const gatewayError =
         error instanceof GatewayError
           ? error
-          : new GatewayError('INTERNAL_ERROR', 500, 'The server could not complete the request.')
+          : new GatewayError(
+              'INTERNAL_ERROR',
+              500,
+              'The server could not complete the request.',
+            )
       sendJson(res, gatewayError.status, errorPayload(gatewayError))
     })
   })
@@ -326,7 +354,9 @@ export async function startServer(
 
   const address = server.address()
   if (address === null || typeof address === 'string') {
-    await new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+    await new Promise<void>((resolveClose) =>
+      server.close(() => resolveClose()),
+    )
     throw new Error('The server did not bind to a TCP address.')
   }
 
@@ -336,7 +366,9 @@ export async function startServer(
     closing = (async () => {
       if (!server.listening) return
       const finished = new Promise<void>((resolveClose, rejectClose) => {
-        server.close((error) => (error === undefined ? resolveClose() : rejectClose(error)))
+        server.close((error) =>
+          error === undefined ? resolveClose() : rejectClose(error),
+        )
       })
       server.closeAllConnections()
       await finished
@@ -372,5 +404,11 @@ if (
   import.meta.url === pathToFileURL(resolve(entrypoint)).href
 ) {
   const server = await startServer()
-  console.log(formatStartupMessage(server.url, process.env.HELM_VERSION, process.env.HELM_COMMIT))
+  console.log(
+    formatStartupMessage(
+      server.url,
+      process.env.HELM_VERSION,
+      process.env.HELM_COMMIT,
+    ),
+  )
 }

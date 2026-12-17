@@ -6,10 +6,19 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { Amount } from '../../src/app/Amount'
 import {
-  ActivityContext, AppContextHarness, BalancesContext, ProfilesContext, SessionContext, useAppSession,
+  ActivityContext,
+  AppContextHarness,
+  BalancesContext,
+  ProfilesContext,
+  SessionContext,
+  useAppSession,
 } from '../../src/app/appContext'
 import type {
-  ActivityContextValue, AppContextValue, BalancesContextValue, ProfilesContextValue, SessionContextValue,
+  ActivityContextValue,
+  AppContextValue,
+  BalancesContextValue,
+  ProfilesContextValue,
+  SessionContextValue,
 } from '../../src/app/appContext'
 import { makeAppContext } from './appFixture'
 
@@ -30,9 +39,14 @@ function Harness({ bump }: { bump: number }) {
   const session = useMemo(() => value<SessionContextValue>(), [])
   const profiles = useMemo(() => value<ProfilesContextValue>(), [])
   const activity = useMemo(() => value<ActivityContextValue>(), [])
-  const balances = useMemo(() => ({
-    ...value<BalancesContextValue>(), balanceVersion: bump,
-  }) as BalancesContextValue, [bump])
+  const balances = useMemo(
+    () =>
+      ({
+        ...value<BalancesContextValue>(),
+        balanceVersion: bump,
+      }) as BalancesContextValue,
+    [bump],
+  )
   const full = value<AppContextValue>()
   const child = useMemo(() => <SessionOnly />, [])
   return (
@@ -40,7 +54,9 @@ function Harness({ bump }: { bump: number }) {
       <SessionContext.Provider value={session}>
         <ProfilesContext.Provider value={profiles}>
           <BalancesContext.Provider value={balances}>
-            <ActivityContext.Provider value={activity}>{child}</ActivityContext.Provider>
+            <ActivityContext.Provider value={activity}>
+              {child}
+            </ActivityContext.Provider>
           </BalancesContext.Provider>
         </ProfilesContext.Provider>
       </SessionContext.Provider>
@@ -52,7 +68,9 @@ function Driver() {
   const [bump, setBump] = useState(0)
   return (
     <div>
-      <button type="button" onClick={() => setBump((b) => b + 1)}>bump</button>
+      <button type="button" onClick={() => setBump((b) => b + 1)}>
+        bump
+      </button>
       <Harness bump={bump} />
     </div>
   )
@@ -74,7 +92,11 @@ describe('narrow app context', () => {
     expect(renders).toBe(baseline)
   })
   it('keeps Amount rendering the current unit', async () => {
-    render(<SessionContext.Provider value={value<SessionContextValue>()}><Amount micro="1500000" /></SessionContext.Provider>)
+    render(
+      <SessionContext.Provider value={value<SessionContextValue>()}>
+        <Amount micro="1500000" />
+      </SessionContext.Provider>,
+    )
     await waitFor(() => expect(screen.getByText(/1\.5/)).toBeInTheDocument())
   })
 })

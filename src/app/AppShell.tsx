@@ -22,23 +22,44 @@ import { useHashRoute } from './useHashRoute'
 import { useDismiss } from './useDismiss'
 
 const NAV_ICON: Record<ViewId, IconName> = {
-  home: 'home', send: 'send', receive: 'arrow-down-left', activity: 'activity',
-  accounts: 'wallet', settings: 'settings', node: 'node',
+  home: 'home',
+  send: 'send',
+  receive: 'arrow-down-left',
+  activity: 'activity',
+  accounts: 'wallet',
+  settings: 'settings',
+  node: 'node',
 }
-const PRIMARY_TABS: readonly ViewId[] = ['home', 'send', 'receive', 'activity', 'settings']
+const PRIMARY_TABS: readonly ViewId[] = [
+  'home',
+  'send',
+  'receive',
+  'activity',
+  'settings',
+]
 const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
-  home: HomeView, send: SendView, receive: ReceiveView, activity: ActivityView,
-  accounts: AccountsView, settings: SettingsView, node: NodeView,
+  home: HomeView,
+  send: SendView,
+  receive: ReceiveView,
+  activity: ActivityView,
+  accounts: AccountsView,
+  settings: SettingsView,
+  node: NodeView,
 }
-const CONNECTION_FAILURE: Partial<Record<AppContextValue['nodeConnection'], string>> = {
-  syncing: 'The node is syncing', unbound: 'Network not confirmed in Settings',
+const CONNECTION_FAILURE: Partial<
+  Record<AppContextValue['nodeConnection'], string>
+> = {
+  syncing: 'The node is syncing',
+  unbound: 'Network not confirmed in Settings',
   mismatch: 'Network mismatch: the node reports a different network',
   unreachable: "Can't reach the wallet service",
   incompatible: 'The wallet service is unavailable or incompatible',
 }
 const connectionFailureLabel = (
-  connection: AppContextValue['nodeConnection'], online: boolean,
-): string | null => (online ? CONNECTION_FAILURE[connection] ?? null : "You're offline")
+  connection: AppContextValue['nodeConnection'],
+  online: boolean,
+): string | null =>
+  online ? (CONNECTION_FAILURE[connection] ?? null) : "You're offline"
 
 function LoadingScreen() {
   return (
@@ -47,7 +68,9 @@ function LoadingScreen() {
         <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface text-ink shadow-panel">
           <HelmMark size={26} />
         </span>
-        <p role="status" className="text-[14px] text-muted">Opening encrypted wallet storage…</p>
+        <p role="status" className="text-[14px] text-muted">
+          Opening encrypted wallet storage…
+        </p>
       </div>
     </main>
   )
@@ -60,10 +83,15 @@ function StartupFailure({ message }: { message: string }) {
         <span className="grid size-10 place-items-center rounded-[11px] border border-danger/30 bg-danger-soft text-danger">
           <Icon name="alert" size={20} />
         </span>
-        <h1 className="mt-4 text-[22px] font-semibold tracking-[-0.02em]">The wallet could not start</h1>
+        <h1 className="mt-4 text-[22px] font-semibold tracking-[-0.02em]">
+          The wallet could not start
+        </h1>
         <p className="mt-2 text-[14px] leading-6 text-muted">{message}</p>
-        <button type="button" onClick={() => window.location.reload()}
-          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-accent px-4 py-2 text-[14px] font-semibold text-accent-ink">
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-accent px-4 py-2 text-[14px] font-semibold text-accent-ink"
+        >
           <Icon name="refresh" size={16} />
           Reload wallet
         </button>
@@ -72,35 +100,56 @@ function StartupFailure({ message }: { message: string }) {
   )
 }
 
-function AccountMenuRow({ account, selected, onSelect }: {
+function AccountMenuRow({
+  account,
+  selected,
+  onSelect,
+}: {
   account: NonNullable<AppContextValue['selectedAccount']>
   selected: boolean
   onSelect: () => void
 }) {
   const app = useApp()
-  const balance = useAccountBalance(account, app.selectedProfile, app.profileVersion)
+  const balance = useAccountBalance(
+    account,
+    app.selectedProfile,
+    app.profileVersion,
+  )
   return (
-    <button type="button" onClick={onSelect} aria-current={selected ? 'true' : undefined}
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={selected ? 'true' : undefined}
       className={cx(
         'flex min-h-14 w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors',
         selected ? 'bg-accent-soft/70' : 'hover:bg-surface-muted',
-      )}>
+      )}
+    >
       <AddressMark address={account.address} size={34} tone="ink" />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-[14px] font-medium text-ink">{account.name}</span>
-          {selected ? <span className="text-[12px] font-medium text-muted">Current</span> : null}
+          <span className="truncate text-[14px] font-medium text-ink">
+            {account.name}
+          </span>
+          {selected ? (
+            <span className="text-[12px] font-medium text-muted">Current</span>
+          ) : null}
         </span>
-        <span className="mt-0.5 block text-[12px] text-muted">{shortAddress(account.address)}</span>
+        <span className="mt-0.5 block text-[12px] text-muted">
+          {shortAddress(account.address)}
+        </span>
       </span>
-      {balance.amount === null
-        ? <span className="text-[12px] text-muted">—</span>
-        : <Amount micro={balance.amount} size="small" tone="muted" />}
+      {balance.amount === null ? (
+        <span className="text-[12px] text-muted">—</span>
+      ) : (
+        <Amount micro={balance.amount} size="small" tone="muted" />
+      )}
     </button>
   )
 }
 
-const MENU_LINK = 'flex min-h-11 items-center gap-2 rounded-[9px] px-2.5 text-[13px] font-medium text-ink hover:bg-surface-muted'
+const MENU_LINK =
+  'flex min-h-11 items-center gap-2 rounded-[9px] px-2.5 text-[13px] font-medium text-ink hover:bg-surface-muted'
 
 function AccountSwitcher({ app }: { app: AppContextValue }) {
   const [open, setOpen] = useState(false)
@@ -109,38 +158,69 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
   useDismiss(open, () => setOpen(false), ref)
   return (
     <div ref={ref} className="relative min-w-0">
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-controls="account-switcher"
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="account-switcher"
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-11 max-w-full items-center gap-1.5 rounded-[9px] px-2 text-left transition-colors hover:bg-surface-muted aria-expanded:bg-surface-muted">
-        <span className="max-w-[12rem] truncate text-sm font-medium">{account?.name ?? 'Select account'}</span>
-        <Icon name="chevron-down" size={15}
-          className={cx('shrink-0 text-muted transition-transform duration-150', open ? 'rotate-180' : '')} />
+        className="flex min-h-11 max-w-full items-center gap-1.5 rounded-[9px] px-2 text-left transition-colors hover:bg-surface-muted aria-expanded:bg-surface-muted"
+      >
+        <span className="max-w-[12rem] truncate text-sm font-medium">
+          {account?.name ?? 'Select account'}
+        </span>
+        <Icon
+          name="chevron-down"
+          size={15}
+          className={cx(
+            'shrink-0 text-muted transition-transform duration-150',
+            open ? 'rotate-180' : '',
+          )}
+        />
       </button>
       {open ? (
-        <div id="account-switcher" role="dialog" aria-label="Accounts"
-          className="pop-in absolute -left-[52px] top-[calc(100%+8px)] z-40 rounded-[14px] border border-line bg-surface p-2 shadow-lift w-[min(320px,calc(100vw-2rem))] sm:left-0">
+        <div
+          id="account-switcher"
+          role="dialog"
+          aria-label="Accounts"
+          className="pop-in absolute -left-[52px] top-[calc(100%+8px)] z-40 rounded-[14px] border border-line bg-surface p-2 shadow-lift w-[min(320px,calc(100vw-2rem))] sm:left-0"
+        >
           {app.accounts.length === 0 ? (
             <div className="px-2 py-3">
               <p className="text-[14px] font-medium">No accounts yet</p>
-              <p className="mt-1 text-[13px] leading-5 text-muted">Create an account to receive and send ɛ.</p>
+              <p className="mt-1 text-[13px] leading-5 text-muted">
+                Create an account to receive and send ɛ.
+              </p>
             </div>
           ) : (
             <div className="grid gap-0.5">
               {app.accounts.map((item) => (
-                <AccountMenuRow key={item.id} account={item} selected={item.id === app.selectedAccountId}
+                <AccountMenuRow
+                  key={item.id}
+                  account={item}
+                  selected={item.id === app.selectedAccountId}
                   onSelect={() => {
                     app.selectAccount(item.id)
                     setOpen(false)
-                  }} />
+                  }}
+                />
               ))}
             </div>
           )}
           <div className="mt-2 grid gap-1 border-t border-line pt-2">
-            <a href="#/accounts" onClick={() => setOpen(false)} className={MENU_LINK}>
+            <a
+              href="#/accounts"
+              onClick={() => setOpen(false)}
+              className={MENU_LINK}
+            >
               <Icon name="plus" size={15} className="text-muted" />
               Add account
             </a>
-            <a href="#/accounts" onClick={() => setOpen(false)} className={MENU_LINK}>
+            <a
+              href="#/accounts"
+              onClick={() => setOpen(false)}
+              className={MENU_LINK}
+            >
               <Icon name="key" size={15} className="text-muted" />
               Import with private key
             </a>
@@ -152,7 +232,11 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
 }
 
 /** The single refresh control, carrying connection failure state in the header. */
-export function HeaderRefresh({ view, online, connection }: {
+export function HeaderRefresh({
+  view,
+  online,
+  connection,
+}: {
   view: ViewId
   online: boolean
   connection: AppContextValue['nodeConnection']
@@ -161,19 +245,33 @@ export function HeaderRefresh({ view, online, connection }: {
   if (entry === null || entry.id !== view) return null
   const failure = connectionFailureLabel(connection, online)
   return (
-    <button type="button" onClick={() => void entry.run()} disabled={!online || entry.busy}
-      aria-label={entry.label} aria-busy={entry.busy} title={failure ?? entry.label}
+    <button
+      type="button"
+      onClick={() => void entry.run()}
+      disabled={!online || entry.busy}
+      aria-label={entry.label}
+      aria-busy={entry.busy}
+      title={failure ?? entry.label}
       className={cx(
         'grid size-11 place-items-center rounded-[10px] transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50',
         failure === null ? 'text-muted hover:text-ink' : 'text-warning',
-      )}>
-      <Icon name={failure === null ? 'refresh' : 'link-off'} size={16}
-        className={failure === null && entry.busy ? 'animate-spin' : undefined} />
+      )}
+    >
+      <Icon
+        name={failure === null ? 'refresh' : 'link-off'}
+        size={16}
+        className={failure === null && entry.busy ? 'animate-spin' : undefined}
+      />
     </button>
   )
 }
 
-function TabLink({ id, view, mobile, divider }: {
+function TabLink({
+  id,
+  view,
+  mobile,
+  divider,
+}: {
   id: ViewId
   view: ViewId
   mobile: boolean
@@ -182,43 +280,82 @@ function TabLink({ id, view, mobile, divider }: {
   const meta = viewMeta(id)
   const active = view === id
   return (
-    <li className={mobile ? '' : divider ? 'ml-2 flex items-center gap-2' : 'shrink-0'}>
-      {divider && !mobile ? <span aria-hidden="true" className="h-4 w-px bg-line" /> : null}
-      <a href={meta.path} aria-current={active ? 'page' : undefined}
+    <li
+      className={
+        mobile ? '' : divider ? 'ml-2 flex items-center gap-2' : 'shrink-0'
+      }
+    >
+      {divider && !mobile ? (
+        <span aria-hidden="true" className="h-4 w-px bg-line" />
+      ) : null}
+      <a
+        href={meta.path}
+        aria-current={active ? 'page' : undefined}
         className={cx(
           mobile
             ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[12px] font-medium'
             : 'relative inline-flex min-h-11 items-center gap-2 px-3 text-[15px] font-medium transition-colors',
           active ? 'text-accent' : 'text-muted hover:text-ink',
-        )}>
+        )}
+      >
         {mobile ? <Icon name={NAV_ICON[id]} size={19} /> : null}
         {meta.label}
         {mobile ? null : (
-          <span aria-hidden="true"
+          <span
+            aria-hidden="true"
             className={cx(
               'absolute inset-x-2 -bottom-[11px] h-0.5 rounded-full bg-accent transition-opacity',
               active ? 'opacity-100' : 'opacity-0',
-            )} />
+            )}
+          />
         )}
       </a>
     </li>
   )
 }
 
-function Tabs({ view, advanced, mobile = false }: {
+function Tabs({
+  view,
+  advanced,
+  mobile = false,
+}: {
   view: ViewId
   advanced: boolean
   mobile?: boolean
 }) {
-  const tabs: ViewId[] = advanced ? [...PRIMARY_TABS, 'node'] : [...PRIMARY_TABS]
-  const columns = tabs.length === 6 ? 'grid-cols-6' : tabs.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
+  const tabs: ViewId[] = advanced
+    ? [...PRIMARY_TABS, 'node']
+    : [...PRIMARY_TABS]
+  const columns =
+    tabs.length === 6
+      ? 'grid-cols-6'
+      : tabs.length === 5
+        ? 'grid-cols-5'
+        : 'grid-cols-4'
   return (
-    <nav aria-label="Primary" className={mobile
-      ? 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden short:hidden'
-      : 'hidden md:block short:block'}>
-      <ul className={cx(mobile ? cx('mx-auto grid max-w-[620px] px-1', columns) : 'flex items-center gap-1')}>
+    <nav
+      aria-label="Primary"
+      className={
+        mobile
+          ? 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden short:hidden'
+          : 'hidden md:block short:block'
+      }
+    >
+      <ul
+        className={cx(
+          mobile
+            ? cx('mx-auto grid max-w-[620px] px-1', columns)
+            : 'flex items-center gap-1',
+        )}
+      >
         {tabs.map((id) => (
-          <TabLink key={id} id={id} view={view} mobile={mobile} divider={id === 'node'} />
+          <TabLink
+            key={id}
+            id={id}
+            view={view}
+            mobile={mobile}
+            divider={id === 'node'}
+          />
         ))}
       </ul>
     </nav>
@@ -261,23 +398,42 @@ function ShellBody({ app }: { app: AppContextValue }) {
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-ink">
-      <a className="skip-link" href="#main-content">Skip to content</a>
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
       <header className="sticky top-0 z-30 border-b border-line bg-surface">
         <div className="mx-auto flex w-full max-w-[1100px] items-center gap-2 px-4 py-2 sm:px-6">
-          <a href="#/" aria-label="Helm Wallet home"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-[9px] font-semibold tracking-[-0.02em]">
-            <HelmMark size={20} className={unlocked ? 'text-muted' : 'text-accent'} />
+          <a
+            href="#/"
+            aria-label="Helm Wallet home"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-[9px] font-semibold tracking-[-0.02em]"
+          >
+            <HelmMark
+              size={20}
+              className={unlocked ? 'text-muted' : 'text-accent'}
+            />
             {unlocked ? null : <span>Helm Wallet</span>}
           </a>
           {unlocked ? <AccountSwitcher app={app} /> : null}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {unlocked ? (
-              <HeaderRefresh view={effectiveView} online={app.online}
-                connection={app.nodeConnection === 'ready' && app.nodeSyncing ? 'syncing' : app.nodeConnection} />
+              <HeaderRefresh
+                view={effectiveView}
+                online={app.online}
+                connection={
+                  app.nodeConnection === 'ready' && app.nodeSyncing
+                    ? 'syncing'
+                    : app.nodeConnection
+                }
+              />
             ) : null}
             {unlocked ? (
-              <button type="button" onClick={() => app.services?.vault.lock()} aria-label="Lock wallet"
-                className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted">
+              <button
+                type="button"
+                onClick={() => app.services?.vault.lock()}
+                aria-label="Lock wallet"
+                className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted"
+              >
                 <Icon name="lock" size={15} />
                 <span className="hidden sm:inline">Lock</span>
               </button>
@@ -287,27 +443,51 @@ function ShellBody({ app }: { app: AppContextValue }) {
       </header>
 
       {!unlocked ? (
-        <main id="main-content" tabIndex={-1}
-          className={cx('mx-auto w-full flex-1 px-4 py-10 sm:px-6 lg:py-14', hasVault ? 'max-w-md' : 'max-w-5xl')}>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={cx(
+            'mx-auto w-full flex-1 px-4 py-10 sm:px-6 lg:py-14',
+            hasVault ? 'max-w-md' : 'max-w-5xl',
+          )}
+        >
           <VaultGate hasVault={hasVault} lockReason={app.lockReason} />
         </main>
       ) : (
         <>
-          <div className={cx('mx-auto w-full px-4 pt-4 sm:px-6', wide ? 'max-w-[1100px]' : 'max-w-[540px]')}>
+          <div
+            className={cx(
+              'mx-auto w-full px-4 pt-4 sm:px-6',
+              wide ? 'max-w-[1100px]' : 'max-w-[540px]',
+            )}
+          >
             <Tabs view={effectiveView} advanced={advanced} />
           </div>
-          <main id="main-content" tabIndex={-1}
+          <main
+            id="main-content"
+            tabIndex={-1}
             className={cx(
               'mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12 short:pb-12',
-              wide ? 'max-w-[1100px]' : medium ? 'max-w-[760px]' : 'max-w-[540px]',
-            )}>
-            <h1 ref={headingRef} tabIndex={-1} className="sr-only outline-none">{meta.title}</h1>
-            <div key={effectiveView} className={effectiveView === 'send' ? undefined : 'view-in'}>
+              wide
+                ? 'max-w-[1100px]'
+                : medium
+                  ? 'max-w-[760px]'
+                  : 'max-w-[540px]',
+            )}
+          >
+            <h1 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
+              {meta.title}
+            </h1>
+            <div
+              key={effectiveView}
+              className={effectiveView === 'send' ? undefined : 'view-in'}
+            >
               <View />
             </div>
             {app.runtimeConfigError !== null && advanced ? (
               <p className="mt-6 text-[13px] leading-5 text-muted">
-                The dedicated-node configuration could not be loaded. {app.runtimeConfigError}
+                The dedicated-node configuration could not be loaded.{' '}
+                {app.runtimeConfigError}
               </p>
             ) : null}
           </main>

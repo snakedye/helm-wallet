@@ -1,25 +1,48 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LOCK_TIMEOUT_MS, LockController, type LockReason } from '../../src/lib/vault/lock'
+import {
+  LOCK_TIMEOUT_MS,
+  LockController,
+  type LockReason,
+} from '../../src/lib/vault/lock'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 
 const START = new Date('2026-12-01T12:00:00.000Z')
 const controllers: LockController[] = []
 let channelCounter = 0
 const nextChannelName = () => `helm-lock-test-${++channelCounter}`
-type LockOptions = { onLock?: (reason: LockReason, remote: boolean) => void; onDelete?: () => void; onAccountsChanged?: () => void }
+type LockOptions = {
+  onLock?: (reason: LockReason, remote: boolean) => void
+  onDelete?: () => void
+  onAccountsChanged?: () => void
+}
 
-function createController(name: string, options: LockOptions = {}): LockController {
-  const controller = new LockController({ sync: createInMemoryVaultSync(name), ...options })
+function createController(
+  name: string,
+  options: LockOptions = {},
+): LockController {
+  const controller = new LockController({
+    sync: createInMemoryVaultSync(name),
+    ...options,
+  })
   controllers.push(controller)
   return controller
 }
-function started(options: LockOptions = {}, name = nextChannelName()): LockController {
+function started(
+  options: LockOptions = {},
+  name = nextChannelName(),
+): LockController {
   const controller = createController(name, options)
   controller.beginSession()
   return controller
 }
-function sessionPair(name = nextChannelName(), options: { first?: LockOptions; second?: LockOptions } = {}) {
-  return { first: started(options.first, name), second: started(options.second, name) }
+function sessionPair(
+  name = nextChannelName(),
+  options: { first?: LockOptions; second?: LockOptions } = {},
+) {
+  return {
+    first: started(options.first, name),
+    second: started(options.second, name),
+  }
 }
 beforeEach(() => {
   vi.useFakeTimers()
@@ -84,7 +107,9 @@ describe('vault lock controller', () => {
     post.mockClear()
     vi.advanceTimersByTime(60 * 1000)
     expect(controller.isLocked).toBe(true)
-    expect(post.mock.calls.some(([message]) => message.type === 'activity')).toBe(false)
+    expect(
+      post.mock.calls.some(([message]) => message.type === 'activity'),
+    ).toBe(false)
   })
   it('propagates user activity to every tab and resets their clocks', () => {
     const { first, second } = sessionPair()
@@ -114,7 +139,9 @@ describe('vault lock controller', () => {
     const secondReasons: Array<[LockReason, boolean]> = []
     const { first, second } = sessionPair(nextChannelName(), {
       first: { onLock: (reason, remote) => reasons.push([reason, remote]) },
-      second: { onLock: (reason, remote) => secondReasons.push([reason, remote]) },
+      second: {
+        onLock: (reason, remote) => secondReasons.push([reason, remote]),
+      },
     })
     first.lock()
     expect(first.isLocked).toBe(true)
@@ -124,7 +151,10 @@ describe('vault lock controller', () => {
   })
   it('locks other tabs and reports deletion when a vault is removed', () => {
     const onDelete = vi.fn()
-    const { first: deletingTab, second: otherTab } = sessionPair(nextChannelName(), { second: { onDelete } })
+    const { first: deletingTab, second: otherTab } = sessionPair(
+      nextChannelName(),
+      { second: { onDelete } },
+    )
     deletingTab.broadcastDeletion()
     expect(otherTab.isLocked).toBe(true)
     expect(onDelete).toHaveBeenCalledTimes(1)

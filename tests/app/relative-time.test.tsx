@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RelativeTime } from '../../src/app/RelativeTime'
 import { formatRelativeTime } from '../../src/app/time'
 
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('relative time formatting', () => {
   it('reuses one Intl.RelativeTimeFormat across calls', () => {
@@ -30,11 +32,16 @@ describe('shared relative clock', () => {
     render(
       <div>
         {Array.from({ length: 8 }, (_, index) => (
-          <RelativeTime key={index} value={new Date(Date.now() - index * 60_000).toISOString()} />
+          <RelativeTime
+            key={index}
+            value={new Date(Date.now() - index * 60_000).toISOString()}
+          />
         ))}
       </div>,
     )
-    await waitFor(() => expect(screen.getAllByText(/ago|now/).length).toBeGreaterThan(0))
+    await waitFor(() =>
+      expect(screen.getAllByText(/ago|now/).length).toBeGreaterThan(0),
+    )
     // Allow React's development double-invoke, but keep the count independent of rows.
     const count = setInterval.mock.calls.length
     expect(count).toBeLessThanOrEqual(2)
@@ -42,7 +49,12 @@ describe('shared relative clock', () => {
     setInterval.mockRestore()
   })
   it('honours an explicit now prop without needing the clock', () => {
-    render(<RelativeTime value="2026-12-10T11:00:00.000Z" now={Date.parse('2026-12-10T12:00:00.000Z')} />)
+    render(
+      <RelativeTime
+        value="2026-12-10T11:00:00.000Z"
+        now={Date.parse('2026-12-10T12:00:00.000Z')}
+      />,
+    )
     expect(screen.getByText(/hour/)).toBeInTheDocument()
   })
 })

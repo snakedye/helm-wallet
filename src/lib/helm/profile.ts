@@ -2,7 +2,12 @@ import { CodedError } from '../CodedError'
 import { isRecord } from '../isRecord'
 import type { RevisedNodeInfo } from './schemas'
 import { tryWireHex } from './hex'
-import type { BoundNodeProfile, Hex32, NetworkBinding, NodeProfile } from './types'
+import type {
+  BoundNodeProfile,
+  Hex32,
+  NetworkBinding,
+  NodeProfile,
+} from './types'
 /** Every failure raised while normalizing a profile or planning a payment. */
 export type PaymentErrorCode =
   | 'INVALID_PLAN'
@@ -23,9 +28,12 @@ export type PaymentErrorCode =
 export class PaymentError extends CodedError<PaymentErrorCode> {
   override name = 'PaymentError'
 }
-function fail(message: string): never { throw new PaymentError(message, 'INVALID_PROFILE') }
+function fail(message: string): never {
+  throw new PaymentError(message, 'INVALID_PROFILE')
+}
 function requiredString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.trim().length === 0) fail(`node profile ${label} must be a non-empty string`)
+  if (typeof value !== 'string' || value.trim().length === 0)
+    fail(`node profile ${label} must be a non-empty string`)
   return value
 }
 function normalizeNetworkHex(value: unknown, label: string): Hex32 {
@@ -43,8 +51,14 @@ function normalizeNetworkBinding(value: unknown): NetworkBinding | undefined {
   if (value === undefined) return undefined
   if (!isRecord(value)) fail('node profile network binding must be an object')
   const keys = Object.keys(value).sort()
-  if (keys.length !== 2 || keys[0] !== 'genesisHash' || keys[1] !== 'networkId') {
-    fail('node profile network binding must contain only networkId and genesisHash')
+  if (
+    keys.length !== 2 ||
+    keys[0] !== 'genesisHash' ||
+    keys[1] !== 'networkId'
+  ) {
+    fail(
+      'node profile network binding must contain only networkId and genesisHash',
+    )
   }
   return {
     networkId: normalizeNetworkHex(value.networkId, 'networkId'),
@@ -58,32 +72,60 @@ function normalizeNetworkBinding(value: unknown): NetworkBinding | undefined {
 export function normalizeNodeProfile(profile: NodeProfile): NodeProfile {
   if (!isRecord(profile)) fail('node profile must be an object')
   const id = requiredString(profile.id, 'id')
-  if (typeof profile.dedicated !== 'boolean') fail('node profile dedicated must be a boolean')
+  if (typeof profile.dedicated !== 'boolean')
+    fail('node profile dedicated must be a boolean')
   const name = requiredString(profile.name, 'name').trim().normalize('NFC')
-  const networkLabel = requiredString(profile.networkLabel, 'network label').trim().normalize('NFC')
-  const baseUrl = requiredString(profile.baseUrl, 'base URL').trim().normalize('NFC').replace(/\/+$/, '')
-  if (baseUrl.length === 0) fail('node profile base URL must not be empty after trimming')
+  const networkLabel = requiredString(profile.networkLabel, 'network label')
+    .trim()
+    .normalize('NFC')
+  const baseUrl = requiredString(profile.baseUrl, 'base URL')
+    .trim()
+    .normalize('NFC')
+    .replace(/\/+$/, '')
+  if (baseUrl.length === 0)
+    fail('node profile base URL must not be empty after trimming')
   const network = normalizeNetworkBinding(profile.network)
-  return { id, name, baseUrl, networkLabel, dedicated: profile.dedicated, ...(network ? { network } : {}) }
+  return {
+    id,
+    name,
+    baseUrl,
+    networkLabel,
+    dedicated: profile.dedicated,
+    ...(network ? { network } : {}),
+  }
 }
 /** Returns a canonical 64-character network ID, or undefined when malformed. */
-export const canonicalNetworkId = (value: unknown): Hex32 | undefined => tryWireHex(value, 32, 'network ID')
+export const canonicalNetworkId = (value: unknown): Hex32 | undefined =>
+  tryWireHex(value, 32, 'network ID')
 export const networkBindingFromInfo = (
   info: Pick<RevisedNodeInfo, 'network_id' | 'genesis_hash'>,
-): NetworkBinding => ({ networkId: info.network_id, genesisHash: info.genesis_hash })
-export function connectionState(expected: NetworkBinding | undefined, info: RevisedNodeInfo) {
+): NetworkBinding => ({
+  networkId: info.network_id,
+  genesisHash: info.genesis_hash,
+})
+export function connectionState(
+  expected: NetworkBinding | undefined,
+  info: RevisedNodeInfo,
+) {
   if (!expected) return 'unbound'
-  if (!networkBindingsEqual(expected, networkBindingFromInfo(info))) return 'mismatch'
+  if (!networkBindingsEqual(expected, networkBindingFromInfo(info)))
+    return 'mismatch'
   return info.syncing ? 'syncing' : 'ready'
 }
 export function networkBindingsEqual(
   left: NetworkBinding | undefined,
   right: NetworkBinding | undefined,
 ): boolean {
-  if (left === undefined || right === undefined) return left === undefined && right === undefined
-  return left.networkId === right.networkId && left.genesisHash === right.genesisHash
+  if (left === undefined || right === undefined)
+    return left === undefined && right === undefined
+  return (
+    left.networkId === right.networkId && left.genesisHash === right.genesisHash
+  )
 }
-export const nodeProfilesEqual = (left: NodeProfile, right: NodeProfile): boolean =>
+export const nodeProfilesEqual = (
+  left: NodeProfile,
+  right: NodeProfile,
+): boolean =>
   left.id === right.id &&
   left.name === right.name &&
   left.baseUrl === right.baseUrl &&
@@ -110,6 +152,10 @@ export function resolveBoundProfileForNetwork(
   } catch {
     return undefined
   }
-  if (normalized.network === undefined || normalized.network.networkId !== canonical) return undefined
+  if (
+    normalized.network === undefined ||
+    normalized.network.networkId !== canonical
+  )
+    return undefined
   return { ...normalized, network: normalized.network }
 }

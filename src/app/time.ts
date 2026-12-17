@@ -4,24 +4,38 @@ export function formatExactTime(value: string): string {
   const date = new Date(value)
   return Number.isNaN(date.getTime())
     ? value
-    : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    : date.toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
 }
 
 /** Built lazily and reused: constructing this per call dominated rendering. */
 let relativeFormatter: Intl.RelativeTimeFormat | null = null
-export function formatRelativeTime(value: string, now: number = Date.now()): string {
+export function formatRelativeTime(
+  value: string,
+  now: number = Date.now(),
+): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   const delta = Math.round((date.getTime() - now) / 1000)
   const absolute = Math.abs(delta)
-  const formatter = (relativeFormatter ??= new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }))
+  const formatter = (relativeFormatter ??= new Intl.RelativeTimeFormat(
+    undefined,
+    { numeric: 'auto' },
+  ))
   if (absolute < 60) return 'just now'
   if (absolute < 3600) return formatter.format(Math.round(delta / 60), 'minute')
-  if (absolute < 86_400) return formatter.format(Math.round(delta / 3600), 'hour')
-  if (absolute < 604_800) return formatter.format(Math.round(delta / 86_400), 'day')
+  if (absolute < 86_400)
+    return formatter.format(Math.round(delta / 3600), 'hour')
+  if (absolute < 604_800)
+    return formatter.format(Math.round(delta / 86_400), 'day')
   return date.toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric',
-    ...(date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }),
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === new Date(now).getFullYear()
+      ? {}
+      : { year: 'numeric' }),
   })
 }
 

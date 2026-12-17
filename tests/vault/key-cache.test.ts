@@ -4,16 +4,27 @@ import { createVault } from '../../src/lib/vault/crypto'
 import { newAccountRecord } from '../../src/lib/vault/accounts'
 import type { VaultAccountSecretRecord } from '../../src/lib/vault/types'
 import { VaultService } from '../../src/lib/vault/service'
-import { createRepositories, deleteWalletDatabase, openWalletDatabase } from '../../src/lib/storage/db'
+import {
+  createRepositories,
+  deleteWalletDatabase,
+  openWalletDatabase,
+} from '../../src/lib/storage/db'
 import { createVaultSync } from '../../src/lib/storage/sync'
 
 const DB_NAME = 'helm-vault-key-cache-test'
 const PASSWORD = 'correct horse battery'
-const primaryAccount = (): Promise<VaultAccountSecretRecord> => newAccountRecord('Primary')
+const primaryAccount = (): Promise<VaultAccountSecretRecord> =>
+  newAccountRecord('Primary')
 async function service() {
   const db = await openWalletDatabase({ name: DB_NAME })
   const sync = createVaultSync()
-  const vault = await VaultService.open({ db, sync, onLock: () => undefined, onDelete: () => undefined, onAccountsChanged: () => undefined })
+  const vault = await VaultService.open({
+    db,
+    sync,
+    onLock: () => undefined,
+    onDelete: () => undefined,
+    onAccountsChanged: () => undefined,
+  })
   return {
     vault,
     close: async () => {
@@ -44,7 +55,9 @@ describe('vault key caching', () => {
     // The vault is still readable with the password after those commits.
     await vault.lock()
     await expect(vault.unlock(PASSWORD)).resolves.toBeDefined()
-    expect((await vault.listAccounts()).map((item) => item.name)).toContain('Renamed')
+    expect((await vault.listAccounts()).map((item) => item.name)).toContain(
+      'Renamed',
+    )
     await close()
   })
   it('reuses the vault salt so the held key stays valid', async () => {
@@ -55,7 +68,9 @@ describe('vault key caching', () => {
     const db = await openWalletDatabase({ name: DB_NAME })
     const envelope = await createRepositories(db).vault.get()
     db.close()
-    const parsed = JSON.parse(JSON.stringify(envelope)) as { kdf: { saltBase64: string; iterations: number } }
+    const parsed = JSON.parse(JSON.stringify(envelope)) as {
+      kdf: { saltBase64: string; iterations: number }
+    }
     expect(parsed.kdf.iterations).toBe(600_000)
     expect(parsed.kdf.saltBase64).toMatch(/^[A-Za-z0-9+/=]+$/u)
     await close()
@@ -67,7 +82,9 @@ describe('vault key caching', () => {
     await vault.lock()
     await expect(vault.addAccount(await primaryAccount())).rejects.toThrow()
     await vault.unlock(PASSWORD)
-    await expect(vault.addAccount(await primaryAccount())).resolves.toBeDefined()
+    await expect(
+      vault.addAccount(await primaryAccount()),
+    ).resolves.toBeDefined()
     await close()
   })
   it('is not weakened into a single derivation for a new vault', async () => {

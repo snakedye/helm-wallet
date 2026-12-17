@@ -4,7 +4,8 @@ import { Button, Card } from '../../app/ui'
 import { amountUnitSymbol } from '../../lib/helm/units'
 import { DangerZoneSettings, RecoverySettings } from '../vault/VaultSettings'
 
-const ROW = 'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-5'
+const ROW =
+  'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-5'
 const OPTION_BUTTONS = 'flex flex-wrap gap-1'
 
 function AppearanceSettings() {
@@ -14,8 +15,15 @@ function AppearanceSettings() {
       <h2 className="text-base font-semibold">Appearance</h2>
       <div role="group" aria-label="Theme" className={OPTION_BUTTONS}>
         {(['system', 'light', 'dark'] as const).map((option) => (
-          <Button key={option} size="sm" variant={theme === option ? 'secondary' : 'ghost'}
-            aria-pressed={theme === option} onClick={() => setTheme(option)}>{option[0].toUpperCase() + option.slice(1)}</Button>
+          <Button
+            key={option}
+            size="sm"
+            variant={theme === option ? 'secondary' : 'ghost'}
+            aria-pressed={theme === option}
+            onClick={() => setTheme(option)}
+          >
+            {option[0].toUpperCase() + option.slice(1)}
+          </Button>
         ))}
       </div>
     </section>
@@ -28,15 +36,21 @@ function UnitSettings() {
       <div className="flex items-center">
         <h2 className="text-base font-semibold">Base unit</h2>
         <HelpTip label="About base units">
-          This sets the unit for balances and payment entry. Helm supports up to six decimals. Micro-helm
-          uses whole numbers. 1 ɛ equals 1,000,000 µɛ.
+          This sets the unit for balances and payment entry. Helm supports up to
+          six decimals. Micro-helm uses whole numbers. 1 ɛ equals 1,000,000 µɛ.
         </HelpTip>
       </div>
       <div role="group" aria-label="Base unit" className={OPTION_BUTTONS}>
         {(['helm', 'micro'] as const).map((value) => (
-          <Button key={value} size="sm" variant={unit === value ? 'secondary' : 'ghost'}
-            aria-pressed={unit === value} onClick={() => setUnit(value)}>
-            {value === 'helm' ? 'Helm' : 'Micro-helm'} ({amountUnitSymbol(value)})
+          <Button
+            key={value}
+            size="sm"
+            variant={unit === value ? 'secondary' : 'ghost'}
+            aria-pressed={unit === value}
+            onClick={() => setUnit(value)}
+          >
+            {value === 'helm' ? 'Helm' : 'Micro-helm'} (
+            {amountUnitSymbol(value)})
           </Button>
         ))}
       </div>
@@ -49,16 +63,32 @@ function AdvancedSettings() {
     <section className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
       <div>
         <h2 className="text-base font-semibold">Advanced mode</h2>
-        <p id="advanced-mode-description" className="text-sm text-muted">Show the Node tab.</p>
+        <p id="advanced-mode-description" className="text-sm text-muted">
+          Show the Node tab.
+        </p>
       </div>
-      <button type="button" role="switch" aria-checked={advancedMode} aria-label="Advanced mode"
-        aria-describedby="advanced-mode-description" onClick={() => setAdvancedMode(!advancedMode)}
-        className="grid min-h-11 shrink-0 place-items-center rounded-full px-1">
-        <span aria-hidden="true"
+      <button
+        type="button"
+        role="switch"
+        aria-checked={advancedMode}
+        aria-label="Advanced mode"
+        aria-describedby="advanced-mode-description"
+        onClick={() => setAdvancedMode(!advancedMode)}
+        className="grid min-h-11 shrink-0 place-items-center rounded-full px-1"
+      >
+        <span
+          aria-hidden="true"
           className={`relative inline-flex h-7 w-12 items-center rounded-full border transition-colors ${
-            advancedMode ? 'border-accent bg-accent' : 'border-control-line bg-surface-muted'}`}>
-          <span className={`size-5 rounded-full bg-surface shadow-sm transition-transform ${
-            advancedMode ? 'translate-x-[22px]' : 'translate-x-[3px]'}`} />
+            advancedMode
+              ? 'border-accent bg-accent'
+              : 'border-control-line bg-surface-muted'
+          }`}
+        >
+          <span
+            className={`size-5 rounded-full bg-surface shadow-sm transition-transform ${
+              advancedMode ? 'translate-x-[22px]' : 'translate-x-[3px]'
+            }`}
+          />
         </span>
       </button>
     </section>
@@ -69,7 +99,11 @@ export function SettingsView() {
     <div className="grid gap-4">
       <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Settings</h2>
       <Card padding="none" className="divide-y divide-line">
-        <RecoverySettings /><UnitSettings /><AppearanceSettings /><AdvancedSettings /><DangerZoneSettings />
+        <RecoverySettings />
+        <UnitSettings />
+        <AppearanceSettings />
+        <AdvancedSettings />
+        <DangerZoneSettings />
       </Card>
     </div>
   )
