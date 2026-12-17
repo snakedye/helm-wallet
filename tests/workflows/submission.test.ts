@@ -970,9 +970,8 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
         getSelectedProfileId: () => liveSelectedId,
         createId: () => 'activity-live-selection',
       },
-      mutate: async (opened) => {
+      mutate: async () => {
         liveSelectedId = OTHER_PROFILE.id
-        await opened.repos.settings.put(SELECTED_PROFILE_KEY, OTHER_PROFILE.id)
       },
     })
     expectProfileRejection(
