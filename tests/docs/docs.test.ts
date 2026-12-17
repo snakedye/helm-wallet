@@ -92,10 +92,10 @@ describe('documentation consistency', () => {
 
   it('documents the revised-only contract, identity limits, and storage cutover', () => {
     const readme = read('README.md')
-    expect(readme).toContain('05a11642ef1e509bcdb920bfae75e18c26c4f15e')
-    expect(readme).toContain('helm-revised-pilot-v1')
-    expect(readme).toContain('helm-revised-data')
-    expect(readme).toMatch(/revised Helm nodes only/i)
+    expect(readme).toContain('05f13abbc6955182d0cea0127dee2a86e77869b2')
+    expect(readme).toContain('HELM_GOSSIP_NAMESPACE')
+    expect(readme).toContain('helm-v03-data')
+    expect(readme).toMatch(/Helm 0\.3 nodes/i)
     expect(readme).toMatch(/dishonest node can lie/i)
     expect(readme).toMatch(/Existing `\.env`/i)
     expect(readme).toMatch(/legacy quarantine or reindex flow/i)
@@ -115,22 +115,20 @@ describe('documentation consistency', () => {
     const troubleshooting = read('docs/troubleshooting.md')
     expect(troubleshooting).toContain('storage_profile_mismatch')
     expect(troubleshooting).toMatch(/no legacy quarantine or reindex flow/i)
-    expect(troubleshooting).toContain('helm-revised-data')
+    expect(troubleshooting).toContain('helm-v03-data')
     expect(troubleshooting).toMatch(/Legacy network/)
 
     const glossary = read('docs/glossary.md')
-    expect(glossary).toContain('05a11642ef1e509bcdb920bfae75e18c26c4f15e')
+    expect(glossary).toContain('05f13abbc6955182d0cea0127dee2a86e77869b2')
     expect(glossary).toMatch(/credited work/i)
     expect(glossary).toMatch(/storage_profile_mismatch/)
     expect(glossary).toMatch(/no legacy quarantine or reindex flow/i)
 
     const release = read('docs/release.md')
-    expect(release).toContain('helm-revised-data')
-    expect(release).toMatch(/old `helm-data`/i)
+    expect(release).toContain('helm-v03-data')
     expect(release).toMatch(/IndexedDB v5|v5 database/i)
-    expect(release).toContain('HELM_NETWORK_PROFILE')
+    expect(release).toContain('HELM_GOSSIP_NAMESPACE')
     expect(release).toMatch(/override Compose defaults/i)
-    expect(release).toMatch(/helm-revised-pilot-v1/)
   })
 
   it('does not describe the removed quarantine and reindex flow as current behavior', () => {

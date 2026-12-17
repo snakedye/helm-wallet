@@ -909,7 +909,7 @@ function infoResponse(overrides: Record<string, unknown> = {}): Response {
       syncing: false,
       tip_hash: 'aa'.repeat(32),
       tip_height: 42,
-      profile: 'helm-revised-pilot-v1',
+      network_name: 'helm-wallet',
       network_id: NODE_PROFILE.network.networkId,
       genesis_hash: NODE_PROFILE.network.genesisHash,
       initial_supply: '1000000000',

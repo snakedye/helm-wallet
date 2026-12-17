@@ -4,7 +4,7 @@ import { useApp } from '../../app/appContext'
 import type { NodeProfileProbe } from '../../app/appContext'
 import { Icon } from '../../app/icons'
 import { Badge, Button, Card, InlineNotice } from '../../app/ui'
-import { REVISED_PILOT_BINDING } from '../../lib/helm/schemas'
+import { HELM_03_BINDING } from '../../lib/helm/schemas'
 import type { NetworkBinding, NodeProfile } from '../../lib/helm/types'
 import { ConnectionStatus } from './ConnectionStatus'
 import { NodeProfileForm } from './NodeProfileForm'
@@ -256,7 +256,7 @@ export function NodeSettings() {
               const builtIn =
                 profile.dedicated || profile.id === dedicatedProfile?.id
               const binding: NetworkBinding | undefined = builtIn
-                ? (profile.network ?? { ...REVISED_PILOT_BINDING })
+                ? (profile.network ?? { ...HELM_03_BINDING })
                 : profile.network
               const isBound = binding !== undefined
               const bindingId = `${bindingIdPrefix}-${index}-network-binding`
@@ -305,10 +305,10 @@ export function NodeSettings() {
                         {builtIn ? (
                           <>
                             <p className="text-xs font-medium text-muted">
-                              Built-in pilot binding (read-only)
+                              Built-in network binding (read-only)
                             </p>
                             <BindingDetails
-                              binding={binding ?? { ...REVISED_PILOT_BINDING }}
+                              binding={binding ?? { ...HELM_03_BINDING }}
                             />
                           </>
                         ) : isBound && binding !== undefined ? (
@@ -421,9 +421,9 @@ export function NodeSettings() {
                       ) : null}
                       <dl className="mt-3 grid gap-2 text-sm">
                         <div className="min-w-0">
-                          <dt className="text-xs text-muted">Reported profile</dt>
+                          <dt className="text-xs text-muted">Gossip namespace</dt>
                           <dd className="mt-0.5 font-mono text-xs break-all">
-                            {networkReview.probe.info.profile}
+                            {networkReview.probe.info.network_name || 'Not configured'}
                           </dd>
                         </div>
                         <div className="min-w-0">

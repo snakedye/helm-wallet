@@ -65,10 +65,8 @@ describe('publishing workflow', () => {
   })
 
   it('documents the revised-network fresh-volume cutover and rollback', () => {
-    expect(RELEASE).toContain('helm-revised-data')
-    expect(RELEASE).toMatch(/old `helm-data`/i)
-    expect(RELEASE).toContain('helm-revised-pilot-v1')
-    expect(RELEASE).toContain('HELM_NETWORK_PROFILE')
+    expect(RELEASE).toContain('helm-v03-data')
+    expect(RELEASE).toContain('HELM_GOSSIP_NAMESPACE')
     expect(RELEASE).toContain('storage_profile_mismatch')
     expect(RELEASE).toMatch(/existing `\.env`/i)
     expect(RELEASE).toMatch(/override Compose defaults/i)

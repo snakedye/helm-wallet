@@ -9,7 +9,7 @@ import { NodeSettings } from '../../src/features/settings/NodeSettings'
 import { NodeView } from '../../src/features/settings/NodeView'
 import { SettingsView } from '../../src/features/settings/SettingsView'
 import { DeleteVaultDialog } from '../../src/features/vault/dialogs'
-import { REVISED_PILOT_BINDING } from '../../src/lib/helm/schemas'
+import { HELM_03_BINDING } from '../../src/lib/helm/schemas'
 import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile } from '../../src/lib/helm/types'
 import { makeAppContext } from '../app/appFixture'
@@ -28,7 +28,7 @@ const ACCOUNT = {
 }
 const SECRET = '33'.repeat(32)
 
-const PILOT = { ...REVISED_PILOT_BINDING }
+const PILOT = { ...HELM_03_BINDING }
 const DEDICATED: NodeProfile = {
   id: 'dedicated',
   name: 'Dedicated Node',
@@ -49,7 +49,7 @@ const NODE_INFO: RevisedNodeInfo = {
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 12n,
-  profile: 'helm-revised-pilot-v1',
+  network_name: 'helm-wallet',
   network_id: PILOT.networkId,
   genesis_hash: PILOT.genesisHash,
   initial_supply: 1_000_000n,
@@ -280,7 +280,7 @@ describe('accounts and settings accessibility', () => {
     })
     await waitFor(() => expect(heading).toHaveFocus())
     expect(review).toHaveAttribute('aria-labelledby', heading.id)
-    expect(within(review).getByText(NODE_INFO.profile)).toBeInTheDocument()
+    expect(within(review).getByText(NODE_INFO.network_name)).toBeInTheDocument()
     expect(within(review).getByText(PILOT.networkId)).toHaveClass('break-all')
     expect(within(review).getByText(PILOT.genesisHash)).toHaveClass(
       'break-all',

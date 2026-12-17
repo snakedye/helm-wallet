@@ -11,12 +11,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppContextHarness } from '../../src/app/appContext'
 import type { NodeProfileProbe } from '../../src/app/appContext'
 import { NodeSettings } from '../../src/features/settings/NodeSettings'
-import { REVISED_PILOT_BINDING } from '../../src/lib/helm/schemas'
+import { HELM_03_BINDING } from '../../src/lib/helm/schemas'
 import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { NetworkBinding, NodeProfile } from '../../src/lib/helm/types'
 import { makeAppContext } from '../app/appFixture'
 
-const PILOT_BINDING: NetworkBinding = { ...REVISED_PILOT_BINDING }
+const PILOT_BINDING: NetworkBinding = { ...HELM_03_BINDING }
 const OTHER_BINDING: NetworkBinding = {
   networkId: 'cc'.repeat(32),
   genesisHash: 'dd'.repeat(32),
@@ -53,7 +53,7 @@ const INFO: RevisedNodeInfo = {
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 123n,
-  profile: 'helm-revised-pilot-v1',
+  network_name: 'helm-wallet',
   network_id: PILOT_BINDING.networkId,
   genesis_hash: PILOT_BINDING.genesisHash,
   initial_supply: 1_000_000n,
@@ -132,7 +132,7 @@ describe('node settings view', () => {
       .closest('li')
     expect(dedicatedItem).not.toBeNull()
     expect(
-      within(dedicatedItem!).getByText('Built-in pilot binding (read-only)'),
+      within(dedicatedItem!).getByText('Built-in network binding (read-only)'),
     ).toBeInTheDocument()
     expect(
       within(dedicatedItem!).getByText(PILOT_BINDING.networkId),
@@ -200,7 +200,7 @@ describe('node settings view', () => {
   it('probes a fresh /info response and requires explicit confirmation before saving a binding', async () => {
     const user = userEvent.setup()
     const probe = makeProbe(PILOT_BINDING, {
-      profile: 'custom-revised-node',
+      network_name: 'custom-revised-node',
     })
     const { app } = renderSettings({
       probeProfile: vi.fn(async () => probe),
@@ -349,7 +349,7 @@ describe('node settings view', () => {
   it('probes fresh /info and shows the reported identity before binding an unbound profile', async () => {
     const user = userEvent.setup()
     const probe = makeProbe(PILOT_BINDING, {
-      profile: 'unbound-revised-node',
+      network_name: 'unbound-revised-node',
     })
     const { app } = renderSettings({
       probeProfile: vi.fn(async () => probe),

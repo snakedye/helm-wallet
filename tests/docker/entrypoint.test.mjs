@@ -154,36 +154,31 @@ describe('helm node entrypoint key lifecycle', () => {
   })
 })
 
-describe('helm node entrypoint revised defaults', () => {
-  it('defaults to the revised pilot profile without enabling mining or bootstrap', () => {
+describe('helm node entrypoint storage and mining settings', () => {
+  it('defaults to full storage without enabling mining', () => {
     const dir = makeDir()
-    const keyFile = resolve(dir, 'secret.key')
     const result = runEntrypointCommand({
       dir,
-      keyFile,
+      keyFile: resolve(dir, 'secret.key'),
       command:
-        'printf "%s|%s|%s|%s|%s|%s|%s|%s" "$HELM_NETWORK_PROFILE" "$HELM_NETWORK_NAME" "$HELM_API_PORT" "$HELM_P2P_PORT" "$HELM_INDEX_DB_PATH" "$HELM_BLOCK_FILE" "${HELM_BOOTSTRAP_MULTIADDR-}" "${HELM_MINING_DIFFICULTY-}"',
+        'printf "%s|%s|%s|%s|%s" "$HELM_API_PORT" "$HELM_P2P_PORT" "$HELM_INDEX_DB_PATH" "$HELM_BLOCK_FILE" "${HELM_MINING_ENABLED-}"',
     })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(
       result.stdout,
-      'helm-revised-pilot-v1|helm-exp-pilot|3333|9000|/var/lib/helm/index.db|/var/lib/helm/blocks.dat||',
+      '3333|9000|/var/lib/helm/index.db|/var/lib/helm/blocks.dat|',
     )
   })
 
-  it('honors explicit revised profile and network overrides', () => {
+  it('preserves an empty block file setting for pruned storage', () => {
     const dir = makeDir()
-    const keyFile = resolve(dir, 'secret.key')
     const result = runEntrypointCommand({
       dir,
-      keyFile,
-      env: {
-        HELM_NETWORK_PROFILE: 'file:/profiles/custom.json',
-        HELM_NETWORK_NAME: 'review-net',
-      },
-      command: 'printf "%s|%s" "$HELM_NETWORK_PROFILE" "$HELM_NETWORK_NAME"',
+      keyFile: resolve(dir, 'secret.key'),
+      env: { HELM_BLOCK_FILE: '', HELM_GOSSIP_NAMESPACE: 'review-net' },
+      command: 'printf "%s|%s" "$HELM_BLOCK_FILE" "$HELM_GOSSIP_NAMESPACE"',
     })
     assert.equal(result.status, 0, result.stderr)
-    assert.equal(result.stdout, 'file:/profiles/custom.json|review-net')
+    assert.equal(result.stdout, '|review-net')
   })
 })

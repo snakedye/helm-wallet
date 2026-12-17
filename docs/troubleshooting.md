@@ -38,15 +38,15 @@ The node answered but did not return the exact revised `/info` fields, or return
 
 ## The revised node will not start after upgrade
 
-A revised node requires fresh or matching revised storage. Legacy v1 storage, storage for another network profile, or an unsupported schema fails startup with `storage_profile_mismatch` and leaves existing data unchanged. The wallet cannot repair node storage and shows the node as unreachable. There is no legacy quarantine or reindex flow; do not delete `index.db` to attempt a reindex.
+A revised node requires fresh or matching revised storage. Legacy v1 storage, storage for another network profile, or an unsupported schema fails startup with `storage_profile_mismatch`. An unclean index may undergo redb recovery before the identity check. The wallet cannot repair node storage and shows the node as unreachable. There is no legacy quarantine or reindex flow; do not delete `index.db` to attempt a reindex.
 
-1. Stop the old stack and back up the encrypted wallet vault. Review any existing `.env` values because they override Compose defaults, including the network profile, gossip name, bootstrap peer, dedicated label, and mining setting.
-2. Keep the old `helm-data` volume untouched for rollback. Do not mount it as revised node storage.
-3. Start the revised stack with the fresh `helm-revised-data` volume mounted at `/var/lib/helm`. A custom `file:<path>` network profile needs its own node storage and custom wallet connection.
+1. Stop the old stack and back up the encrypted wallet vault. Review any existing `.env` values because they override Compose defaults, including the gossip namespace, bootstrap peer, dedicated label, and mining setting.
+2. Use a fresh volume when moving from an earlier chain.
+3. Start the revised stack with the fresh `helm-v03-data` volume mounted at `/var/lib/helm`.
 4. Check the node logs for `storage_profile_mismatch` and confirm a successful `/info` response.
-5. Unlock the wallet, verify the accounts and addresses, and confirm the revised pilot identity or enroll the custom node. Legacy balances belong to the old chain and are not carried over; old local history is labeled `Legacy network`.
+5. Unlock the wallet, verify the accounts and addresses, and confirm the Helm 0.3 identity or enroll the custom node. Legacy balances belong to the old chain and are not carried over; old local history is labeled `Legacy network`.
 
-`docker compose down -v` destroys the whole `helm-revised-data` volume, including the current node key and ledger. It is not a storage reset or reindex procedure. For rollback, keep the old node binaries/configuration with the old `helm-data` volume and use the previous wallet on its prior browser-profile snapshot or a separate browser profile/origin, because the older app cannot directly open the migrated IndexedDB v5 database. See the [release guide](release.md).
+`docker compose down -v` destroys the whole `helm-v03-data` volume, including the current node key and ledger. It is not a storage reset or reindex procedure. See the [release guide](release.md).
 
 ## The wallet reports unbound or network mismatch
 
@@ -145,7 +145,7 @@ The Clipboard API may be unavailable outside a secure context. Select the addres
 
 ## Docker node data disappeared
 
-`docker compose down -v` deletes the current `helm-revised-data` volume, including the node key and ledger. Use `docker compose down` without `-v` to preserve it. Back up both node volumes if node identity or rollback matters: the previous `helm-data` volume is not mounted by the revised stack and should remain untouched for rollback.
+`docker compose down -v` deletes the current `helm-v03-data` volume, including the node key and ledger. Use `docker compose down` without `-v` to preserve it.
 
 ## Playwright cannot launch Firefox or WebKit
 

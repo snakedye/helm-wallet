@@ -2,6 +2,8 @@ import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { stringify as stringifyLosslessJson } from 'lossless-json'
 
+import { parseTransaction } from '../../src/lib/helm/json'
+import { computeTransactionHash } from '../../src/lib/helm/transaction'
 import type { OutputEntry } from '../../src/lib/helm/types'
 
 export interface RecordedRequest {
@@ -17,11 +19,6 @@ export interface RecordingStub {
   readonly outputsRequests: RecordedRequest[]
   readonly transactionRequests: RecordedRequest[]
   close(): Promise<void>
-}
-
-export interface RecordingStubOptions {
-  /** JSON payload returned by POST /transactions. Defaults to 32 zero bytes. */
-  readonly broadcastHash?: readonly number[]
 }
 
 function serializeOutputEntry(entry: OutputEntry): string {
@@ -57,20 +54,13 @@ async function readBody(request: NodeJS.ReadableStream): Promise<string> {
  *
  * `POST /outputs/search` returns the crafted UTXOs and `POST /transactions`
  * records the complete signed request before returning HTTP 201 with a
- * syntactically valid 32-byte transaction hash array.
+ * 32-byte hash of the transaction it received.
  */
 export async function startRecordingStub(
   outputs: readonly OutputEntry[],
-  options: RecordingStubOptions = {},
 ): Promise<RecordingStub> {
   const outputsRequests: RecordedRequest[] = []
   const transactionRequests: RecordedRequest[] = []
-  const broadcastHash = options.broadcastHash ?? Array.from({ length: 32 }, () => 0)
-
-  if (broadcastHash.length !== 32) {
-    throw new Error('broadcastHash must contain exactly 32 bytes')
-  }
-
   const server = createServer((request, response) => {
     void (async () => {
       const method = request.method ?? ''
@@ -104,10 +94,11 @@ export async function startRecordingStub(
       }
 
       if (method === 'POST' && path === '/transactions') {
+        const hash = computeTransactionHash(parseTransaction(body))
         transactionRequests.push(recorded)
         response.statusCode = 201
         response.setHeader('Content-Type', 'application/json')
-        response.end(JSON.stringify(broadcastHash))
+        response.end(JSON.stringify(Array.from(hash)))
         return
       }
 

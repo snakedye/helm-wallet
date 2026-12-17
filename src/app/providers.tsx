@@ -900,7 +900,7 @@ export function AppProviders({
     async (id: string, expectedNetwork: NetworkBinding): Promise<NodeProfile> => {
       if (id === dedicatedProfile?.id) {
         throw new Error(
-          'The dedicated profile uses the built-in pilot network binding.',
+          'The dedicated profile uses the built-in Helm 0.3 network binding.',
         )
       }
       const snapshot = customProfiles.find((profile) => profile.id === id)

@@ -3,7 +3,7 @@ import {
   nodeProfilesEqual,
   normalizeNodeProfile,
 } from '../../lib/helm/profile'
-import { REVISED_PILOT_BINDING } from '../../lib/helm/schemas'
+import { HELM_03_BINDING } from '../../lib/helm/schemas'
 import type { RevisedNodeInfo } from '../../lib/helm/schemas'
 import type { NetworkBinding, NodeProfile } from '../../lib/helm/types'
 import type { SettingsRepository } from '../../lib/storage/db'
@@ -56,7 +56,7 @@ export function dedicatedProfileFromConfig(
     baseUrl: config.dedicatedNode.baseUrl,
     networkLabel: config.dedicatedNode.networkLabel,
     dedicated: true,
-    network: { ...REVISED_PILOT_BINDING },
+    network: { ...HELM_03_BINDING },
   }
 }
 

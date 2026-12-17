@@ -66,6 +66,7 @@ interface CliSendReport {
   amount: bigint
   recipient: string
   change: bigint
+  fee: bigint
   transactionHash: string
   status: string
 }
@@ -118,6 +119,7 @@ function parseCliReport(stdout: string): CliSendReport {
     amount: units('Amount'),
     recipient: text('Recipient'),
     change: units('Change'),
+    fee: units('Fee'),
     transactionHash: text('Transaction Hash'),
     status: text('Status'),
   }
@@ -292,7 +294,7 @@ describe('pinned recording helm-cli exact-match parity', () => {
         expect(normalizeHex(report.recipient)).toBe(fixture.recipient)
         expect(report.change).toBe(fixture.total - fixture.amount)
         expect(report.status).toContain('Success')
-        expect(normalizeHex(report.transactionHash)).toBe('00'.repeat(32))
+        expect(normalizeHex(report.transactionHash)).toBe(signed.hash)
 
         const captured = parseWireTransaction(stub.transactionRequests[0].body)
         expect(captured).toEqual(signed.payload)
@@ -601,6 +603,8 @@ describe('pinned helm-core policy differentials', () => {
     expect(exactMaxRust.transaction.outputs[0].amount).toBe(MAX_U64)
 
     const amount = MAX_U64 - 10_000n
+    const fee = 37n
+    const change = 10_000n - fee
     const utxo: OutputEntry = {
       id: { tx_hash: deterministicHash('policy:large-u64:utxo'), index: 255 },
       output: {
@@ -616,10 +620,11 @@ describe('pinned helm-core policy differentials', () => {
       senderAddress: account.address,
       recipient,
       amount,
+      fee,
       utxos: [utxo],
     })
     expect(plan.outputs[0].amount).toBe(amount)
-    expect(plan.outputs[1].amount).toBe(10_000n)
+    expect(plan.outputs[1].amount).toBe(change)
 
     const signed = await signPayment(plan, account.secretKey)
     const rust = await runFixture({
@@ -629,7 +634,7 @@ describe('pinned helm-core policy differentials', () => {
     })
     expectRustParity(signed, rust, [utxo.id], plan.outputs)
     expect(rust.transaction.outputs[0].amount).toBe(amount)
-    expect(rust.transaction.outputs[1].amount).toBe(10_000n)
+    expect(rust.transaction.outputs[1].amount).toBe(change)
     expect(rust.transaction.outputs[0].amount).toBeGreaterThan(
       BigInt(Number.MAX_SAFE_INTEGER),
     )
@@ -641,13 +646,15 @@ describe('pinned helm-core policy differentials', () => {
         secretKeyHex: secretHex(secret),
         recipient,
         amount,
+        fee,
       })
       expect(cli.status, cli.stderr).toBe(0)
       expect(stub.transactionRequests).toHaveLength(1)
       const report = parseCliReport(cli.stdout)
       expect(report.spendableBalance).toBe(MAX_U64)
       expect(report.amount).toBe(amount)
-      expect(report.change).toBe(10_000n)
+      expect(report.fee).toBe(fee)
+      expect(report.change).toBe(change)
       expect(normalizeHex(report.hash)).toBe(signed.hash)
       const body = stub.transactionRequests[0].body
       expect(parseWireTransaction(body)).toEqual(signed.payload)
@@ -696,7 +703,7 @@ describe('pinned helm-core policy differentials', () => {
     )
   })
 
-  it('caps payment selection at 255 inputs and keeps CLI parity', async () => {
+  it('keeps the wallet at 255 inputs while the CLI takes 256', async () => {
     const secret = deterministicSecret('policy:255-input-cap')
     const account = await accountFromSecretKey(secret)
     const recipient = (
@@ -754,11 +761,19 @@ describe('pinned helm-core policy differentials', () => {
       })
       expect(cli.status, cli.stderr).toBe(0)
       const report = parseCliReport(cli.stdout)
-      expect(report.spendableBalance).toBe(2_550n)
-      expect(report.change).toBe(9n)
-      expect(normalizeHex(report.hash)).toBe(signed.hash)
+      expect(report.spendableBalance).toBe(3_550n)
+      expect(report.change).toBe(1_009n)
       const captured = parseWireTransaction(stub.transactionRequests[0].body)
-      expect(captured).toEqual(signed.payload)
+      expect(captured.inputs.map((input) => input.output_id)).toEqual(
+        utxos.map((entry) => entry.id),
+      )
+      const cliRust = await runFixture({
+        outpoints: utxos.map((entry) => entry.id),
+        outputs: captured.outputs,
+        secrets: [secretHex(secret)],
+      })
+      expect(captured).toEqual(parseRustTransaction(cliRust))
+      expect(normalizeHex(report.hash)).toBe(normalizeHex(cliRust.hash))
     } finally {
       await stub.close()
     }

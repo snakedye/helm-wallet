@@ -199,7 +199,7 @@ test('saves an unbound custom profile and confirms its reported network', async 
   await fillCustomProfile()
   const review = page.getByRole('group', { name: 'Review network' })
   await expect(review).toBeVisible()
-  await expect(review.getByText('helm-revised-pilot-v1')).toBeVisible()
+  await expect(review.getByText('helm-wallet')).toBeVisible()
   await expect(review.getByText(PILOT_NETWORK_ID)).toBeVisible()
   await expect(review.getByText(PILOT_GENESIS_HASH)).toBeVisible()
   await expect(
@@ -244,7 +244,7 @@ test('saves an unbound custom profile and confirms its reported network', async 
     name: 'Review network binding',
   })
   await expect(bindingReview).toBeVisible()
-  await expect(bindingReview.getByText('helm-revised-pilot-v1')).toBeVisible()
+  await expect(bindingReview.getByText('helm-wallet')).toBeVisible()
   await expect(bindingReview.getByText(PILOT_NETWORK_ID)).toBeVisible()
   await expect(bindingReview.getByText(PILOT_GENESIS_HASH)).toBeVisible()
   await expect(

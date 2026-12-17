@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const fixtures = []
-const HELM_COMMIT = '05a11642ef1e509bcdb920bfae75e18c26c4f15e'
+const HELM_COMMIT = '05f13abbc6955182d0cea0127dee2a86e77869b2'
 
 function makeEnvFile(contents) {
   const dir = mkdtempSync(resolve(tmpdir(), 'helm-wallet-compose-'))
@@ -111,10 +111,10 @@ describe('compose default deployment', () => {
     )
     assert.ok(mount, 'node data directory must be mounted')
     assert.equal(mount.type, 'volume')
-    assert.equal(mount.source, 'helm-revised-data')
+    assert.equal(mount.source, 'helm-v03-data')
     const volumeNames = Object.keys(config.volumes ?? {})
     assert.ok(
-      volumeNames.includes('helm-revised-data'),
+      volumeNames.includes('helm-v03-data'),
       'the revised node volume must be declared at the top level',
     )
     assert.ok(
@@ -123,15 +123,15 @@ describe('compose default deployment', () => {
     )
   })
 
-  it('uses the revised pilot profile and disabled mining defaults', () => {
+  it('uses full storage and disabled mining defaults', () => {
     const env = node.environment ?? {}
-    assert.equal(env.HELM_NETWORK_PROFILE, 'helm-revised-pilot-v1')
-    assert.equal(env.HELM_NETWORK_NAME, 'helm-exp-pilot')
+    assert.equal(env.HELM_GOSSIP_NAMESPACE, '')
     assert.equal(env.HELM_API_PORT, '3333')
     assert.equal(env.HELM_P2P_PORT, '9000')
     assert.equal(env.HELM_INDEX_DB_PATH, '/var/lib/helm/index.db')
     assert.equal(env.HELM_BLOCK_FILE, '/var/lib/helm/blocks.dat')
-    assert.equal(env.HELM_MINING_DIFFICULTY, '')
+    assert.equal(env.HELM_MINING_ENABLED, 'false')
+    assert.equal(env.HELM_MINING_LAZY, 'true')
     assert.equal(env.HELM_BOOTSTRAP_MULTIADDR, '')
   })
 
@@ -148,7 +148,7 @@ describe('compose default deployment', () => {
     assert.equal(env.HOST, '0.0.0.0')
     assert.equal(env.PORT, '8080')
     assert.equal(env.HELM_DEDICATED_NODE_URL, 'http://helm-node:3333')
-    assert.equal(env.HELM_DEDICATED_NETWORK_LABEL, 'Helm revised pilot')
+    assert.equal(env.HELM_DEDICATED_NETWORK_LABEL, 'Helm 0.3')
     assert.ok(env.HELM_ALLOWED_HOSTS.includes('localhost'))
     assert.ok(env.HELM_ALLOWED_HOSTS.includes('127.0.0.1'))
     assert.ok('HELM_PUBLIC_ORIGIN' in env)
@@ -179,12 +179,11 @@ describe('compose development override', () => {
   const node = service(config, 'helm-node')
   const wallet = service(config, 'wallet')
 
-  it('keeps revised pilot defaults and mining disabled in development', () => {
-    assert.equal(node.environment.HELM_NETWORK_PROFILE, 'helm-revised-pilot-v1')
-    assert.equal(node.environment.HELM_NETWORK_NAME, 'helm-exp-pilot')
-    assert.equal(node.environment.HELM_MINING_DIFFICULTY, '')
+  it('keeps full storage defaults and mining disabled in development', () => {
+    assert.equal(node.environment.HELM_GOSSIP_NAMESPACE, '')
+    assert.equal(node.environment.HELM_MINING_ENABLED, 'false')
     assert.equal(node.environment.HELM_BOOTSTRAP_MULTIADDR, '')
-    assert.equal(wallet.environment.HELM_DEDICATED_NETWORK_LABEL, 'Helm revised pilot')
+    assert.equal(wallet.environment.HELM_DEDICATED_NETWORK_LABEL, 'Helm 0.3')
   })
 
   it('keeps the node API private and wallet on loopback', () => {
@@ -222,10 +221,11 @@ describe('compose publication overrides', () => {
   it('honors reviewed revised-network settings from an existing environment file', () => {
     const envFile = makeEnvFile(
       [
-        'HELM_NETWORK_PROFILE=file:/profiles/custom.json',
-        'HELM_NETWORK_NAME=review-net',
+        'HELM_GOSSIP_NAMESPACE=review-net',
         'HELM_BOOTSTRAP_MULTIADDR=/ip4/203.0.113.10/tcp/9000',
-        'HELM_MINING_DIFFICULTY=20',
+        'HELM_MINING_ENABLED=true',
+        'HELM_MINING_LAZY=false',
+        'HELM_BLOCK_FILE=',
         'HELM_DEDICATED_NETWORK_LABEL=Reviewed pilot',
         '',
       ].join('\n'),
@@ -233,13 +233,14 @@ describe('compose publication overrides', () => {
     const config = composeConfig({ envFile })
     const wallet = service(config, 'wallet')
     const node = service(config, 'helm-node')
-    assert.equal(node.environment.HELM_NETWORK_PROFILE, 'file:/profiles/custom.json')
-    assert.equal(node.environment.HELM_NETWORK_NAME, 'review-net')
+    assert.equal(node.environment.HELM_GOSSIP_NAMESPACE, 'review-net')
     assert.equal(
       node.environment.HELM_BOOTSTRAP_MULTIADDR,
       '/ip4/203.0.113.10/tcp/9000',
     )
-    assert.equal(node.environment.HELM_MINING_DIFFICULTY, '20')
+    assert.equal(node.environment.HELM_MINING_ENABLED, 'true')
+    assert.equal(node.environment.HELM_MINING_LAZY, 'false')
+    assert.equal(node.environment.HELM_BLOCK_FILE, '')
     assert.equal(wallet.environment.HELM_DEDICATED_NETWORK_LABEL, 'Reviewed pilot')
   })
 })
@@ -255,9 +256,8 @@ describe('checked-in environment example', () => {
       'HELM_ALLOWED_HOSTS=',
       'HELM_PUBLIC_ORIGIN=',
       'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
-      'HELM_DEDICATED_NETWORK_LABEL=Helm revised pilot',
-      'HELM_NETWORK_PROFILE=helm-revised-pilot-v1',
-      'HELM_NETWORK_NAME=helm-exp-pilot',
+      'HELM_DEDICATED_NETWORK_LABEL=Helm 0.3',
+      'HELM_GOSSIP_NAMESPACE=',
       'HELM_P2P_PORT=9000',
     ]) {
       assert.ok(example.includes(line), `missing ${line}`)
@@ -266,11 +266,10 @@ describe('checked-in environment example', () => {
 
   it('contains no real node secret, legacy bootstrap peer, or mining default', () => {
     assert.match(example, /^HELM_SECRET_KEY=\s*$/mu)
-    assert.match(example, /^HELM_MINING_DIFFICULTY=\s*$/mu)
+    assert.match(example, /^HELM_MINING_ENABLED=false$/mu)
     assert.match(example, /^HELM_BOOTSTRAP_MULTIADDR=\s*$/mu)
     assert.doesNotMatch(example, /142\.137\.247\.78|helm-testnet/u)
-    assert.match(example, /helm-revised-data/u)
-    assert.match(example, /actual difficulty[\s\S]{0,80}profile[\s\S]{0,40}parent mask/iu)
+    assert.match(example, /helm-v03-data/u)
     assert.match(example, /Existing \.env files are never replaced[\s\S]*override the Compose defaults/iu)
     assert.match(example, /dishonest node can still lie/iu)
   })

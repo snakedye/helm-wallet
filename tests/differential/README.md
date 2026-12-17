@@ -7,7 +7,7 @@ side: the CLI and `helm-core` are compiled from the pinned commit.
 ## Pinned source
 
 - Repository: `https://github.com/snakedye/helm.git`
-- Commit: `05a11642ef1e509bcdb920bfae75e18c26c4f15e`
+- Commit: `05f13abbc6955182d0cea0127dee2a86e77869b2`
 - CLI: `helm-cli/src/main.rs` (`send-to`)
 - Core: `helm-core/src/transaction.rs` (`sighash`, `Transaction::hash`,
   `Output::to_address`)
@@ -28,9 +28,10 @@ transaction are also compared losslessly with production wire JSON encoding.
 - `recording-cli.test.ts`: 36 deterministic single/multi-input exact-match
   fixtures plus core-policy differentials: zero change, sufficient prefix, the
   255-input payment cap, arbitrary explicit plans at outpoint index 255,
-  data-tagged V1 address and plan parity, full-range `u64` amounts, a V3
-  read-only transaction hash, and 0/1/2/255 fixed-width input/output count
-  vectors. It also verifies cache provenance metadata names the revised commit.
+  data-tagged V1 address and plan parity, full-range `u64` amounts with an
+  explicit CLI fee, a V3 read-only transaction hash, and 0/1/2/255 fixed-width
+  input/output count vectors. It covers the CLI’s 256-input selection alongside
+  the wallet’s 255-input cap and verifies the cache provenance.
 - `fixtures.ts`: deterministic secret, recipient, UTXO, amount, and change
   generation. Every multi-input fixture satisfies
   `sum(first n-1) < amount < sum(all n)` with non-zero change, so the CLI and
@@ -38,7 +39,7 @@ transaction are also compared losslessly with production wire JSON encoding.
 - `stub.ts`: recording HTTP stub. `POST /outputs/search` returns the crafted
   `OutputEntry[]` with exact JSON `u64` amounts; `POST /transactions` records
   the complete signed body and returns HTTP 201 with a 32-byte hash array for
-  the CLI decoder.
+  the CLI decoder. The CLI verifies the response against its locally computed hash.
 - `../fixtures/rust-helm/`: policy-free Rust fixture crate linked to the same
   pinned `helm-core`. It reads explicit outpoints, outputs (including nonzero
   versions above V1), secrets, and optional V1 address-derivation probes from
@@ -51,16 +52,15 @@ By default the test clones the pinned repository and builds both binaries once
 in `beforeAll` (15-minute build timeout) under:
 
 ```text
-${TMPDIR:-/tmp}/helm-wallet-differential/05a11642ef1e509bcdb920bfae75e18c26c4f15e
-${TMPDIR:-/tmp}/helm-wallet-differential/fixture-target/05a11642ef1e509bcdb920bfae75e18c26c4f15e
+${TMPDIR:-/tmp}/helm-wallet-differential/05f13abbc6955182d0cea0127dee2a86e77869b2
+${TMPDIR:-/tmp}/helm-wallet-differential/fixture-target/05f13abbc6955182d0cea0127dee2a86e77869b2
 ```
 
 The build writes provenance to `build-info.json` and the commit-keyed
-`build-info-05a11642ef1e509bcdb920bfae75e18c26c4f15e.json` in the cache root.
+`build-info-05f13abbc6955182d0cea0127dee2a86e77869b2.json` in the cache root.
 Each record contains the source revision, checkout, Cargo/Rust versions, target
 architecture, `hashCountWidthBytes: 8`, Node version, repository URL, and
-generated timestamp. Relative paths in `Cargo.toml` are satisfied by a
-git-ignored `helm-core` symlink created during setup.
+generated timestamp. The fixture project is staged inside the cache and uses a direct path to the pinned `helm-core`, so Cargo can resolve its upstream workspace settings.
 
 Environment overrides:
 

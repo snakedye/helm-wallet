@@ -9,7 +9,7 @@ import {
 import { HelmNodeRejectedError } from '../../src/lib/helm/errors'
 import { planPayment } from '../../src/lib/helm/payment'
 import {
-  REVISED_PILOT_BINDING,
+  HELM_03_BINDING,
   type RevisedNodeInfo,
 } from '../../src/lib/helm/schemas'
 import {
@@ -38,12 +38,11 @@ import {
 import {
   INTERNAL_NODE_URL,
   MINER_SECRET,
-  PILOT_BOOTSTRAP_DIFFICULTY,
-  PILOT_BOOTSTRAP_REWARD,
-  PILOT_INITIAL_SUPPLY,
-  PILOT_WORK_PER_BLOCK,
+  HELM_03_BOOTSTRAP_DIFFICULTY,
+  HELM_03_BOOTSTRAP_REWARD,
+  HELM_03_INITIAL_SUPPLY,
+  HELM_03_WORK_PER_BLOCK,
   RECIPIENT_SECRET,
-  REVISED_PILOT_PROFILE,
   ComposeStack,
   addressOutputs,
   broadcastZeroSelfSend,
@@ -148,13 +147,12 @@ function expectDataFiles(output: string): void {
   expect(indexSize).toBeGreaterThan(0)
 }
 
-function assertPilotIdentity(info: RevisedNodeInfo): void {
+function assertHelm03Identity(info: RevisedNodeInfo): void {
   expect(info.status).toBe('ok')
   expect(info.syncing).toBe(false)
-  expect(info.profile).toBe(REVISED_PILOT_PROFILE)
-  expect(info.network_id).toBe(REVISED_PILOT_BINDING.networkId)
-  expect(info.genesis_hash).toBe(REVISED_PILOT_BINDING.genesisHash)
-  expect(info.initial_supply).toBe(PILOT_INITIAL_SUPPLY)
+  expect(info.network_id).toBe(HELM_03_BINDING.networkId)
+  expect(info.genesis_hash).toBe(HELM_03_BINDING.genesisHash)
+  expect(info.initial_supply).toBe(HELM_03_INITIAL_SUPPLY)
 }
 
 beforeAll(async () => {
@@ -197,14 +195,14 @@ describe('funded real-node flow over the Compose gateway', () => {
     )
 
     const info = await waitForGatewayInfo(client)
-    assertPilotIdentity(info)
+    assertHelm03Identity(info)
     expect(info.tip_height).toBe(0n)
     expect(info.cumulative_work).toBe(0n)
-    expect(info.locked_supply).toBe(PILOT_INITIAL_SUPPLY)
+    expect(info.locked_supply).toBe(HELM_03_INITIAL_SUPPLY)
     expect(info.outside_pool).toBe(0n)
     expect(info.historical_available_supply).toBe(0n)
     expect(info.tip_solved_difficulty).toBe(0)
-    expect(info.tip_announced_difficulty).toBe(PILOT_BOOTSTRAP_DIFFICULTY)
+    expect(info.tip_announced_difficulty).toBe(HELM_03_BOOTSTRAP_DIFFICULTY)
     expect(info.public_key).toBe(miner.publicKeyHex)
 
     const nodeProfile: NodeProfile = {
@@ -214,8 +212,8 @@ describe('funded real-node flow over the Compose gateway', () => {
       networkLabel: target.networkName,
       dedicated: true,
       network: {
-        networkId: REVISED_PILOT_BINDING.networkId,
-        genesisHash: REVISED_PILOT_BINDING.genesisHash,
+        networkId: HELM_03_BINDING.networkId,
+        genesisHash: HELM_03_BINDING.genesisHash,
       },
     }
     const recipientData: Hex32 = 'c3'.repeat(32)
@@ -257,7 +255,7 @@ describe('funded real-node flow over the Compose gateway', () => {
     })
     expect(
       roundOneUtxos.filter(
-        (entry) => entry.output.amount === PILOT_BOOTSTRAP_REWARD,
+        (entry) => entry.output.amount === HELM_03_BOOTSTRAP_REWARD,
       ),
     ).toHaveLength(1)
     console.info(
@@ -355,11 +353,11 @@ describe('funded real-node flow over the Compose gateway', () => {
         data: ZERO32_HEX,
       })
       const minerPayouts = minerUtxos.filter(
-        (entry) => entry.output.amount === PILOT_BOOTSTRAP_REWARD,
+        (entry) => entry.output.amount === HELM_03_BOOTSTRAP_REWARD,
       )
       expect(minerPayouts).toHaveLength(2)
       const minerBalance = totalAmount(minerUtxos)
-      expect(minerBalance).toBeGreaterThanOrEqual(2n * PILOT_BOOTSTRAP_REWARD)
+      expect(minerBalance).toBeGreaterThanOrEqual(2n * HELM_03_BOOTSTRAP_REWARD)
       console.info(
         `[AW-012 bootstrap 1] ${JSON.stringify({
           hash: secondBootstrap.hash,
@@ -379,17 +377,17 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(new Set(bootstrapHashes).size).toBe(2)
 
       const fundedInfo = await client.getInfo()
-      assertPilotIdentity(fundedInfo)
+      assertHelm03Identity(fundedInfo)
       expect(fundedInfo.tip_height).toBe(2n)
-      expect(fundedInfo.cumulative_work).toBe(2n * PILOT_WORK_PER_BLOCK)
-      expect(fundedInfo.tip_solved_difficulty).toBe(PILOT_BOOTSTRAP_DIFFICULTY)
+      expect(fundedInfo.cumulative_work).toBe(2n * HELM_03_WORK_PER_BLOCK)
+      expect(fundedInfo.tip_solved_difficulty).toBe(HELM_03_BOOTSTRAP_DIFFICULTY)
       expect(fundedInfo.tip_announced_difficulty).toBe(
-        PILOT_BOOTSTRAP_DIFFICULTY,
+        HELM_03_BOOTSTRAP_DIFFICULTY,
       )
       expect(fundedInfo.locked_supply).toBe(
-        PILOT_INITIAL_SUPPLY - 2n * PILOT_BOOTSTRAP_REWARD,
+        HELM_03_INITIAL_SUPPLY - 2n * HELM_03_BOOTSTRAP_REWARD,
       )
-      expect(fundedInfo.outside_pool).toBe(2n * PILOT_BOOTSTRAP_REWARD)
+      expect(fundedInfo.outside_pool).toBe(2n * HELM_03_BOOTSTRAP_REWARD)
 
       const result = await submitPayment(
         plan,
@@ -417,7 +415,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(result.outcome).toBe('submitted')
       expect(result.transactionHash).toBe(evidenceSignature.hash)
       expect(result.record.status).toBe('submitted')
-      expect(result.record.networkId).toBe(REVISED_PILOT_BINDING.networkId)
+      expect(result.record.networkId).toBe(HELM_03_BINDING.networkId)
       expect(result.record.recipient).toBe(recipientCommitment)
       expect(result.record.recipientData).toBe(recipientData)
 
@@ -499,9 +497,9 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(settlement.confirmations).toBe(status.confirmations)
       expect(settlement.included_height).toBe(status.height)
       expect(settlement.credited_work).toBe(
-        PILOT_WORK_PER_BLOCK * settlement.confirmations,
+        HELM_03_WORK_PER_BLOCK * settlement.confirmations,
       )
-      expect(settlement.credited_work).toBe(PILOT_WORK_PER_BLOCK)
+      expect(settlement.credited_work).toBe(HELM_03_WORK_PER_BLOCK)
       expect(
         responses.some(
           (entry) =>
@@ -558,7 +556,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(BigInt(record.confirmations)).toBeGreaterThanOrEqual(1n)
       expect(record.transactionHash).toBe(result.transactionHash)
       expect(record.planFingerprint).toBe(plan.fingerprint)
-      expect(record.networkId).toBe(REVISED_PILOT_BINDING.networkId)
+      expect(record.networkId).toBe(HELM_03_BINDING.networkId)
       expect(record.recipient).toBe(recipientCommitment)
       expect(record.recipientData).toBe(recipientData)
       expect(record.amount).toBe('10000')
@@ -637,7 +635,7 @@ describe('funded real-node flow over the Compose gateway', () => {
           project: target.projectName,
           walletPort: target.walletPort,
           p2pPort: target.p2pPort,
-          profile: infoBefore.profile,
+          gossipNamespace: infoBefore.network_name,
           networkId: infoBefore.network_id,
           genesisHash: infoBefore.genesis_hash,
           publicKey: infoBefore.public_key,
@@ -667,7 +665,7 @@ describe('funded real-node flow over the Compose gateway', () => {
     }
   }, 420_000)
 
-  it('preserves pilot identity, chain files, funded UTXOs, and persisted activity across node recreation', async () => {
+  it('preserves Helm 0.3 identity, chain files, funded UTXOs, and persisted activity across node recreation', async () => {
     const target = requireStack()
     const before = requireState()
     const nodeInspectBefore = target.inspect('helm-node')
@@ -675,14 +673,14 @@ describe('funded real-node flow over the Compose gateway', () => {
       (mount) => mount.Destination === '/var/lib/helm',
     )
     expect(dataMount?.Type).toBe('volume')
-    expect(dataMount?.Name).toBe(`${target.projectName}_helm-revised-data`)
+    expect(dataMount?.Name).toBe(`${target.projectName}_helm-v03-data`)
     expectDataFiles(before.fileSizesBefore)
 
     target.recreateNode()
 
     const { client } = createGatewayClient(target.walletOrigin)
     const after = await waitFor(
-      'restored revised pilot tip and funded data-tagged UTXO',
+      'restored Helm 0.3 tip and funded data-tagged UTXO',
       180_000,
       async () => {
         try {
@@ -712,7 +710,7 @@ describe('funded real-node flow over the Compose gateway', () => {
         }
       },
     )
-    assertPilotIdentity(after)
+    assertHelm03Identity(after)
     expect(after.public_key).toBe(before.infoBefore.public_key)
     expect(after.public_key).toBe(
       (
@@ -772,7 +770,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(records[0]?.status).toBe('confirmed')
       expect(records[0]?.transactionHash).toBe(before.paymentHash)
       expect(records[0]?.planFingerprint).toBe(before.planFingerprint)
-      expect(records[0]?.networkId).toBe(REVISED_PILOT_BINDING.networkId)
+      expect(records[0]?.networkId).toBe(HELM_03_BINDING.networkId)
       expect(records[0]?.recipientData).toBe(before.recipientData)
       expect(records[0]?.confirmations).toBe(
         before.activityRecord.confirmations,
@@ -792,8 +790,8 @@ describe('funded real-node flow over the Compose gateway', () => {
 
     console.info(
       `[AW-012 persistence evidence] ${JSON.stringify({
-        profileBefore: before.infoBefore.profile,
-        profileAfter: after.profile,
+        gossipNamespaceBefore: before.infoBefore.network_name,
+        gossipNamespaceAfter: after.network_name,
         networkIdBefore: before.infoBefore.network_id,
         networkIdAfter: after.network_id,
         genesisBefore: before.infoBefore.genesis_hash,
@@ -852,7 +850,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       (mount) => mount.Destination === '/var/lib/helm',
     )
     expect(dataMount?.Type).toBe('volume')
-    expect(dataMount?.Name).toBe(`${target.projectName}_helm-revised-data`)
+    expect(dataMount?.Name).toBe(`${target.projectName}_helm-v03-data`)
     expect(node.Mounts.filter((mount) => mount.Type === 'volume')).toHaveLength(
       1,
     )

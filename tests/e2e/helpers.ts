@@ -9,9 +9,9 @@ export const STUB_ALT_URL = `${STUB_URL}/alt`
 export const PASSWORD = 'correct horse battery'
 export const RECIPIENT = 'cc'.repeat(32)
 export const PILOT_NETWORK_ID =
-  '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
+  '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253'
 export const PILOT_GENESIS_HASH =
-  'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
+  '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f'
 export const SHARED_GENESIS_NETWORK_ID = '44'.repeat(32)
 
 export type StubNetwork = 'pilot' | 'custom' | 'shared-genesis'

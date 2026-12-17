@@ -38,7 +38,7 @@ Public metadata, activity, cache, and preferences are intentionally plaintext. T
 
 ## Node trust
 
-Revised `/info` reports the selected network profile, network ID, Genesis hash,
+Revised `/info` reports the gossip namespace, network ID, Genesis hash,
 sync state, supply fields, and exact cumulative work. The wallet compares the
 reported network ID and Genesis hash with the selected profile binding to catch
 accidental network switches. That report is still a node assertion: Helm exposes
@@ -78,10 +78,10 @@ than implying that browser signing makes node data trustworthy.
   live reads until a fresh refresh succeeds.
 
 The revised node has no quarantine or manual reindex state. If revised storage
-does not match the selected network profile, the node fails startup with
-`storage_profile_mismatch` and leaves existing data unchanged. The wallet shows
-the node as unreachable; the operator must use fresh revised storage. The wallet
-never deletes or reindexes node data automatically.
+does not match the compiled-in network, the node fails startup with
+`storage_profile_mismatch`. An unclean index may undergo redb recovery before
+the node can check its identity. The wallet shows the node as unreachable.
+Start Helm 0.3 with fresh storage.
 
 ## Submission safety
 
@@ -121,6 +121,6 @@ The gateway and wallet do not send data to any host other than the selected Helm
 
 ## Environment and credentials
 
-`.env` is untracked and ignored while remaining available locally. Existing `.env` values override Compose defaults, so review old files before switching to revised storage. Secret scanning runs in CI. The revised node key and ledger live in the new `helm-revised-data` volume; preserve any previous `helm-data` volume for rollback instead of reusing it.
+`.env` is untracked and ignored while remaining available locally. Existing `.env` values override Compose defaults, so review old files before switching to revised storage. Secret scanning runs in CI. The revised node key and ledger live in the new `helm-v03-data` volume.
 
 A credential was previously present in tracked Git history. It must be rotated/revoked by the operator before a production release. No Git history rewrite is performed as part of normal implementation or release. See [Release](release.md).

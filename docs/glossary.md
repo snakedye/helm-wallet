@@ -1,13 +1,10 @@
 # Glossary
 
 - **Helm** — the revised node and protocol this wallet talks to. The wallet
-  supports revised Helm nodes only and pins commit
-  `05a11642ef1e509bcdb920bfae75e18c26c4f15e`.
-- **Revised network profile** — consensus parameters selected by
-  `HELM_NETWORK_PROFILE`. `helm-revised-pilot-v1` is the published default;
-  `file:<path>` selects a custom profile that needs its own node storage and
-  wallet connection. Legacy profile selection is rejected.
-- **Network ID / Genesis hash** — identity values for a revised network profile
+  supports Helm 0.3 nodes and pins commit
+  `05f13abbc6955182d0cea0127dee2a86e77869b2`.
+- **Gossip namespace** — an optional prefix on peer topics. The built-in Helm 0.3 network has a fixed Network ID and Genesis hash.
+- **Network ID / Genesis hash** — chain identity values
   reported by `/info`. The wallet compares node-reported values with a profile's
   expected binding to catch mismatches, but the report is a node assertion and a
   dishonest node can lie about it.

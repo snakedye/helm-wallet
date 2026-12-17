@@ -9,8 +9,8 @@ Do not publish a production release until all of the following are true:
 3. `npm run lint`, `npm run typecheck`, `npm run build`, `npm run test:secrets`, and `npm audit` pass.
 4. Playwright passes on Chromium, Firefox, WebKit, mobile Chrome, and mobile Safari, or documented manual checks cover any unavailable host.
 5. Manual release checks cover current stable Chromium, Firefox, Safari, and Edge on available desktop/mobile devices.
-6. Node recreation preserves the revised pilot identity, node key, block file, index, and a funded V1 UTXO. Fresh revised storage passes, while legacy or mismatched storage fails with `storage_profile_mismatch` without modifying existing data.
-7. The revised-network upgrade and rollback procedure below has been walked through with the encrypted vault and browser-profile backup retained.
+6. Node recreation preserves the Helm 0.3 identity, node key, block file, index, and a funded V1 UTXO.
+7. The Helm 0.3 cutover has been walked through with the encrypted vault and browser-profile backup retained.
 8. The historical credential found in Git history has been rotated or revoked. Record the operator's confirmation.
 9. No Git history rewrite is performed unless separately approved. A normal release does not rewrite history.
 10. `git ls-files --error-unmatch .env` fails, `git check-ignore .env` succeeds, and the local `.env` checksum is unchanged from the operator's file.
@@ -58,24 +58,24 @@ services:
 
 ## Upgrade
 
-This release moves to the revised-only node contract and a fresh node volume. It is not an in-place ledger migration.
+This release upgrades the bundled node to Helm 0.3. It uses a new network ID, Genesis, and node volume.
 
-1. Read the release notes, back up the encrypted vault, and stop the old stack. Record the old image digests, node key and ledger locations, and any custom profile settings. Snapshot the old `helm-data` node volume and keep a browser-profile backup if separate local Activity metadata is needed for rollback.
-2. Review any existing `.env` file: its values override Compose defaults. Use the revised defaults or explicit reviewed values, including `HELM_NETWORK_PROFILE=helm-revised-pilot-v1`, `HELM_NETWORK_NAME=helm-exp-pilot`, an empty `HELM_BOOTSTRAP_MULTIADDR`, and the revised dedicated display label. Remove or update legacy profile, gossip, bootstrap, and volume settings. Mining remains disabled unless `HELM_MINING_DIFFICULTY` is set; that setting is an enable switch and actual difficulty comes from the profile and parent mask.
-3. Pull or rebuild the new frontend and node images, then start the stack with the fresh `helm-revised-data` volume at `/var/lib/helm`. Do not mount or reuse the old `helm-data` volume. A revised node fails startup with `storage_profile_mismatch` when given legacy or mismatched storage and leaves the existing data unchanged. A custom `file:<path>` network profile requires its own node storage and a custom wallet connection. Confirm the node healthcheck succeeds with `/info` and the wallet endpoint `/healthz` returns `{"status":"ok"}`.
-4. Open the wallet, complete the atomic IndexedDB v5 upgrade, and unlock with the same password. Verify primary and derived addresses, then confirm the bundled revised pilot identity (profile, network ID, and Genesis hash) or enroll and confirm a custom profile. The vault, accounts, contacts, and local Activity remain; legacy unscoped financial values and history are not current for the revised network and old history is labeled `Legacy network`. Legacy balances are not converted, so a fresh revised chain may show zero until funded.
+1. Back up the encrypted vault and stop the previous stack. Keep a browser-profile backup for local Activity metadata.
+2. Review any existing `.env` file because its values override Compose defaults. Helm 0.3 replaces `HELM_NETWORK_NAME` with optional `HELM_GOSSIP_NAMESPACE`, and `HELM_MINING_DIFFICULTY` with `HELM_MINING_ENABLED` (default `false`). The release uses a compiled-in consensus network. Review the dedicated label and bootstrap peer.
+3. Pull or rebuild both images and start the stack with fresh `helm-v03-data` at `/var/lib/helm`. Helm 0.3 rejects incompatible storage with `storage_profile_mismatch`. Confirm the node answers `/info` and the wallet responds to `/healthz`.
+4. Open the wallet, complete the atomic IndexedDB v5 upgrade, and unlock with the same password. Verify primary and derived addresses, then confirm the bundled Helm 0.3 identity (network ID and Genesis hash) or enroll and confirm a custom profile. The vault, accounts, contacts, and local Activity remain; legacy unscoped financial values and history are not current for the revised network and old history is labeled `Legacy network`. Legacy balances are not converted, so a fresh revised chain may show zero until funded.
 5. Submit a small V1 payment only after the connection and review are verified. After confirmation, transaction details should report canonical confirmations with exact credited work.
 
 Vault schema changes must remain backward-compatible or include a tested migration. Restore is allowed only into empty local storage.
 
 ## Rollback
 
-1. Stop the revised stack. Keep the `helm-revised-data` volume and the revised browser profile so you can switch back later.
-2. Point the previous node binaries and configuration at the preserved `helm-data` volume. Do not reuse the revised node volume for the previous binaries.
+1. Stop the revised stack. Keep the `helm-v03-data` volume and the current browser profile so you can switch back later.
+2. To return to an earlier network, use its original node binary, configuration, and a separate backup of its storage.
 3. Use the previous wallet version on its prior browser-profile snapshot or a separate browser profile/origin. The older app opens IndexedDB v4 and cannot directly open a migrated v5 database; restore the encrypted backup taken before the upgrade if needed.
 4. Confirm the old node identity and tip height, then unlock the wallet and verify addresses.
 
-Do not delete either node volume during a rollback unless its data is expendable. The revised node has no legacy quarantine or reindex path; keep the old volume intact for rollback.
+Keep a backup of the Helm 0.3 volume if you need to resume its ledger later.
 
 ## Manual browser checks
 
@@ -105,8 +105,8 @@ No history rewrite is part of normal release work. If a rewrite is ever desired,
 - The wallet is reachable only through the intended host and HTTPS configuration.
 - `HELM_ALLOWED_HOSTS` and `HELM_PUBLIC_ORIGIN` match the public origin.
 - The node API is not published on the host; only the loopback wallet port and declared P2P port are published.
-- Revised `/info` reports the expected network profile, network ID, and Genesis hash, and node health depends on successful `/info` only.
-- Current node data lives in `helm-revised-data`; any previous `helm-data` volume remains preserved for rollback.
+- Revised `/info` reports the gossip namespace, network ID, and Genesis hash, and node health depends on successful `/info` only.
+- Helm 0.3 data lives in `helm-v03-data`.
 - No analytics, telemetry, third-party asset requests, or unexpected hosts appear in the browser network panel.
 - A signed V1 payment receives HTTP 201, later shows a reported confirmation, and its details show exact credited work when canonical.
 - Activity remains local and does not claim complete chain history.

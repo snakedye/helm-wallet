@@ -20,7 +20,7 @@ export interface RevisedNodeInfo {
   syncing: boolean
   tip_hash: Hex32
   tip_height: bigint
-  profile: string
+  network_name: string
   network_id: Hex32
   genesis_hash: Hex32
   initial_supply: bigint
@@ -34,9 +34,9 @@ export interface RevisedNodeInfo {
   peers: string[]
 }
 
-export const REVISED_PILOT_BINDING: Readonly<NetworkBinding> = Object.freeze({
-  networkId: '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296',
-  genesisHash: 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc',
+export const HELM_03_BINDING: Readonly<NetworkBinding> = Object.freeze({
+  networkId: '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253',
+  genesisHash: '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f',
 })
 
 type JsonRecord = Record<string, unknown>
@@ -50,7 +50,7 @@ const REVISED_NODE_INFO_KEYS = [
   'syncing',
   'tip_hash',
   'tip_height',
-  'profile',
+  'network_name',
   'network_id',
   'genesis_hash',
   'initial_supply',
@@ -318,8 +318,8 @@ export function decodeRevisedNodeInfo(value: unknown): RevisedNodeInfo {
   if (record.status !== 'ok') {
     throw new HelmIncompatibleResponseError('RevisedNodeInfo.status must be ok')
   }
-  if (typeof record.profile !== 'string' || record.profile.length === 0) {
-    throw new HelmIncompatibleResponseError('RevisedNodeInfo.profile must be a nonempty string')
+  if (typeof record.network_name !== 'string') {
+    throw new HelmIncompatibleResponseError('RevisedNodeInfo.network_name must be a string')
   }
 
   return {
@@ -327,7 +327,7 @@ export function decodeRevisedNodeInfo(value: unknown): RevisedNodeInfo {
     syncing: decodeBoolean(record.syncing, 'RevisedNodeInfo.syncing'),
     tip_hash: decodeHash(record.tip_hash, 'RevisedNodeInfo.tip_hash'),
     tip_height: decodeU64(record.tip_height, 'RevisedNodeInfo.tip_height'),
-    profile: record.profile,
+    network_name: record.network_name,
     network_id: decodeHash(record.network_id, 'RevisedNodeInfo.network_id'),
     genesis_hash: decodeHash(record.genesis_hash, 'RevisedNodeInfo.genesis_hash'),
     initial_supply: decodeDecimal(record.initial_supply, 'RevisedNodeInfo.initial_supply', 20, MAX_U64),

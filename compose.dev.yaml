@@ -1,12 +1,6 @@
-# Development override: serve the wallet from source with hot reload. Revised
-# mining is off by default; set HELM_MINING_DIFFICULTY to enable the mining
-# loop (actual difficulty comes from the profile and parent mask).
+# Development override: serve the wallet from source with hot reload.
 # Usage: docker compose -f compose.yaml -f compose.dev.yaml up --build
 services:
-  helm-node:
-    environment:
-      HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-}
-
   wallet:
     build:
       target: dev
@@ -18,7 +12,7 @@ services:
       HELM_ALLOWED_HOSTS: ${HELM_ALLOWED_HOSTS:-localhost,127.0.0.1}
       HELM_PUBLIC_ORIGIN: ${HELM_PUBLIC_ORIGIN:-}
       HELM_DEDICATED_NODE_URL: ${HELM_DEDICATED_NODE_URL:-http://helm-node:3333}
-      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-Helm revised pilot}
+      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-Helm 0.3}
     # Keep the gateway security checks and runtime config by running the real
     # server next to Vite; only the static UI comes from the dev server.
     command:

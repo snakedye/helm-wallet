@@ -1,12 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
-  lstatSync,
+  copyFileSync,
   mkdirSync,
-  readlinkSync,
+  readFileSync,
   rmSync,
-  symlinkSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +18,7 @@ import {
 
 import type { OrdinaryOutput, OutputId } from '../../src/lib/helm/types'
 
-export const HELM_COMMIT = '05a11642ef1e509bcdb920bfae75e18c26c4f15e'
+export const HELM_COMMIT = '05f13abbc6955182d0cea0127dee2a86e77869b2'
 export const HASH_COUNT_WIDTH_BYTES = 8
 export const HELM_REPO_URL =
   process.env.HELM_REPO_URL?.trim() || 'https://github.com/snakedye/helm.git'
@@ -64,6 +62,7 @@ export interface CliRunOptions {
   readonly secretKeyHex: string
   readonly recipient?: string
   readonly amount: bigint
+  readonly fee?: bigint
 }
 
 export interface CliRunResult {
@@ -292,34 +291,17 @@ function ensureCheckout(): {
   }
 }
 
-function isSymbolicLink(directory: string): boolean {
-  try {
-    return lstatSync(directory).isSymbolicLink()
-  } catch {
-    return false
-  }
-}
+function buildFixture(checkout: string, targetDir: string): string {
+  // Cargo must load helm-core at its real path for workspace inheritance.
+  const fixtureDir = path.join(targetDir, 'source')
+  mkdirSync(path.join(fixtureDir, 'src'), { recursive: true })
+  copyFileSync(path.join(FIXTURE_DIR, 'src/main.rs'), path.join(fixtureDir, 'src/main.rs'))
+  copyFileSync(path.join(FIXTURE_DIR, 'Cargo.lock'), path.join(fixtureDir, 'Cargo.lock'))
+  const manifest = readFileSync(path.join(FIXTURE_DIR, 'Cargo.toml'), 'utf8')
+  const corePath = JSON.stringify(path.join(checkout, 'helm-core'))
+  const manifestPath = path.join(fixtureDir, 'Cargo.toml')
+  writeFileSync(manifestPath, manifest.replace('path = "helm-core"', `path = ${corePath}`))
 
-function linkFixtureCore(checkout: string): void {
-  const link = path.join(FIXTURE_DIR, 'helm-core')
-  const target = path.join(checkout, 'helm-core')
-
-  if (existsSync(link) || isSymbolicLink(link)) {
-    if (isSymbolicLink(link)) {
-      const current = path.resolve(path.dirname(link), readlinkSync(link))
-      if (current === path.resolve(target)) {
-        return
-      }
-      unlinkSync(link)
-    } else {
-      throw new Error(`${link} must be a symlink to the pinned helm-core checkout`)
-    }
-  }
-
-  symlinkSync(target, link, 'dir')
-}
-
-function buildFixture(targetDir: string): string {
   runCommand(
     'cargo',
     [
@@ -327,10 +309,10 @@ function buildFixture(targetDir: string): string {
       '--release',
       '--locked',
       '--manifest-path',
-      path.join(FIXTURE_DIR, 'Cargo.toml'),
+      manifestPath,
     ],
     {
-      cwd: FIXTURE_DIR,
+      cwd: fixtureDir,
       timeout: BUILD_TIMEOUT_MS,
       env: {
         CARGO_TARGET_DIR: targetDir,
@@ -360,8 +342,8 @@ async function prepare(): Promise<DifferentialBuild> {
     throw new Error(`pinned helm-cli binary was not produced at ${cliPath}`)
   }
 
-  linkFixtureCore(checkout)
   const fixturePath = buildFixture(
+    checkout,
     path.join(CACHE_ROOT, 'fixture-target', revision),
   )
   if (!existsSync(fixturePath)) {
@@ -425,6 +407,9 @@ export async function runCli(options: CliRunOptions): Promise<CliRunResult> {
     args.push('--address', options.recipient)
   }
   args.push('--amount', options.amount.toString())
+  if (options.fee !== undefined) {
+    args.push('--fee', options.fee.toString())
+  }
 
   const result = await runProcess(requirePrepared().cliPath, args)
   return {

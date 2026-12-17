@@ -46,14 +46,12 @@ else
   export HELM_SECRET_KEY
 fi
 
-: "${HELM_NETWORK_PROFILE:=helm-revised-pilot-v1}"
-: "${HELM_NETWORK_NAME:=helm-exp-pilot}"
 : "${HELM_API_PORT:=3333}"
 : "${HELM_P2P_PORT:=9000}"
 : "${HELM_INDEX_DB_PATH:=/var/lib/helm/index.db}"
-: "${HELM_BLOCK_FILE:=/var/lib/helm/blocks.dat}"
+: "${HELM_BLOCK_FILE=/var/lib/helm/blocks.dat}"
 
-export HELM_NETWORK_PROFILE HELM_NETWORK_NAME HELM_API_PORT HELM_P2P_PORT
+export HELM_API_PORT HELM_P2P_PORT
 export HELM_INDEX_DB_PATH HELM_BLOCK_FILE
 
 if [ -n "${HELM_COMMIT:-}" ]; then

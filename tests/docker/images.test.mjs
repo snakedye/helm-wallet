@@ -5,8 +5,8 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const HELM_COMMIT = '05a11642ef1e509bcdb920bfae75e18c26c4f15e'
-const HELM_VERSION = '0.2.3'
+const HELM_COMMIT = '05f13abbc6955182d0cea0127dee2a86e77869b2'
+const HELM_VERSION = '0.3.0'
 
 const frontend = readFileSync(resolve(root, 'docker/frontend/Dockerfile'), 'utf8')
 const node = readFileSync(resolve(root, 'docker/helm-node/Dockerfile'), 'utf8')
@@ -88,12 +88,6 @@ describe('helm node image', () => {
     assert.match(node, /healthcheck/iu)
   })
 
-  it('defaults to the revised pilot network profile', () => {
-    assert.match(node, /HELM_NETWORK_PROFILE=helm-revised-pilot-v1/u)
-    assert.match(node, /HELM_NETWORK_NAME=helm-exp-pilot/u)
-    assert.ok(!node.includes('helm-testnet'))
-  })
-
   it('treats only a successful revised /info response as healthy', () => {
     const healthcheck = node.slice(node.indexOf('HEALTHCHECK'))
     assert.match(healthcheck, /\/info/u)
@@ -125,19 +119,17 @@ describe('node entrypoint', () => {
     assert.match(entrypoint, /if \[ -f "\$KEY_FILE" \]/u)
   })
 
-  it('sets the documented revised profile, paths, ports, and execs helm', () => {
-    assert.match(entrypoint, /HELM_NETWORK_PROFILE:=helm-revised-pilot-v1/u)
-    assert.match(entrypoint, /HELM_NETWORK_NAME:=helm-exp-pilot/u)
+  it('sets the documented storage paths and ports, then execs helm', () => {
     assert.match(entrypoint, /HELM_API_PORT:=3333/u)
     assert.match(entrypoint, /HELM_P2P_PORT:=9000/u)
     assert.match(entrypoint, /HELM_INDEX_DB_PATH:=\/var\/lib\/helm\/index\.db/u)
-    assert.match(entrypoint, /HELM_BLOCK_FILE:=\/var\/lib\/helm\/blocks\.dat/u)
+    assert.match(entrypoint, /HELM_BLOCK_FILE=\/var\/lib\/helm\/blocks\.dat/u)
     assert.match(entrypoint, /exec "\$@"/u)
     assert.ok(!entrypoint.includes('helm-testnet'))
   })
 
   it('does not enable mining or a legacy bootstrap peer by default', () => {
-    assert.ok(!/HELM_MINING_DIFFICULTY:=/u.test(entrypoint))
+    assert.ok(!/HELM_MINING_ENABLED:=/u.test(entrypoint))
     assert.ok(!/HELM_BOOTSTRAP_MULTIADDR:=/u.test(entrypoint))
   })
 

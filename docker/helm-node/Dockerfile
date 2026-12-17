@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 ARG HELM_REPOSITORY=https://github.com/snakedye/helm.git
-ARG HELM_COMMIT=05a11642ef1e509bcdb920bfae75e18c26c4f15e
+ARG HELM_COMMIT=05f13abbc6955182d0cea0127dee2a86e77869b2
 
 FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS builder
 ARG HELM_REPOSITORY
@@ -40,9 +40,7 @@ LABEL org.opencontainers.image.title="Helm Node" \
       org.opencontainers.image.revision="${HELM_COMMIT}" \
       org.opencontainers.image.licenses="UNLICENSED"
 
-ENV HELM_NETWORK_PROFILE=helm-revised-pilot-v1 \
-    HELM_NETWORK_NAME=helm-exp-pilot \
-    HELM_API_PORT=3333 \
+ENV HELM_API_PORT=3333 \
     HELM_P2P_PORT=9000 \
     HELM_INDEX_DB_PATH=/var/lib/helm/index.db \
     HELM_BLOCK_FILE=/var/lib/helm/blocks.dat \

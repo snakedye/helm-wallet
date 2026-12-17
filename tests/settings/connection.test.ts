@@ -10,19 +10,19 @@ import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile } from '../../src/lib/helm/types'
 import { checkNodeConnection } from '../../src/features/settings/connection'
 
-const PILOT_NETWORK =
-  '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
-const PILOT_GENESIS =
-  'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
+const HELM_03_NETWORK =
+  '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253'
+const HELM_03_GENESIS =
+  '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f'
 
 const INFO: RevisedNodeInfo = {
   status: 'ok',
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 42n,
-  profile: 'helm-revised-pilot-v1',
-  network_id: PILOT_NETWORK,
-  genesis_hash: PILOT_GENESIS,
+  network_name: 'helm-wallet',
+  network_id: HELM_03_NETWORK,
+  genesis_hash: HELM_03_GENESIS,
   initial_supply: 1_000_000n,
   cumulative_work: 0n,
   tip_solved_difficulty: 0,
@@ -36,19 +36,19 @@ const INFO: RevisedNodeInfo = {
 
 const PROFILE: NodeProfile = {
   id: 'node-1',
-  name: 'Pilot',
+  name: 'Helm 0.3',
   baseUrl: 'http://127.0.0.1:3333',
-  networkLabel: 'pilot',
+  networkLabel: 'Helm 0.3',
   dedicated: true,
   network: {
-    networkId: PILOT_NETWORK,
-    genesisHash: PILOT_GENESIS,
+    networkId: HELM_03_NETWORK,
+    genesisHash: HELM_03_GENESIS,
   },
 }
 
 const EXPECTED_BINDING = {
-  networkId: PILOT_NETWORK,
-  genesisHash: PILOT_GENESIS,
+  networkId: HELM_03_NETWORK,
+  genesisHash: HELM_03_GENESIS,
 }
 
 function client(info: () => Promise<RevisedNodeInfo> = async () => INFO) {
@@ -56,16 +56,20 @@ function client(info: () => Promise<RevisedNodeInfo> = async () => INFO) {
 }
 
 describe('node connection classification', () => {
-  it('reports ready with decoded info and matching bindings', async () => {
-    await expect(checkNodeConnection(client(), PROFILE)).resolves.toEqual({
-      state: 'ready',
-      info: INFO,
-      syncing: false,
-      expectedBinding: EXPECTED_BINDING,
-      reportedBinding: EXPECTED_BINDING,
-      error: null,
-    })
-  })
+  it.each(['', 'another-gossip-namespace'])(
+    'reports ready with matching identities and gossip namespace "%s"',
+    async (namespace) => {
+      const info = { ...INFO, network_name: namespace }
+      await expect(checkNodeConnection(client(async () => info), PROFILE)).resolves.toEqual({
+        state: 'ready',
+        info,
+        syncing: false,
+        expectedBinding: EXPECTED_BINDING,
+        reportedBinding: EXPECTED_BINDING,
+        error: null,
+      })
+    },
+  )
 
   it('reports syncing as a distinct blocking state', async () => {
     const result = await checkNodeConnection(
@@ -96,7 +100,7 @@ describe('node connection classification', () => {
   it('reports mismatch with expected and reported bindings', async () => {
     const report = {
       networkId: 'cc'.repeat(32),
-      genesisHash: PILOT_GENESIS,
+      genesisHash: HELM_03_GENESIS,
     }
     await expect(
       checkNodeConnection(
@@ -120,11 +124,11 @@ describe('node connection classification', () => {
       expectedBinding: EXPECTED_BINDING,
       reportedBinding: {
         networkId: sameGenesisOtherNetwork,
-        genesisHash: PILOT_GENESIS,
+        genesisHash: HELM_03_GENESIS,
       },
     })
 
-    const otherGenesis = { networkId: PILOT_NETWORK, genesisHash: 'ee'.repeat(32) }
+    const otherGenesis = { networkId: HELM_03_NETWORK, genesisHash: 'ee'.repeat(32) }
     await expect(
       checkNodeConnection(
         client(async () => ({ ...INFO, genesis_hash: otherGenesis.genesisHash })),

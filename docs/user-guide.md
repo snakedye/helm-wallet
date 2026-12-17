@@ -139,13 +139,13 @@ Because settled payments are checked less often, a chain reorganization that aff
 
 Open **Settings → Node profiles**.
 
-- **Dedicated Node** is supplied by the deployment's runtime configuration with the compiled-in revised pilot network binding and cannot be edited.
+- **Dedicated Node** is supplied by the deployment's runtime configuration with the compiled-in Helm 0.3 network binding and cannot be edited.
 - **Add node profile** accepts a display name, full `http://` or `https://` URL, and network label. Base paths are allowed.
 - Credentials, query strings, fragments, encoded separators, and dot segments are rejected.
-- Adding or confirming a custom profile probes `/info` and shows the node-reported profile, network ID, and Genesis hash for review. A profile may be saved unbound when the probe fails or confirmation is deferred, but it remains blocked from financial reads until **Confirm network** succeeds. Review a fresh `/info` result before committing a binding.
+- Adding or confirming a custom profile probes `/info` and shows the node-reported gossip namespace, network ID, and Genesis hash for review. A profile may be saved unbound when the probe fails or confirmation is deferred, but it remains blocked from financial reads until **Confirm network** succeeds. Review a fresh `/info` result before committing a binding.
 - Editing the URL of a bound profile requires a fresh probe and confirmation on the same network. A different network requires a new profile; the same Genesis with another network ID is still a different network.
 - The header refresh button on this view checks the connection: it requests `/info` through the same-origin gateway and reports **Ready**, **Syncing**, **Unbound**, **Mismatch**, **Unreachable**, or **Incompatible**.
-- On a mismatch, the view shows the expected and reported identity so you can reconnect to the intended network or add a separate profile. Technical details show the reported profile, full network ID and Genesis hash, cumulative work, solved and announced difficulty, tip height, and peers.
+- On a mismatch, the view shows the expected and reported identity so you can reconnect to the intended network or add a separate profile. Technical details show the reported gossip namespace, full network ID and Genesis hash, cumulative work, solved and announced difficulty, tip height, and peers.
 - Switching profiles marks cached data stale, scopes new reads to the profile binding, and clears any prepared payment.
 
 The network label is a user-assigned display label. Revised `/info` reports a network identity assertion that the wallet compares with the profile binding, so accidental switches are visible, but a dishonest node can lie about its reported identity. A successful `/info` check does not prove synchronization or honest balances, and the check and following requests are separate.

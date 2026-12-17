@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { ConnectionStatus } from '../../src/features/settings/ConnectionStatus'
-import { REVISED_PILOT_BINDING } from '../../src/lib/helm/schemas'
+import { HELM_03_BINDING } from '../../src/lib/helm/schemas'
 import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile } from '../../src/lib/helm/types'
 
@@ -12,7 +12,7 @@ const PROFILE: NodeProfile = {
   baseUrl: 'http://helm-node:3333',
   networkLabel: 'helm-testnet',
   dedicated: true,
-  network: { ...REVISED_PILOT_BINDING },
+  network: { ...HELM_03_BINDING },
 }
 
 const INFO: RevisedNodeInfo = {
@@ -20,9 +20,9 @@ const INFO: RevisedNodeInfo = {
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 12n,
-  profile: 'helm-revised-pilot-v1',
-  network_id: REVISED_PILOT_BINDING.networkId,
-  genesis_hash: REVISED_PILOT_BINDING.genesisHash,
+  network_name: 'helm-wallet',
+  network_id: HELM_03_BINDING.networkId,
+  genesis_hash: HELM_03_BINDING.genesisHash,
   initial_supply: 1_000_000n,
   cumulative_work: 12n,
   tip_solved_difficulty: 0,

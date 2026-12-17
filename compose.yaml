@@ -7,12 +7,9 @@ services:
       context: docker/helm-node
       dockerfile: Dockerfile
       args:
-        HELM_COMMIT: 05a11642ef1e509bcdb920bfae75e18c26c4f15e
+        HELM_COMMIT: 05f13abbc6955182d0cea0127dee2a86e77869b2
     environment:
-      # Revised nodes run a bound network profile and require fresh or matching
-      # revised storage. The bundled default selects the published pilot profile.
-      HELM_NETWORK_PROFILE: ${HELM_NETWORK_PROFILE:-helm-revised-pilot-v1}
-      HELM_NETWORK_NAME: ${HELM_NETWORK_NAME:-helm-exp-pilot}
+      HELM_GOSSIP_NAMESPACE: ${HELM_GOSSIP_NAMESPACE:-}
       HELM_API_PORT: "3333"
       # The node API stays on the private Compose network and is reached only
       # through the same-origin wallet gateway.
@@ -22,14 +19,13 @@ services:
       HELM_MIN_RELAY_FEE_RATE: "0"
       HELM_P2P_PORT: "9000"
       HELM_INDEX_DB_PATH: /var/lib/helm/index.db
-      HELM_BLOCK_FILE: /var/lib/helm/blocks.dat
+      HELM_BLOCK_FILE: ${HELM_BLOCK_FILE-/var/lib/helm/blocks.dat}
       # Optional explicit override; empty means generate and persist on first start.
       HELM_SECRET_KEY: ${HELM_SECRET_KEY:-}
       # Empty by default; there is no legacy bootstrap peer default.
       HELM_BOOTSTRAP_MULTIADDR: ${HELM_BOOTSTRAP_MULTIADDR:-}
-      # Mining is disabled while this is empty. Setting it enables the revised
-      # mining loop; actual difficulty comes from the profile and parent mask.
-      HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-}
+      HELM_MINING_ENABLED: ${HELM_MINING_ENABLED:-false}
+      HELM_MINING_LAZY: ${HELM_MINING_LAZY:-true}
     # The node API is reachable only on the private Compose network.
     expose:
       - "3333"
@@ -37,9 +33,7 @@ services:
     ports:
       - "${HELM_P2P_PORT:-9000}:9000"
     volumes:
-      # Fresh revised storage. The previous helm-data volume is not mounted and
-      # remains available for rollback.
-      - helm-revised-data:/var/lib/helm
+      - helm-v03-data:/var/lib/helm
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -61,7 +55,7 @@ services:
       context: .
       dockerfile: docker/frontend/Dockerfile
       args:
-        HELM_COMMIT: 05a11642ef1e509bcdb920bfae75e18c26c4f15e
+        HELM_COMMIT: 05f13abbc6955182d0cea0127dee2a86e77869b2
     depends_on:
       helm-node:
         # Start even when the node cannot open storage or is otherwise
@@ -74,7 +68,7 @@ services:
       HELM_ALLOWED_HOSTS: ${HELM_ALLOWED_HOSTS:-localhost,127.0.0.1}
       HELM_PUBLIC_ORIGIN: ${HELM_PUBLIC_ORIGIN:-}
       HELM_DEDICATED_NODE_URL: ${HELM_DEDICATED_NODE_URL:-http://helm-node:3333}
-      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-Helm revised pilot}
+      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-Helm 0.3}
     # Loopback only by default. Put HTTPS and access control in front of any
     # non-local exposure instead of changing this binding.
     ports:
@@ -96,4 +90,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  helm-revised-data:
+  helm-v03-data:

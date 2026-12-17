@@ -82,9 +82,9 @@ export function NodeView() {
                 </dd>
               </div>
               <div className="min-w-0">
-                <dt className="text-muted">Reported profile</dt>
+                <dt className="text-muted">Gossip namespace</dt>
                 <dd className="mt-0.5 font-mono text-[13px] break-all">
-                  {nodeInfo?.profile ?? 'Not loaded'}
+                  {nodeInfo ? nodeInfo.network_name || 'Not configured' : 'Not loaded'}
                 </dd>
               </div>
               <div className="min-w-0">

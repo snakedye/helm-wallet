@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { HelmIncompatibleResponseError } from '../../src/lib/helm/errors'
 import {
-  REVISED_PILOT_BINDING,
+  HELM_03_BINDING,
   decodeFeeEstimate,
   decodeRevisedNodeInfo,
   decodeTransactionStatus,
@@ -18,8 +18,8 @@ const TIP_HASH = 'ab'.repeat(32)
 const BLOCK_HASH = 'cd'.repeat(32)
 const PUBLIC_KEY = '56'.repeat(32)
 
-const PILOT_GENESIS = 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
-const PILOT_NETWORK = '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
+const HELM_03_GENESIS = '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f'
+const HELM_03_NETWORK = '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253'
 const MAX_U64 = '18446744073709551615'
 const MAX_U128 = '340282366920938463463374607431768211455'
 const LARGE_WORK = (1n << 300n).toString()
@@ -27,16 +27,16 @@ const LARGE_WORK = (1n << 300n).toString()
 const revisedInfo = {
   status: 'ok',
   syncing: false,
-  tip_hash: PILOT_GENESIS,
+  tip_hash: HELM_03_GENESIS,
   tip_height: 0,
-  profile: 'helm-revised-pilot-v1',
-  network_id: PILOT_NETWORK,
-  genesis_hash: PILOT_GENESIS,
-  initial_supply: '1000000',
+  network_name: '',
+  network_id: HELM_03_NETWORK,
+  genesis_hash: HELM_03_GENESIS,
+  initial_supply: '18446744073709551615',
   cumulative_work: '0',
   tip_solved_difficulty: 0,
   tip_announced_difficulty: 4,
-  locked_supply: '1000000',
+  locked_supply: '18446744073709551615',
   outside_pool: '0',
   historical_available_supply: '0',
   public_key: PUBLIC_KEY,
@@ -71,20 +71,20 @@ describe('revised NodeInfo schema', () => {
     }
   })
 
-  it('decodes the published pilot Genesis and exposes its binding', () => {
+  it('decodes the published Helm 0.3 Genesis with no gossip namespace', () => {
     const info = parseRevisedNodeInfo(JSON.stringify(revisedInfo))
     expect(info).toEqual({
       ...revisedInfo,
       tip_height: 0n,
-      initial_supply: 1000000n,
+      initial_supply: 18446744073709551615n,
       cumulative_work: 0n,
-      locked_supply: 1000000n,
+      locked_supply: 18446744073709551615n,
       outside_pool: 0n,
       historical_available_supply: 0n,
     })
-    expect(REVISED_PILOT_BINDING).toEqual({
-      networkId: PILOT_NETWORK,
-      genesisHash: PILOT_GENESIS,
+    expect(HELM_03_BINDING).toEqual({
+      networkId: HELM_03_NETWORK,
+      genesisHash: HELM_03_GENESIS,
     })
   })
 
@@ -108,10 +108,12 @@ describe('revised NodeInfo schema', () => {
   it('requires the revised shape, canonical IDs, and valid unsigned fields', () => {
     for (const body of [
       JSON.stringify(legacyInfo),
+      JSON.stringify({ ...revisedInfo, network_name: undefined, profile: 'helm-revised-pilot-v1' }),
+      JSON.stringify({ ...revisedInfo, network_name: null }),
       JSON.stringify({ ...revisedInfo, available_supply: '2' }),
       JSON.stringify({ ...revisedInfo, genesis_hash: undefined }),
-      JSON.stringify({ ...revisedInfo, genesis_hash: `0x${PILOT_GENESIS}` }),
-      JSON.stringify({ ...revisedInfo, network_id: PILOT_NETWORK.toUpperCase() }),
+      JSON.stringify({ ...revisedInfo, genesis_hash: `0x${HELM_03_GENESIS}` }),
+      JSON.stringify({ ...revisedInfo, network_id: HELM_03_NETWORK.toUpperCase() }),
       JSON.stringify({ ...revisedInfo, status: 'quarantined' }),
       JSON.stringify({ ...revisedInfo, locked_supply: 10 }),
       JSON.stringify({ ...revisedInfo, outside_pool: '18446744073709551616' }),

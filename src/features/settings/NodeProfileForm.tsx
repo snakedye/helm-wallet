@@ -369,9 +369,9 @@ export function NodeProfileForm({
           ) : null}
           <dl className="mt-3 grid gap-2 text-sm">
             <div className="min-w-0">
-              <dt className="text-xs text-muted">Reported profile</dt>
+              <dt className="text-xs text-muted">Gossip namespace</dt>
               <dd className="mt-0.5 font-mono text-xs break-all">
-                {probe.info.profile}
+                {probe.info.network_name || 'Not configured'}
               </dd>
             </div>
             <div className="min-w-0">

@@ -748,7 +748,7 @@ const VERIFY_INFO: RevisedNodeInfo = {
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 1n,
-  profile: 'helm-revised-pilot-v1',
+  network_name: 'helm-wallet',
   network_id: REVIEWED_PROFILE.network.networkId,
   genesis_hash: REVIEWED_PROFILE.network.genesisHash,
   initial_supply: 1_000_000n,

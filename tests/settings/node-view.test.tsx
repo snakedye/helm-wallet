@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { AppContextHarness } from '../../src/app/appContext'
 import { NodeView } from '../../src/features/settings/NodeView'
-import { REVISED_PILOT_BINDING } from '../../src/lib/helm/schemas'
+import { HELM_03_BINDING } from '../../src/lib/helm/schemas'
 import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile } from '../../src/lib/helm/types'
 import { makeAppContext } from '../app/appFixture'
@@ -14,7 +14,7 @@ const DEDICATED: NodeProfile = {
   baseUrl: 'http://helm-node:3333',
   networkLabel: 'helm-testnet',
   dedicated: true,
-  network: { ...REVISED_PILOT_BINDING },
+  network: { ...HELM_03_BINDING },
 }
 
 const INFO: RevisedNodeInfo = {
@@ -22,9 +22,9 @@ const INFO: RevisedNodeInfo = {
   syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 42n,
-  profile: 'helm-revised-pilot-v1',
-  network_id: REVISED_PILOT_BINDING.networkId,
-  genesis_hash: REVISED_PILOT_BINDING.genesisHash,
+  network_name: 'helm-wallet',
+  network_id: HELM_03_BINDING.networkId,
+  genesis_hash: HELM_03_BINDING.genesisHash,
   initial_supply: 1_000_000n,
   cumulative_work: 987654321098765432109876543210n,
   tip_solved_difficulty: 3,
@@ -56,7 +56,7 @@ afterEach(() => {
 })
 
 describe('node view diagnostics', () => {
-  it('shows reported profile, full IDs, work, difficulty, tip, and peers', () => {
+  it('shows the gossip namespace, full IDs, work, difficulty, tip, and peers', () => {
     renderNode({
       nodeConnection: 'ready',
       nodeInfo: INFO,
@@ -67,16 +67,16 @@ describe('node view diagnostics', () => {
       name: 'Node technical details',
     })
     expect(
-      within(diagnostics).getByText('helm-revised-pilot-v1'),
+      within(diagnostics).getByText('helm-wallet'),
     ).toBeInTheDocument()
 
     const networkId = within(diagnostics).getByText(
-      REVISED_PILOT_BINDING.networkId,
+      HELM_03_BINDING.networkId,
     )
     expect(networkId).toBeInTheDocument()
     expect(networkId).toHaveClass('break-all')
     const genesis = within(diagnostics).getByText(
-      REVISED_PILOT_BINDING.genesisHash,
+      HELM_03_BINDING.genesisHash,
     )
     expect(genesis).toBeInTheDocument()
     expect(genesis).toHaveClass('break-all')
@@ -99,6 +99,14 @@ describe('node view diagnostics', () => {
     expect(
       within(diagnostics).getByText('peer-a, peer-b'),
     ).toBeInTheDocument()
+  })
+
+  it('shows an unset gossip namespace for the default node', () => {
+    renderNode({ nodeConnection: 'ready', nodeInfo: { ...INFO, network_name: '' } })
+
+    const diagnostics = screen.getByRole('region', { name: 'Node technical details' })
+    expect(within(diagnostics).getByText('Gossip namespace')).toBeInTheDocument()
+    expect(within(diagnostics).getByText('Not configured')).toBeInTheDocument()
   })
 
   it('shows syncing as a distinct state without quarantine or reindex copy', () => {

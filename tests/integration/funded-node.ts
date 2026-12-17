@@ -17,11 +17,10 @@ import type {
 } from '../../src/lib/helm/types'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-export const REVISED_PILOT_PROFILE = 'helm-revised-pilot-v1'
-export const PILOT_INITIAL_SUPPLY = 1_000_000n
-export const PILOT_BOOTSTRAP_DIFFICULTY = 4
-export const PILOT_BOOTSTRAP_REWARD = 17_474n
-export const PILOT_WORK_PER_BLOCK = 1n << BigInt(PILOT_BOOTSTRAP_DIFFICULTY)
+export const HELM_03_INITIAL_SUPPLY = 18_446_744_073_709_551_615n
+export const HELM_03_BOOTSTRAP_DIFFICULTY = 4
+export const HELM_03_BOOTSTRAP_REWARD = 1_747_237n
+export const HELM_03_WORK_PER_BLOCK = 1n << BigInt(HELM_03_BOOTSTRAP_DIFFICULTY)
 export const INTERNAL_NODE_URL = 'http://helm-node:3333'
 export const MINER_SECRET = '01'.repeat(32)
 export const RECIPIENT_SECRET = '02'.repeat(32)
@@ -197,12 +196,11 @@ export class ComposeStack {
     writeFileSync(
       envFile,
       [
-        `HELM_NETWORK_NAME=${networkName}`,
-        `HELM_NETWORK_PROFILE=${REVISED_PILOT_PROFILE}`,
+        `HELM_GOSSIP_NAMESPACE=${networkName}`,
         'HELM_API_PORT=3333',
         `HELM_SECRET_KEY=${MINER_SECRET}`,
         'HELM_BOOTSTRAP_MULTIADDR=',
-        'HELM_MINING_DIFFICULTY=8',
+        'HELM_MINING_ENABLED=true',
         'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
         `HELM_DEDICATED_NETWORK_LABEL=${networkName}`,
         'HELM_ALLOWED_HOSTS=localhost,127.0.0.1',

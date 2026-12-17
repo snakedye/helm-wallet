@@ -28,7 +28,7 @@ type SettlementMode =
   | 'error'
 
 interface NetworkIdentity {
-  profile: string
+  network_name: string
   networkId: string
   genesisHash: string
 }
@@ -40,21 +40,21 @@ const DEFAULT_UTXO_HASH = '11'.repeat(32)
 const DEFAULT_CREDITED_WORK = '123456789012345678901234567890'
 
 const PILOT_NETWORK: NetworkIdentity = {
-  profile: 'helm-revised-pilot-v1',
-  networkId: '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296',
+  network_name: 'helm-wallet',
+  networkId: '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253',
   genesisHash:
-    'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc',
+    '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f',
 }
 
 const NETWORKS: Record<NetworkMode, NetworkIdentity> = {
   pilot: PILOT_NETWORK,
   custom: {
-    profile: 'helm-revised-custom-v1',
+    network_name: 'helm-revised-custom-v1',
     networkId: '44'.repeat(32),
     genesisHash: '55'.repeat(32),
   },
   'shared-genesis': {
-    profile: 'helm-revised-shared-genesis-v1',
+    network_name: 'helm-revised-shared-genesis-v1',
     networkId: '44'.repeat(32),
     genesisHash: PILOT_NETWORK.genesisHash,
   },
@@ -120,7 +120,7 @@ function revisedNodeInfo(): Record<string, unknown> {
     syncing: mode === 'syncing',
     tip_hash: 'aa'.repeat(32),
     tip_height: 42,
-    profile: identity.profile,
+    network_name: identity.network_name,
     network_id: identity.networkId,
     genesis_hash: identity.genesisHash,
     initial_supply: '1000000000',
