@@ -72,6 +72,7 @@ let infoRequests = 0
 let outputRequests = 0
 let statusRequests = 0
 let settlementRequests = 0
+let mempoolRequests = 0
 let latencyMs = 0
 let transactions: string[] = []
 let knownHashes = new Set<string>()
@@ -160,6 +161,7 @@ function reset(): void {
   outputRequests = 0
   statusRequests = 0
   settlementRequests = 0
+  mempoolRequests = 0
   transactions = []
   knownHashes = new Set([DEFAULT_UTXO_HASH])
   statusHashes = []
@@ -278,6 +280,7 @@ const server = createServer(async (req, res) => {
         statusHashes,
         settlementRequests,
         settlementHashes,
+        mempoolRequests,
         latencyMs,
         mempool,
       })
@@ -467,6 +470,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (path === '/mempool' && req.method === 'GET') {
+      mempoolRequests += 1
       sendJson(res, 200, mempool)
       return
     }

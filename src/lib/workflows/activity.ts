@@ -4,6 +4,7 @@ import {
   canonicalNetworkId,
   resolveBoundProfileForNetwork,
 } from '../helm/profile'
+import type { RevisedNodeInfo } from '../helm/schemas'
 import type {
   BoundNodeProfile,
   Hex32,
@@ -19,12 +20,14 @@ import type {
   ActivityRepository,
   ActivityStatus,
 } from '../storage/db'
+import { readBoundNodeInfo, WalletWorkflowError } from './wallet'
 
 export const CONFIRMATION_POLL_FAST_MS = 10_000
 export const CONFIRMATION_POLL_SLOW_MS = 60_000
 export const CONFIRMATION_FAST_WINDOW_MS = 5 * 60_000
 
 export interface ConfirmationClient {
+  getInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
   getTransactionStatus(
     hash: Hex32,
     options?: { signal?: AbortSignal },
@@ -59,7 +62,7 @@ export interface RefreshConfirmationsOptions {
     record: ActivityRecord,
   ) => ConfirmationClient | null | undefined
   /** Saved profiles used to verify record network scope before polling. */
-  profiles?: readonly NodeProfile[]
+  profiles: readonly NodeProfile[]
   now?: () => number
   signal?: AbortSignal
   /**
@@ -174,12 +177,49 @@ export async function refreshConfirmations(
     }
   }
 
+  const noteProbeFailure = (error: WalletWorkflowError): void => {
+    if (isRateLimited(error.cause)) {
+      noteRetryHint(error.cause)
+    } else if (isNodeUnavailable(error.cause)) {
+      retryAfterMs = retryAfterMs ?? CONFIRMATION_POLL_SLOW_MS
+    }
+  }
+
+  // One fresh `/info` binding check per profile per read cycle. The result,
+  // including a failure, is reused for every due record on that profile.
+  const profileChecks = new Map<string, Promise<WalletWorkflowError | null>>()
+  const checkProfile = (
+    profile: BoundNodeProfile,
+    client: ConfirmationClient,
+  ): Promise<WalletWorkflowError | null> => {
+    const key = `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
+    const existing = profileChecks.get(key)
+    if (existing !== undefined) {
+      return existing
+    }
+    const pending = readBoundNodeInfo(client, profile, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      allowSyncing: true,
+    }).then(
+      () => null,
+      (error: unknown) =>
+        error instanceof WalletWorkflowError
+          ? error
+          : new WalletWorkflowError(
+              'The node profile could not be checked.',
+              'NODE_INCOMPATIBLE',
+              { cause: error },
+            ),
+    )
+    profileChecks.set(key, pending)
+    return pending
+  }
+
   for (const initialRecord of records) {
     if (!isRevisedTrackableActivity(initialRecord)) {
       continue
     }
     if (
-      options.profiles !== undefined &&
       resolveConfirmationProfile(initialRecord, options.profiles) === undefined
     ) {
       continue
@@ -195,10 +235,8 @@ export async function refreshConfirmations(
     if (current === undefined || !isRevisedTrackableActivity(current)) {
       continue
     }
-    if (
-      options.profiles !== undefined &&
-      resolveConfirmationProfile(current, options.profiles) === undefined
-    ) {
+    const profile = resolveConfirmationProfile(current, options.profiles)
+    if (profile === undefined) {
       continue
     }
     const record = current
@@ -213,6 +251,30 @@ export async function refreshConfirmations(
       client = options.client
     }
     const previousConfirmations = record.confirmations
+    const probeError = await checkProfile(profile, client)
+    if (isAborted(options.signal)) {
+      break
+    }
+    if (probeError !== null) {
+      noteProbeFailure(probeError)
+      updates.push({
+        id: record.id,
+        previousStatus: record.status,
+        status: record.status,
+        previousConfirmations,
+        confirmations: previousConfirmations,
+        changed: false,
+        decreased: false,
+        chainReorgWarning: false,
+        record,
+        error: new ActivityWorkflowError(
+          'The confirmation count could not be refreshed.',
+          'CONFIRMATION_LOOKUP_FAILED',
+          { cause: probeError },
+        ),
+      })
+      continue
+    }
     let response: TransactionStatus
     try {
       response =
@@ -222,6 +284,9 @@ export async function refreshConfirmations(
               signal: options.signal,
             })
     } catch (error) {
+      if (isAborted(options.signal)) {
+        break
+      }
       if (isRateLimited(error)) {
         noteRetryHint(error)
       } else if (isNodeUnavailable(error)) {
@@ -244,6 +309,9 @@ export async function refreshConfirmations(
         ),
       })
       continue
+    }
+    if (isAborted(options.signal)) {
+      break
     }
 
     let count: bigint
@@ -511,7 +579,7 @@ export interface ActivityPollerOptions {
     record: ActivityRecord,
   ) => ConfirmationClient | null | undefined
   /** Saved profiles used to filter and verify records before polling. */
-  profiles?: readonly NodeProfile[]
+  profiles: readonly NodeProfile[]
   now?: () => number
   scheduler?: PollScheduler
   visibility?: VisibilityAdapter
@@ -564,7 +632,7 @@ export class ActivityPoller {
   private readonly resolveClient?: (
     record: ActivityRecord,
   ) => ConfirmationClient | null | undefined
-  private readonly profiles?: readonly NodeProfile[]
+  private readonly profiles: readonly NodeProfile[]
   private readonly isLocked?: () => boolean
   private readonly onUpdate?: (update: ConfirmationUpdate) => void
   private readonly onError?: (error: unknown) => void
@@ -596,10 +664,7 @@ export class ActivityPoller {
       if (!isRevisedTrackableActivity(record)) {
         return false
       }
-      return (
-        this.profiles === undefined ||
-        resolveConfirmationProfile(record, this.profiles) !== undefined
-      )
+      return resolveConfirmationProfile(record, this.profiles) !== undefined
     })
   }
 

@@ -245,7 +245,9 @@ async function seedVaultAndData(options: {
   db.close()
 }
 
-function stubStatusFetch(): ReturnType<typeof vi.fn<typeof fetch>> {
+function stubStatusFetch(
+  infoByUrl: Record<string, Partial<typeof REVISED_INFO>> = {},
+): ReturnType<typeof vi.fn<typeof fetch>> {
   const configBody = JSON.stringify({
     dedicatedNode: {
       name: 'Dedicated Node',
@@ -253,7 +255,7 @@ function stubStatusFetch(): ReturnType<typeof vi.fn<typeof fetch>> {
       networkLabel: 'helm-testnet',
     },
   })
-  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input)
     if (url === '/api/config') {
       return new Response(configBody, {
@@ -262,7 +264,9 @@ function stubStatusFetch(): ReturnType<typeof vi.fn<typeof fetch>> {
       })
     }
     if (url === '/api/helm/info') {
-      return new Response(JSON.stringify(REVISED_INFO), {
+      const nodeUrl = new Headers(init?.headers).get('X-Helm-Node-URL') ?? ''
+      const overrides = infoByUrl[nodeUrl] ?? {}
+      return new Response(JSON.stringify({ ...REVISED_INFO, ...overrides }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })
@@ -1446,7 +1450,9 @@ describe('AppProviders', () => {
 
   it('polls only revised records for matching saved bound profiles using their URLs', async () => {
     const user = userEvent.setup()
-    const fetchMock = stubStatusFetch()
+    const fetchMock = stubStatusFetch({
+      'http://127.0.0.1:4444': { network_id: 'cc'.repeat(32) },
+    })
     const customOther: NodeProfile = {
       id: 'custom-other',
       name: 'Other node',

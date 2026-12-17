@@ -1363,6 +1363,206 @@ describe('balance components and paging', () => {
     expect(isPreparationEnabled(result.cache, 0, NETWORK_ID)).toBe(false)
   })
 
+  it('recovers from syncing after fresh matching /info and a complete UTXO sweep', async () => {
+    const opened = await storage()
+    const utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0)]
+    const getInfo = vi
+      .fn()
+      .mockResolvedValueOnce(INFO)
+      .mockResolvedValueOnce({ ...INFO, syncing: true })
+      .mockResolvedValueOnce(INFO)
+      .mockResolvedValueOnce(INFO)
+    const getAddressUtxos = vi.fn(async () => toPage(utxos))
+    const fake = { getInfo, getAddressUtxos }
+
+    const seeded = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+    expect(seeded.state).toBe('ready')
+    expect(seeded.ready).toBe(true)
+    expect(isPreparationEnabled(seeded.cache, 0, NETWORK_ID)).toBe(true)
+    expect(getAddressUtxos).toHaveBeenCalledTimes(1)
+
+    const syncing = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 1_000,
+    })
+    expect(syncing).toMatchObject({
+      state: 'syncing',
+      ready: false,
+      cache: { amount: '150', stale: true },
+    })
+    expect(isPreparationEnabled(syncing.cache, 0, NETWORK_ID)).toBe(false)
+    expect(getAddressUtxos).toHaveBeenCalledTimes(1)
+
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: NODE_PROFILE,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client: fake,
+        cache: opened.repos.cache,
+        now: () => NOW + 1_500,
+      }),
+    ).rejects.toMatchObject({ code: 'PREPARATION_DISABLED' })
+    expect(getInfo).toHaveBeenCalledTimes(2)
+    expect(getAddressUtxos).toHaveBeenCalledTimes(1)
+
+    const recovered = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 2_000,
+    })
+    expect(recovered).toMatchObject({
+      state: 'ready',
+      ready: true,
+      cache: { amount: '150', stale: false },
+    })
+    expect(isPreparationEnabled(recovered.cache, 0, NETWORK_ID)).toBe(true)
+
+    const prepared = await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: NODE_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 2_500,
+    })
+    expect(prepared.review).toMatchObject({
+      amount: '100',
+      nodeProfileId: NODE_PROFILE.id,
+      networkLabel: NODE_PROFILE.networkLabel,
+    })
+    expect(prepared.review.fingerprint).toMatch(/^[0-9a-f]{64}$/)
+    expect(getInfo).toHaveBeenCalledTimes(4)
+    expect(getAddressUtxos).toHaveBeenCalledTimes(3)
+  })
+
+  it('stays blocked after syncing when recovery /info mismatches the binding', async () => {
+    const opened = await storage()
+    const utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0)]
+    const getInfo = vi
+      .fn()
+      .mockResolvedValueOnce(INFO)
+      .mockResolvedValueOnce({ ...INFO, syncing: true })
+      .mockResolvedValueOnce({ ...INFO, network_id: 'ff'.repeat(32) })
+      .mockResolvedValueOnce({ ...INFO, network_id: 'ff'.repeat(32) })
+    const getAddressUtxos = vi.fn(async () => toPage(utxos))
+    const fake = { getInfo, getAddressUtxos }
+
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+    const syncing = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 1_000,
+    })
+    expect(isPreparationEnabled(syncing.cache, 0, NETWORK_ID)).toBe(false)
+
+    const mismatch = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 2_000,
+    })
+    expect(mismatch).toMatchObject({
+      state: 'mismatch',
+      ready: false,
+      cache: { amount: '150', stale: true },
+    })
+    expect(isPreparationEnabled(mismatch.cache, 0, NETWORK_ID)).toBe(false)
+
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: NODE_PROFILE,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client: fake,
+        cache: opened.repos.cache,
+        now: () => NOW + 2_500,
+      }),
+    ).rejects.toMatchObject({ code: 'PREPARATION_DISABLED' })
+
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: NODE_PROFILE,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client: fake,
+        now: () => NOW + 3_000,
+      }),
+    ).rejects.toMatchObject({ code: 'NODE_MISMATCH' })
+    expect(getAddressUtxos).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays blocked after syncing when the recovery UTXO sweep is interrupted', async () => {
+    const opened = await storage()
+    const utxo = makeUtxo(150n, ACCOUNT.address, '11', 0)
+    const pageEntry = {
+      id: utxo.id,
+      output: utxo.output,
+      spent_in_mempool: false,
+      pending: false,
+    }
+    const getAddressUtxos = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [pageEntry], next_cursor: null })
+      .mockResolvedValueOnce({ items: [pageEntry], next_cursor: 'cursor-2' })
+      .mockRejectedValueOnce(new HelmTransportError('connection reset'))
+    const getInfo = vi
+      .fn()
+      .mockResolvedValueOnce(INFO)
+      .mockResolvedValueOnce({ ...INFO, syncing: true })
+      .mockResolvedValueOnce(INFO)
+    const fake = { getInfo, getAddressUtxos }
+
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+    const syncing = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 1_000,
+    })
+    expect(isPreparationEnabled(syncing.cache, 0, NETWORK_ID)).toBe(false)
+
+    const interrupted = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 2_000,
+    })
+    expect(interrupted).toMatchObject({
+      state: 'unreachable',
+      ready: false,
+      cache: { amount: '150', stale: true },
+    })
+    expect(isPreparationEnabled(interrupted.cache, 0, NETWORK_ID)).toBe(false)
+    expect(getAddressUtxos).toHaveBeenCalledTimes(3)
+
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: NODE_PROFILE,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client: fake,
+        cache: opened.repos.cache,
+        now: () => NOW + 2_500,
+      }),
+    ).rejects.toMatchObject({ code: 'PREPARATION_DISABLED' })
+  })
+
   it('reports a network mismatch and keeps only matching cache rows stale', async () => {
     const opened = await storage()
     await opened.repos.cache.put({

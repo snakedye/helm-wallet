@@ -34,6 +34,7 @@ import {
 } from '../../src/lib/workflows/submission'
 import {
   preparePayment,
+  refreshAccount,
   type PreparedPayment,
   type WalletHelmClient,
 } from '../../src/lib/workflows/wallet'
@@ -932,6 +933,107 @@ describe('verifyAndSubmitPayment preflight and dispatch checks', () => {
     await expect(
       opened.repos.reconciliation.get(ACCOUNT.id, REVIEWED_PROFILE.id),
     ).resolves.toMatchObject({ epoch: 2, reason: 'outcome' })
+  })
+
+  it('resumes preparation, review, and single-broadcast signing after syncing clears', async () => {
+    const opened = await storage()
+    let info: RevisedNodeInfo = VERIFY_INFO
+    const getInfo = vi.fn(async () => info)
+    const getAddressUtxos = vi.fn(async () => toUtxoPage([REVIEWED_UTXO]))
+    const client: WalletHelmClient = { getInfo, getAddressUtxos }
+
+    const seeded = await refreshAccount(ACCOUNT, REVIEWED_PROFILE, {
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      now: () => NOW,
+    })
+    expect(seeded).toMatchObject({ state: 'ready', ready: true })
+
+    info = { ...VERIFY_INFO, syncing: true }
+    const syncing = await refreshAccount(ACCOUNT, REVIEWED_PROFILE, {
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      now: () => NOW + 1_000,
+    })
+    expect(syncing).toMatchObject({
+      state: 'syncing',
+      ready: false,
+      cache: { stale: true },
+    })
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: REVIEWED_PROFILE,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        now: () => NOW + 1_500,
+      }),
+    ).rejects.toMatchObject({ code: 'PREPARATION_DISABLED' })
+
+    info = VERIFY_INFO
+    const recovered = await refreshAccount(ACCOUNT, REVIEWED_PROFILE, {
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      now: () => NOW + 2_000,
+    })
+    expect(recovered).toMatchObject({
+      state: 'ready',
+      ready: true,
+      cache: { stale: false },
+    })
+
+    const prepared = await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: REVIEWED_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      now: () => NOW + 2_500,
+    })
+    expect(prepared.review).toMatchObject({
+      networkLabel: REVIEWED_PROFILE.networkLabel,
+      nodeProfileId: REVIEWED_PROFILE.id,
+      amount: '100',
+    })
+    await seedSelection(opened, REVIEWED_PROFILE)
+    const sign = signer()
+    const broadcast = vi.fn<BroadcastTransaction>(async () => ({
+      hash: TRANSACTION_HASH,
+      duplicate: false,
+    }))
+
+    const result = await verifyAndSubmitPayment(prepared, sign, {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      client,
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      currentProfile: REVIEWED_PROFILE,
+      selectedProfileId: REVIEWED_PROFILE.id,
+      settings: opened.repos.settings,
+      dedicatedProfile: null,
+      createId: () => 'activity-recovered',
+      now: () => NOW + 3_000,
+    })
+
+    expect(result.outcome).toBe('submitted')
+    expect(sign).toHaveBeenCalledTimes(1)
+    expect(broadcast).toHaveBeenCalledTimes(1)
+    expect(result.record).toMatchObject({
+      id: 'activity-recovered',
+      status: 'submitted',
+      networkId: REVIEWED_PROFILE.network.networkId,
+    })
+    await expect(opened.repos.activity.list()).resolves.toHaveLength(1)
   })
 
   it('blocks a duplicate fingerprint before preflight and signing', async () => {

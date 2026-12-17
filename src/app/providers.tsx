@@ -14,10 +14,12 @@ import type { LockReason } from '../lib/vault/lock'
 import { VaultService } from '../lib/vault/service'
 import type { VaultStatus } from '../lib/vault/service'
 import { HelmClient } from '../lib/helm/client'
+import { HelmTransportError } from '../lib/helm/errors'
 import { normalizeNodeProfile } from '../lib/helm/profile'
 import type { RevisedNodeInfo } from '../lib/helm/schemas'
 import type { NetworkBinding, NodeProfile } from '../lib/helm/types'
 import { invalidateNodeCaches } from '../lib/workflows/wallet'
+import { readBoundMempool } from '../lib/workflows/mempool'
 import { recoverAbandonedSubmissions } from '../lib/workflows/submission'
 import {
   ActivityPoller,
@@ -316,7 +318,11 @@ export function AppProviders({
           sync,
           mempool: {
             read: (profile, options) =>
-              new HelmClient({ nodeUrl: profile.baseUrl }).getMempool(options),
+              readBoundMempool(
+                new HelmClient({ nodeUrl: profile.baseUrl }),
+                profile,
+                options,
+              ),
           },
         }
         servicesRef.current = openedServices
@@ -1063,8 +1069,15 @@ export function AppProviders({
     }
 
     const fallbackClient = {
+      getInfo: async () => {
+        throw new HelmTransportError(
+          'The node profile for this activity is unavailable.',
+        )
+      },
       getTransactionStatus: async () => {
-        throw new Error('The node profile for this activity is unavailable.')
+        throw new HelmTransportError(
+          'The node profile for this activity is unavailable.',
+        )
       },
     }
     const poller = new ActivityPoller({

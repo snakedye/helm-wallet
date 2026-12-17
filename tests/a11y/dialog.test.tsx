@@ -180,8 +180,31 @@ describe('dialog keyboard behavior', () => {
     const txHash = 'bb'.repeat(32)
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === '/api/helm/info') {
+          return new Response(
+            JSON.stringify({
+              status: 'ok',
+              syncing: false,
+              tip_hash: 'aa'.repeat(32),
+              tip_height: 12,
+              profile: 'helm-revised-pilot-v1',
+              network_id: NODE_PROFILE.network.networkId,
+              genesis_hash: NODE_PROFILE.network.genesisHash,
+              initial_supply: '1000000',
+              cumulative_work: '0',
+              tip_solved_difficulty: 0,
+              tip_announced_difficulty: 4,
+              locked_supply: '1000000',
+              outside_pool: '0',
+              historical_available_supply: '0',
+              public_key: 'bb'.repeat(32),
+              peers: [],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response(
           JSON.stringify({
             tx_hash: txHash,
             canonical: true,
@@ -191,8 +214,8 @@ describe('dialog keyboard behavior', () => {
             included_height: 12,
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      ),
+        )
+      }),
     )
     const app = makeAppContext({
       profiles: [NODE_PROFILE],

@@ -14,6 +14,7 @@ import {
   resetStub,
   seedKnownTransactions,
   setConfirmations,
+  setMempool,
   setSettlementMode,
   setStubMode,
   setStubNetwork,
@@ -638,4 +639,155 @@ test('keeps legacy history local and never polls it through an updated profile U
         entry.path === `/api/helm/transactions/${legacyHash}/settlement`,
     ),
   ).toBe(false)
+})
+
+test('flipping the network behind an unchanged URL blocks polling, mempool, and settlement reads', async ({
+  page,
+  request,
+}) => {
+  const revisedHash = '74'.repeat(32)
+  const revisedRecipient = 'e2'.repeat(32)
+  const accountAddress = await (async () => {
+    await createAndUnlock(page)
+    const seeded = await page.evaluate(
+      async ({ revisedHash, revisedRecipient, pilotNetworkId }) => {
+        const openDatabase = () =>
+          new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open('helm-wallet')
+            request.onsuccess = () => resolve(request.result)
+            request.onerror = () => reject(request.error)
+          })
+        const db = await openDatabase()
+        const accounts = await new Promise<{ id: string; address: string }[]>(
+          (resolve, reject) => {
+            const request = db
+              .transaction('accounts', 'readonly')
+              .objectStore('accounts')
+              .getAll()
+            request.onsuccess = () =>
+              resolve(request.result as { id: string; address: string }[])
+            request.onerror = () => reject(request.error)
+          },
+        )
+        const account = accounts[0]
+        if (account === undefined) {
+          db.close()
+          throw new Error('Missing seeded account')
+        }
+        const now = new Date().toISOString()
+        await new Promise<void>((resolve, reject) => {
+          const transaction = db.transaction('activity', 'readwrite')
+          transaction.objectStore('activity').put({
+            id: 'revised-flip',
+            planFingerprint: '83'.repeat(32),
+            transactionHash: revisedHash,
+            accountId: account.id,
+            nodeProfileId: 'dedicated',
+            networkId: pilotNetworkId,
+            recipient: revisedRecipient,
+            amount: '250000',
+            fee: '0',
+            status: 'submitted',
+            confirmations: '0',
+            createdAt: now,
+            updatedAt: now,
+          })
+          transaction.oncomplete = () => resolve()
+          transaction.onerror = () => reject(transaction.error)
+          transaction.onabort = () => reject(transaction.error)
+        })
+        db.close()
+        return account.address
+      },
+      {
+        revisedHash,
+        revisedRecipient,
+        pilotNetworkId: PILOT_NETWORK_ID,
+      },
+    )
+    return seeded
+  })()
+
+  await setMempool(request, [
+    {
+      transaction: {
+        inputs: [],
+        outputs: [
+          {
+            version: 1,
+            amount: 500_000,
+            data: '00'.repeat(32),
+            commitment: accountAddress,
+          },
+        ],
+      },
+      fee: 0,
+    },
+  ])
+  await setStubNetwork(request, 'shared-genesis')
+  await unlockExisting(page)
+  const requests = trackGatewayRequests(page)
+  const before = await getStubState(request)
+
+  await navLink(page, 'Activity').click()
+  await expect(
+    page.getByRole('heading', { name: 'Activity', level: 1 }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: /To e2e2e2…e2e2e2/ }),
+  ).toBeVisible()
+  await expect(
+    page.getByText(/Some pending transactions could not be checked/i),
+  ).toBeVisible()
+  await expect(page.getByText('In mempool')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
+  await expect
+    .poll(async () => (await getStubState(request)).infoRequests)
+    .toBeGreaterThan(before.infoRequests)
+
+  await page.getByRole('link', { name: /To e2e2e2…e2e2e2/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Transaction details' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('Credited work')).toBeVisible()
+  await expect(dialog.getByText('Unavailable')).toBeVisible()
+
+  const blocked = await getStubState(request)
+  expect(blocked.statusHashes).toEqual(before.statusHashes)
+  expect(blocked.settlementHashes).toEqual(before.settlementHashes)
+  expect(blocked.mempoolRequests).toBe(before.mempoolRequests)
+  expect(
+    requests.filter(
+      (entry) =>
+        entry.path.endsWith('/status') ||
+        entry.path === '/api/helm/mempool' ||
+        entry.path.endsWith('/settlement'),
+    ),
+  ).toEqual([])
+
+  await dialog.getByRole('button', { name: 'Close transaction details' }).click()
+  await seedKnownTransactions(request, [revisedHash])
+  await setConfirmations(request, 1)
+  await setStubNetwork(request, 'pilot')
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
+  await expect
+    .poll(async () =>
+      (await getStubState(request)).statusHashes.includes(revisedHash),
+    )
+    .toBe(true)
+  await expect(page.getByText('In mempool')).toBeVisible()
+
+  const recoveredCreditedWork = (await getStubState(request)).creditedWork
+  await page.getByRole('link', { name: /To e2e2e2…e2e2e2/ }).click()
+  const recoveredDialog = page.getByRole('dialog', {
+    name: 'Transaction details',
+  })
+  await expect(recoveredDialog).toBeVisible()
+  await expect(recoveredDialog.getByText('Credited work')).toBeVisible()
+  await expect(
+    recoveredDialog.getByText(recoveredCreditedWork),
+  ).toBeVisible()
+  await expect
+    .poll(async () => (await getStubState(request)).settlementHashes)
+    .toContain(revisedHash)
 })

@@ -1,8 +1,11 @@
 import { ZERO_ADDRESS_DATA } from '../helm/address'
+import { HelmAbortError } from '../helm/errors'
 import { MAX_U64, toHex, tryWireHex } from '../helm/hex'
 import { normalizeNodeProfile } from '../helm/profile'
+import type { RevisedNodeInfo } from '../helm/schemas'
 import { computeTransactionHash } from '../helm/transaction'
 import type {
+  BoundNodeProfile,
   Hex32,
   MempoolEntry,
   NodeProfile,
@@ -15,6 +18,35 @@ import {
   type ActivityRecord,
   type CachedBalance,
 } from '../storage/db'
+import { readBoundNodeInfo } from './wallet'
+
+/** The subset of the Helm client used by a bound mempool read. */
+export interface BoundMempoolClient {
+  getInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
+  getMempool(options?: { signal?: AbortSignal }): Promise<MempoolEntry[]>
+}
+
+/**
+ * Probes fresh `/info` for the profile's accepted binding before reading the
+ * node mempool. A matching syncing node may still serve its mempool; mismatched,
+ * unbound, unreachable, or malformed responses fail before any mempool read.
+ */
+export async function readBoundMempool(
+  client: BoundMempoolClient,
+  profile: BoundNodeProfile,
+  options: { signal?: AbortSignal } = {},
+): Promise<MempoolEntry[]> {
+  await readBoundNodeInfo(client, profile, {
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    allowSyncing: true,
+  })
+  if (options.signal?.aborted === true) {
+    throw new HelmAbortError('The Helm node request was aborted')
+  }
+  return client.getMempool(
+    options.signal === undefined ? {} : { signal: options.signal },
+  )
+}
 
 /** A wallet-relevant transaction that is still waiting in a node mempool. */
 export interface MempoolActivityItem {

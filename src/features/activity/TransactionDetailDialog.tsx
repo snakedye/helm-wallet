@@ -19,6 +19,7 @@ import type {
   Hex32,
   NodeProfile,
 } from '../../lib/helm/types'
+import { readBoundNodeInfo } from '../../lib/workflows/wallet'
 import { copyAddress } from '../receive/copyAddress'
 import {
   LEGACY_NETWORK_LABEL,
@@ -83,7 +84,7 @@ function HashValue({ value }: { value: string }) {
 }
 
 interface SettlementTarget {
-  baseUrl: string
+  profile: BoundNodeProfile
   txHash: Hex32
 }
 
@@ -184,7 +185,7 @@ function settlementTarget(
   txHash: Hex32 | undefined,
 ): SettlementTarget | null {
   return profile !== undefined && txHash !== undefined
-    ? { baseUrl: profile.baseUrl, txHash }
+    ? { profile, txHash }
     : null
 }
 
@@ -349,7 +350,19 @@ export function TransactionDetailDialog({
         return
       }
       try {
-        const client = new HelmClient({ nodeUrl: target.baseUrl })
+        const client = new HelmClient({ nodeUrl: target.profile.baseUrl })
+        await readBoundNodeInfo(client, target.profile, {
+          signal: controller.signal,
+          allowSyncing: true,
+        })
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          activeSettlementRef.current?.token !== token ||
+          settlementGuardRef.current !== guardKey
+        ) {
+          return
+        }
         const result = await client.getTransactionSettlement(target.txHash, {
           signal: controller.signal,
         })

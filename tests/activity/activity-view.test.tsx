@@ -13,7 +13,9 @@ import type {
   LegacyIncomingObservationMap,
   WalletActivityItem,
 } from '../../src/features/activity/useWalletActivity'
+import { HelmClient } from '../../src/lib/helm/client'
 import type { MempoolEntry } from '../../src/lib/helm/types'
+import { readBoundMempool } from '../../src/lib/workflows/mempool'
 import {
   INCOMING_ACTIVITY_KEY,
   REVISED_INCOMING_ACTIVITY_KEY,
@@ -550,6 +552,104 @@ describe('mempool activity', () => {
     ).toBeInTheDocument()
   })
 
+  it('probes /info before reading the mempool and shows matching pending items', async () => {
+    const paths: string[] = []
+    const handler = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      paths.push(path)
+      if (path === '/api/helm/info') {
+        return infoResponse()
+      }
+      expect(path).toBe('/api/helm/mempool')
+      return new Response(
+        JSON.stringify([
+          {
+            transaction: {
+              inputs: [],
+              outputs: [
+                {
+                  version: 1,
+                  amount: 500,
+                  data: ZERO_32,
+                  commitment: ACCOUNT.address,
+                },
+              ],
+            },
+            fee: 0,
+          },
+        ]),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+    vi.stubGlobal('fetch', handler)
+    const mempool: MempoolReader = {
+      read: (profile, options) =>
+        readBoundMempool(
+          new HelmClient({ nodeUrl: profile.baseUrl }),
+          profile,
+          options,
+        ),
+    }
+
+    renderActivity(
+      makeActivityApp(
+        [],
+        {
+          accounts: [ACCOUNT],
+          selectedAccountId: ACCOUNT.id,
+          selectedAccount: ACCOUNT,
+        },
+        mempool,
+      ),
+    )
+
+    expect(
+      await screen.findByText(`Received into ${ACCOUNT.name}`),
+    ).toBeInTheDocument()
+    expect(screen.getByText('In mempool')).toBeInTheDocument()
+    expect(paths).toEqual(['/api/helm/info', '/api/helm/mempool'])
+  })
+
+  it('drops wrong-network pending items when the live /info probe mismatches', async () => {
+    const paths: string[] = []
+    const handler = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      paths.push(path)
+      if (path === '/api/helm/info') {
+        return infoResponse({ network_id: 'ff'.repeat(32) })
+      }
+      throw new Error(`unexpected request ${path}`)
+    })
+    vi.stubGlobal('fetch', handler)
+    const mempool: MempoolReader = {
+      read: (profile, options) =>
+        readBoundMempool(
+          new HelmClient({ nodeUrl: profile.baseUrl }),
+          profile,
+          options,
+        ),
+    }
+
+    renderActivity(
+      makeActivityApp(
+        [activityRecord()],
+        {
+          accounts: [ACCOUNT],
+          selectedAccountId: ACCOUNT.id,
+          selectedAccount: ACCOUNT,
+        },
+        mempool,
+      ),
+    )
+
+    expect(await screen.findByText(/To cccccc/)).toBeInTheDocument()
+    expect(paths).toEqual(['/api/helm/info'])
+    expect(screen.queryByText('In mempool')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Some pending transactions could not be checked/i),
+    ).toBeInTheDocument()
+  })
+
   it('discards a late mempool result from a previous network scope', async () => {
     const oldProfile = {
       ...NODE_PROFILE,
@@ -802,23 +902,62 @@ function settlementResponse(
   )
 }
 
+function infoResponse(overrides: Record<string, unknown> = {}): Response {
+  return new Response(
+    JSON.stringify({
+      status: 'ok',
+      syncing: false,
+      tip_hash: 'aa'.repeat(32),
+      tip_height: 42,
+      profile: 'helm-revised-pilot-v1',
+      network_id: NODE_PROFILE.network.networkId,
+      genesis_hash: NODE_PROFILE.network.genesisHash,
+      initial_supply: '1000000000',
+      cumulative_work: '0',
+      tip_solved_difficulty: 0,
+      tip_announced_difficulty: 4,
+      locked_supply: '0',
+      outside_pool: '0',
+      historical_available_supply: '0',
+      public_key: 'bb'.repeat(32),
+      peers: [],
+      ...overrides,
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )
+}
+
 function settlementFetch(
   txHash: string,
   responder: () => Response | Promise<Response>,
   expectedBaseUrl: string = NODE_PROFILE.baseUrl,
 ) {
-  const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    expect(String(input)).toBe(
-      `/api/helm/transactions/${txHash}/settlement`,
-    )
-    expect(init?.method).toBe('GET')
-    expect(new Headers(init?.headers ?? {}).get('X-Helm-Node-URL')).toBe(
-      expectedBaseUrl,
-    )
-    return responder()
-  })
+  const settlement = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe(
+        `/api/helm/transactions/${txHash}/settlement`,
+      )
+      expect(init?.method).toBe('GET')
+      expect(new Headers(init?.headers ?? {}).get('X-Helm-Node-URL')).toBe(
+        expectedBaseUrl,
+      )
+      return responder()
+    },
+  )
+  const info = vi.fn(async () => infoResponse())
+  const handler = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers ?? {}).get('X-Helm-Node-URL')).toBe(
+        expectedBaseUrl,
+      )
+      if (String(input) === '/api/helm/info') {
+        return info()
+      }
+      return settlement(input, init)
+    },
+  )
   vi.stubGlobal('fetch', handler)
-  return handler
+  return Object.assign(settlement, { info })
 }
 
 describe('legacy activity labeling', () => {
@@ -894,6 +1033,7 @@ describe('transaction detail settlement', () => {
       ).findByText(CREDITED_WORK),
     ).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.info).toHaveBeenCalledTimes(1)
   })
 
   it('shows settlement checking while the request is pending', async () => {
@@ -968,6 +1108,7 @@ describe('transaction detail settlement', () => {
       ).findByText(CREDITED_WORK),
     ).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.info).toHaveBeenCalledTimes(1)
   })
 
   it('leaves credited work unavailable without requesting when the originating profile is unbound', async () => {
@@ -992,6 +1133,96 @@ describe('transaction detail settlement', () => {
     expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('probes /info before settlement and makes zero settlement requests on mismatch', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    const paths: string[] = []
+    const handler = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      paths.push(path)
+      if (path === '/api/helm/info') {
+        return infoResponse({ network_id: 'ff'.repeat(32) })
+      }
+      throw new Error(`unexpected request ${path}`)
+    })
+    vi.stubGlobal('fetch', handler)
+    renderActivity(makeActivityApp([record]))
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(await within(dialog).findByText('Unavailable')).toBeInTheDocument()
+    expect(paths).toEqual(['/api/helm/info'])
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves credited work unavailable without settlement when /info is unreachable', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    const paths: string[] = []
+    const handler = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      paths.push(path)
+      if (path === '/api/helm/info') {
+        throw new TypeError('network down')
+      }
+      throw new Error(`unexpected request ${path}`)
+    })
+    vi.stubGlobal('fetch', handler)
+    renderActivity(makeActivityApp([record]))
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(await within(dialog).findByText('Unavailable')).toBeInTheDocument()
+    expect(paths).toEqual(['/api/helm/info'])
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels a pending /info settlement probe on close without requesting settlement', async () => {
+    const user = userEvent.setup()
+    const record = revisedRecord()
+    let release!: (response: Response) => void
+    let infoSignal: AbortSignal | null | undefined
+    const paths: string[] = []
+    const handler = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input)
+        paths.push(path)
+        if (path === '/api/helm/info') {
+          infoSignal = init?.signal
+          return new Promise<Response>((resolve) => {
+            release = resolve
+          })
+        }
+        throw new Error(`unexpected request ${path}`)
+      },
+    )
+    vi.stubGlobal('fetch', handler)
+    renderActivity(makeActivityApp([record]))
+
+    await user.click(
+      await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+    await user.click(
+      screen.getByRole('button', { name: 'Close transaction details' }),
+    )
+    expect(infoSignal?.aborted).toBe(true)
+    release(infoResponse())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(paths).toEqual(['/api/helm/info'])
+    expect(
+      screen.queryByRole('dialog', { name: 'Transaction details' }),
+    ).not.toBeInTheDocument()
   })
 
   it('targets the originating bound profile rather than the selected profile', async () => {
@@ -1315,7 +1546,7 @@ describe('transaction detail settlement', () => {
     const record = revisedRecord()
     let release!: (response: Response) => void
     let signal: AbortSignal | null | undefined
-    const handler = vi.fn(
+    const settlement = vi.fn(
       (_input: RequestInfo | URL, init?: RequestInit) => {
         signal = init?.signal
         return new Promise<Response>((resolve) => {
@@ -1323,13 +1554,19 @@ describe('transaction detail settlement', () => {
         })
       },
     )
+    const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/helm/info') {
+        return infoResponse()
+      }
+      return settlement(input, init)
+    })
     vi.stubGlobal('fetch', handler)
     renderActivity(makeActivityApp([record]))
 
     await user.click(
       await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
     )
-    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(settlement).toHaveBeenCalledTimes(1))
     await user.click(
       screen.getByRole('button', { name: 'Close transaction details' }),
     )
@@ -1346,7 +1583,7 @@ describe('transaction detail settlement', () => {
     const record = revisedRecord()
     let release!: (response: Response) => void
     let signal: AbortSignal | null | undefined
-    const handler = vi.fn(
+    const settlement = vi.fn(
       (_input: RequestInfo | URL, init?: RequestInit) => {
         signal = init?.signal
         return new Promise<Response>((resolve) => {
@@ -1354,6 +1591,12 @@ describe('transaction detail settlement', () => {
         })
       },
     )
+    const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/helm/info') {
+        return infoResponse()
+      }
+      return settlement(input, init)
+    })
     vi.stubGlobal('fetch', handler)
     const app = makeActivityApp([record])
     const view = renderActivity(app)
@@ -1361,7 +1604,7 @@ describe('transaction detail settlement', () => {
     await user.click(
       await screen.findByRole('link', { name: /To cccccc…cccccc/ }),
     )
-    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(settlement).toHaveBeenCalledTimes(1))
     const changedProfile = {
       ...NODE_PROFILE,
       baseUrl: 'http://127.0.0.1:4444',
@@ -1385,7 +1628,7 @@ describe('transaction detail settlement', () => {
     })
     expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
     expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    expect(handler).toHaveBeenCalledTimes(1)
+    expect(settlement).toHaveBeenCalledTimes(1)
   })
 
   it('clears displayed canonical settlement after a conflicting status update', async () => {
@@ -1433,7 +1676,7 @@ describe('transaction detail settlement', () => {
     const record = revisedRecord({ status: 'submitted' })
     let release!: (response: Response) => void
     let signal: AbortSignal | null | undefined
-    const handler = vi.fn(
+    const settlement = vi.fn(
       (_input: RequestInfo | URL, init?: RequestInit) => {
         signal = init?.signal
         return new Promise<Response>((resolve) => {
@@ -1441,6 +1684,12 @@ describe('transaction detail settlement', () => {
         })
       },
     )
+    const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/helm/info') {
+        return infoResponse()
+      }
+      return settlement(input, init)
+    })
     vi.stubGlobal('fetch', handler)
     const app = makeAppContext({
       profiles: [NODE_PROFILE],
@@ -1453,7 +1702,7 @@ describe('transaction detail settlement', () => {
         <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
       </AppContextHarness>,
     )
-    await waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(settlement).toHaveBeenCalledTimes(1))
 
     view.rerender(
       <AppContextHarness value={app}>
@@ -1477,7 +1726,7 @@ describe('transaction detail settlement', () => {
     })
     expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
     expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
-    expect(handler).toHaveBeenCalledTimes(1)
+    expect(settlement).toHaveBeenCalledTimes(1)
   })
 })
 

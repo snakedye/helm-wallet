@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ZERO_ADDRESS_DATA } from '../../src/lib/helm/address'
+import {
+  HelmIncompatibleResponseError,
+  HelmTransportError,
+} from '../../src/lib/helm/errors'
 import { toHex } from '../../src/lib/helm/hex'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import { computeTransactionHash } from '../../src/lib/helm/transaction'
 import type {
   AccountRecord,
@@ -18,6 +23,7 @@ import type {
 } from '../../src/lib/helm/types'
 import {
   collectMempoolActivity,
+  readBoundMempool,
   type MempoolNodeEntries,
 } from '../../src/lib/workflows/mempool'
 import { ACCOUNT, NODE_PROFILE, ZERO_32 } from './fixtures'
@@ -40,6 +46,25 @@ const OTHER_NETWORK_PROFILE: BoundNodeProfile = {
     networkId: OTHER_NETWORK_ID,
     genesisHash: NODE_PROFILE.network.genesisHash,
   },
+}
+
+const INFO: RevisedNodeInfo = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: 'aa'.repeat(32),
+  tip_height: 1n,
+  profile: 'helm-revised-pilot-v1',
+  network_id: NODE_PROFILE.network.networkId,
+  genesis_hash: NODE_PROFILE.network.genesisHash,
+  initial_supply: 1_000_000n,
+  cumulative_work: 0n,
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: 1_000_000n,
+  outside_pool: 0n,
+  historical_available_supply: 0n,
+  public_key: 'bb'.repeat(32),
+  peers: [],
 }
 
 function output(
@@ -125,6 +150,77 @@ function localRecord(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
     ...overrides,
   }
 }
+
+describe('readBoundMempool', () => {
+  it('probes matching /info before reading the mempool', async () => {
+    const calls: string[] = []
+    const entries = [entry()]
+    const client = {
+      getInfo: vi.fn(async () => {
+        calls.push('info')
+        return INFO
+      }),
+      getMempool: vi.fn(async () => {
+        calls.push('mempool')
+        return entries
+      }),
+    }
+
+    await expect(readBoundMempool(client, NODE_PROFILE)).resolves.toBe(entries)
+    expect(calls).toEqual(['info', 'mempool'])
+  })
+
+  it('allows a matching syncing node to serve its mempool', async () => {
+    const entries = [entry()]
+    const client = {
+      getInfo: vi.fn(async () => ({ ...INFO, syncing: true })),
+      getMempool: vi.fn(async () => entries),
+    }
+
+    await expect(readBoundMempool(client, NODE_PROFILE)).resolves.toBe(entries)
+    expect(client.getMempool).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [
+      'mismatched network',
+      async () => ({ ...INFO, network_id: OTHER_NETWORK_ID }),
+      'NODE_MISMATCH',
+    ],
+    ['unreachable', async () => {
+      throw new HelmTransportError('offline')
+    }, 'NODE_UNREACHABLE'],
+    ['malformed', async () => {
+      throw new HelmIncompatibleResponseError('bad info')
+    }, 'NODE_INCOMPATIBLE'],
+  ] as const)(
+    'makes zero mempool reads when /info is %s',
+    async (_label, getInfo, code) => {
+      const getMempool = vi.fn(async () => [entry()])
+      const client = { getInfo: vi.fn(getInfo), getMempool }
+
+      await expect(
+        readBoundMempool(client, NODE_PROFILE),
+      ).rejects.toMatchObject({ code })
+      expect(getMempool).not.toHaveBeenCalled()
+    },
+  )
+
+  it('makes zero mempool reads when the profile is unbound', async () => {
+    const getMempool = vi.fn(async () => [entry()])
+    const client = {
+      getInfo: vi.fn(async () => INFO),
+      getMempool,
+    }
+    const unbound = { ...NODE_PROFILE, network: undefined }
+
+    await expect(
+      readBoundMempool(client, unbound as unknown as BoundNodeProfile),
+    ).rejects.toMatchObject({ code: 'NODE_UNBOUND' })
+    expect(client.getInfo).not.toHaveBeenCalled()
+    expect(getMempool).not.toHaveBeenCalled()
+  })
+})
 
 describe('collectMempoolActivity', () => {
   it('lists a pending incoming payment to one of the account addresses', () => {

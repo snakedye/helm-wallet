@@ -40,6 +40,7 @@ export interface StubState {
   statusHashes: string[]
   settlementRequests: number
   settlementHashes: string[]
+  mempoolRequests: number
   mempool: unknown[]
 }
 

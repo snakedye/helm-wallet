@@ -4,10 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   HelmHttpError,
+  HelmIncompatibleResponseError,
   HelmNodeUnavailableError,
   HelmRateLimitedError,
   HelmTransportError,
 } from '../../src/lib/helm/errors'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile, TransactionStatus } from '../../src/lib/helm/types'
 import type { ActivityRecord } from '../../src/lib/storage/db'
 import {
@@ -31,6 +33,25 @@ const RECIPIENT = 'cc'.repeat(32)
 const FINGERPRINT = 'dd'.repeat(32)
 const HASH = 'ee'.repeat(32)
 const LATER = NOW + 1_000
+
+const INFO: RevisedNodeInfo = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: 'aa'.repeat(32),
+  tip_height: 1n,
+  profile: 'helm-revised-pilot-v1',
+  network_id: NODE_PROFILE.network.networkId,
+  genesis_hash: NODE_PROFILE.network.genesisHash,
+  initial_supply: 1_000_000n,
+  cumulative_work: 0n,
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: 1_000_000n,
+  outside_pool: 0n,
+  historical_available_supply: 0n,
+  public_key: 'bb'.repeat(32),
+  peers: [],
+}
 
 type SeededRecord = ActivityRecord & { broadcastAccepted?: boolean }
 
@@ -75,6 +96,7 @@ function statusOf(confirmations: bigint): TransactionStatus {
 
 function client(confirmations: bigint | Error): ConfirmationClient {
   return {
+    getInfo: vi.fn(async () => INFO),
     getTransactionStatus: vi.fn(async () => {
       if (confirmations instanceof Error) {
         throw confirmations
@@ -100,6 +122,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: fake,
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates).toHaveLength(1)
@@ -134,6 +157,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: client(1n),
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
@@ -153,6 +177,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: client(0n),
       now: () => LATER,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates[0]).toMatchObject({
@@ -177,6 +202,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: client(0n),
       now: () => LATER,
+      profiles: [NODE_PROFILE],
     })
 
     await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
@@ -194,6 +220,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: client(0n),
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates[0]).toMatchObject({
@@ -215,6 +242,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: client(0n),
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates[0]).toMatchObject({
@@ -233,6 +261,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: client(18446744073709551615n),
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
@@ -251,6 +280,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: client(4n),
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates[0]).toMatchObject({
@@ -278,6 +308,7 @@ describe('refreshConfirmations', () => {
       activity: opened.repos.activity,
       client: fake,
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates).toEqual([])
@@ -296,6 +327,7 @@ describe('refreshConfirmations', () => {
       client: client(new HelmTransportError('node unreachable')),
       now: () => NOW,
       onUpdate,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates).toHaveLength(1)
@@ -359,6 +391,7 @@ describe('confirmation write safety', () => {
     await opened.repos.activity.put(record())
     let release: (() => void) | undefined
     const delayed: ConfirmationClient = {
+      getInfo: vi.fn(async () => INFO),
       getTransactionStatus: vi.fn(
         () =>
           new Promise<TransactionStatus>((resolve) => {
@@ -371,6 +404,7 @@ describe('confirmation write safety', () => {
       activity: opened.repos.activity,
       client: delayed,
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
     await new Promise((resolve) => setTimeout(resolve, 10))
     await opened.repos.activity.clear()
@@ -386,6 +420,7 @@ describe('confirmation write safety', () => {
     await opened.repos.activity.put(initial)
     let release: (() => void) | undefined
     const delayed: ConfirmationClient = {
+      getInfo: vi.fn(async () => INFO),
       getTransactionStatus: vi.fn(
         () =>
           new Promise<TransactionStatus>((resolve) => {
@@ -398,6 +433,7 @@ describe('confirmation write safety', () => {
       activity: opened.repos.activity,
       client: delayed,
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
     await new Promise((resolve) => setTimeout(resolve, 10))
     await opened.repos.activity.put({
@@ -435,10 +471,13 @@ describe('per-record confirmation routing', () => {
     const clientA = client(1n)
     const clientB = client(2n)
     const fallback = client(9n)
+    const profileA = { ...NODE_PROFILE, id: 'profile-a' }
+    const profileB = { ...NODE_PROFILE, id: 'profile-b' }
 
     await refreshConfirmations({
       activity: opened.repos.activity,
       client: fallback,
+      profiles: [profileA, profileB],
       resolveClient: (entry) =>
         entry.nodeProfileId === 'profile-a' ? clientA : clientB,
       now: () => NOW,
@@ -578,6 +617,151 @@ describe('network and profile polling scope', () => {
     expect(updates).toEqual([])
     expect(fake.getTransactionStatus).not.toHaveBeenCalled()
   })
+
+  it('probes /info once per bound profile per cycle for multiple due records', async () => {
+    const opened = await storage()
+    const profileA = { ...NODE_PROFILE, id: 'profile-a' }
+    const profileB = { ...NODE_PROFILE, id: 'profile-b' }
+    await opened.repos.activity.put(
+      record({
+        id: 'a-1',
+        nodeProfileId: profileA.id,
+        transactionHash: '11'.repeat(32),
+      }),
+    )
+    await opened.repos.activity.put(
+      record({
+        id: 'a-2',
+        nodeProfileId: profileA.id,
+        transactionHash: '12'.repeat(32),
+        planFingerprint: '13'.repeat(32),
+      }),
+    )
+    await opened.repos.activity.put(
+      record({
+        id: 'b-1',
+        nodeProfileId: profileB.id,
+        transactionHash: '14'.repeat(32),
+        planFingerprint: '15'.repeat(32),
+      }),
+    )
+    const calls: string[] = []
+    const makeClient = (label: string): ConfirmationClient => ({
+      getInfo: vi.fn(async () => {
+        calls.push(`info:${label}`)
+        return INFO
+      }),
+      getTransactionStatus: vi.fn(async () => {
+        calls.push(`status:${label}`)
+        return statusOf(1n)
+      }),
+    })
+    const clientA = makeClient('a')
+    const clientB = makeClient('b')
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: clientA,
+      profiles: [profileA, profileB],
+      resolveClient: (entry) =>
+        entry.nodeProfileId === profileA.id ? clientA : clientB,
+      now: () => NOW,
+    })
+
+    expect(updates).toHaveLength(3)
+    expect(clientA.getInfo).toHaveBeenCalledTimes(1)
+    expect(clientB.getInfo).toHaveBeenCalledTimes(1)
+    expect(clientA.getTransactionStatus).toHaveBeenCalledTimes(2)
+    expect(clientB.getTransactionStatus).toHaveBeenCalledTimes(1)
+    expect(calls.slice(0, 3)).toEqual(['info:a', 'status:a', 'status:a'])
+    expect(calls[3]).toBe('info:b')
+    expect(calls[4]).toBe('status:b')
+  })
+
+  it('makes zero status reads on a live /info network flip and resumes when matching', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record())
+    const getInfo = vi
+      .fn()
+      .mockResolvedValueOnce({ ...INFO, network_id: 'ff'.repeat(32) })
+      .mockResolvedValueOnce(INFO)
+    const getTransactionStatus = vi.fn(async () => statusOf(2n))
+    const fake: ConfirmationClient = { getInfo, getTransactionStatus }
+
+    const blocked = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: fake,
+      profiles: [NODE_PROFILE],
+      now: () => NOW,
+    })
+
+    expect(blocked.updates).toHaveLength(1)
+    expect(blocked.updates[0]).toMatchObject({
+      status: 'submitted',
+      changed: false,
+      error: { code: 'CONFIRMATION_LOOKUP_FAILED' },
+    })
+    expect(getInfo).toHaveBeenCalledTimes(1)
+    expect(getTransactionStatus).not.toHaveBeenCalled()
+    await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
+      status: 'submitted',
+      confirmations: '0',
+    })
+
+    const resumed = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: fake,
+      profiles: [NODE_PROFILE],
+      now: () => NOW,
+    })
+
+    expect(resumed.updates[0]).toMatchObject({ status: 'confirmed' })
+    expect(getTransactionStatus).toHaveBeenCalledTimes(1)
+    await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
+      status: 'confirmed',
+      confirmations: '2',
+    })
+  })
+
+  it.each([
+    ['unreachable', new HelmTransportError('offline')],
+    ['incompatible', new HelmIncompatibleResponseError('bad info')],
+  ])(
+    'caches one failed /info probe per profile and skips all status reads when %s',
+    async (_label, probeError) => {
+      const opened = await storage()
+      await opened.repos.activity.put(
+        record({ id: 'one', transactionHash: '11'.repeat(32) }),
+      )
+      await opened.repos.activity.put(
+        record({
+          id: 'two',
+          transactionHash: '12'.repeat(32),
+          planFingerprint: '13'.repeat(32),
+        }),
+      )
+      const getInfo = vi.fn(async () => {
+        throw probeError
+      })
+      const getTransactionStatus = vi.fn(async () => statusOf(1n))
+      const fake: ConfirmationClient = { getInfo, getTransactionStatus }
+
+      const { updates } = await refreshConfirmations({
+        activity: opened.repos.activity,
+        client: fake,
+        profiles: [NODE_PROFILE],
+        now: () => NOW,
+      })
+
+      expect(getInfo).toHaveBeenCalledTimes(1)
+      expect(getTransactionStatus).not.toHaveBeenCalled()
+      expect(updates).toHaveLength(2)
+      expect(updates.every((update) => update.changed === false)).toBe(true)
+      await expect(opened.repos.activity.get('one')).resolves.toMatchObject({
+        status: 'submitted',
+      })
+    },
+  )
 })
 
 describe('canonical status mapping', () => {
@@ -586,6 +770,7 @@ describe('canonical status mapping', () => {
     confirmations: bigint,
   ): ConfirmationClient {
     return {
+      getInfo: vi.fn(async () => INFO),
       getTransactionStatus: vi.fn(async () => ({
         ...statusOf(confirmations),
         status,
@@ -605,6 +790,7 @@ describe('canonical status mapping', () => {
       client: statusClient('orphaned', 0n),
       now: () => LATER,
       onUpdate,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates[0]).toMatchObject({
@@ -626,6 +812,7 @@ describe('canonical status mapping', () => {
       activity: opened.repos.activity,
       client: statusClient('orphaned', 0n),
       now: () => LATER,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates[0]).toMatchObject({
@@ -645,6 +832,7 @@ describe('canonical status mapping', () => {
       activity: opened.repos.activity,
       client: statusClient('confirmed', 3n),
       now: () => LATER,
+      profiles: [NODE_PROFILE],
     })
 
     expect(updates[0]).toMatchObject({
@@ -667,6 +855,7 @@ describe('canonical status mapping', () => {
         activity: opened.repos.activity,
         client: statusClient('unknown', 0n),
         now: () => NOW,
+        profiles: [NODE_PROFILE],
       })
 
       expect(updates[0]).toMatchObject({
@@ -685,11 +874,13 @@ describe('canonical status mapping', () => {
     const { updates, retryAfterMs } = await refreshConfirmations({
       activity: opened.repos.activity,
       client: {
+        getInfo: vi.fn(async () => INFO),
         getTransactionStatus: vi.fn(async () => {
           throw new HelmRateLimitedError('slow down', 12)
         }),
       },
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(retryAfterMs).toBe(12_000)
@@ -709,11 +900,13 @@ describe('canonical status mapping', () => {
     const { retryAfterMs } = await refreshConfirmations({
       activity: opened.repos.activity,
       client: {
+        getInfo: vi.fn(async () => INFO),
         getTransactionStatus: vi.fn(async () => {
           throw new HelmNodeUnavailableError('busy', { apiCode: 'node_busy' })
         }),
       },
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(retryAfterMs).toBe(60_000)
@@ -728,6 +921,7 @@ describe('canonical status mapping', () => {
     const result = await refreshConfirmations({
       activity: opened.repos.activity,
       client: {
+        getInfo: vi.fn(async () => INFO),
         getTransactionStatus: vi.fn(async () => {
           throw new HelmHttpError(503, 'unavailable', {
             apiCode: 'node_unavailable',
@@ -735,6 +929,7 @@ describe('canonical status mapping', () => {
         }),
       },
       now: () => NOW,
+      profiles: [NODE_PROFILE],
     })
 
     expect(result.retryAfterMs).toBeNull()
@@ -799,6 +994,7 @@ describe('ActivityPoller', () => {
       now: () => NOW,
       scheduler: harness.scheduler,
       visibility: harness.visibility,
+      profiles: [NODE_PROFILE],
     })
 
     poller.start()
@@ -821,6 +1017,7 @@ describe('ActivityPoller', () => {
       now: () => NOW,
       scheduler: harness.scheduler,
       visibility: harness.visibility,
+      profiles: [NODE_PROFILE],
     })
 
     poller.start()
@@ -853,6 +1050,7 @@ describe('ActivityPoller', () => {
       now: () => NOW,
       scheduler: harness.scheduler,
       visibility: harness.visibility,
+      profiles: [NODE_PROFILE],
     })
 
     poller.start()
@@ -888,6 +1086,7 @@ describe('ActivityPoller', () => {
       now: () => NOW,
       scheduler: harness.scheduler,
       visibility: harness.visibility,
+      profiles: [NODE_PROFILE],
     })
 
     poller.start()
@@ -896,6 +1095,46 @@ describe('ActivityPoller', () => {
     await vi.waitFor(() =>
       expect(harness.timers.at(-1)?.delay).toBe(9_000),
     )
+    poller.stop()
+  })
+
+  it('aborts a superseded poll cycle before any status read from its old check', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record())
+    const harness = createHarness(1n)
+    let releaseFirstInfo!: (info: typeof INFO) => void
+    vi.mocked(harness.fake.getInfo)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseFirstInfo = resolve
+          }),
+      )
+      .mockResolvedValueOnce(INFO)
+    const poller = new ActivityPoller({
+      activity: opened.repos.activity,
+      client: harness.fake,
+      profiles: [NODE_PROFILE],
+      now: () => NOW,
+      scheduler: harness.scheduler,
+      visibility: harness.visibility,
+    })
+
+    const first = poller.pollOnce({ force: true })
+    await vi.waitFor(() => expect(harness.fake.getInfo).toHaveBeenCalledTimes(1))
+    const second = poller.pollOnce({ force: true })
+    await vi.waitFor(() =>
+      expect(harness.fake.getTransactionStatus).toHaveBeenCalledTimes(1),
+    )
+    releaseFirstInfo(INFO)
+    await first
+    await second
+    expect(harness.fake.getInfo).toHaveBeenCalledTimes(2)
+    expect(harness.fake.getTransactionStatus).toHaveBeenCalledTimes(1)
+    await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
+      status: 'confirmed',
+      confirmations: '1',
+    })
     poller.stop()
   })
 
@@ -914,6 +1153,7 @@ describe('ActivityPoller', () => {
       now: () => NOW,
       scheduler: harness.scheduler,
       visibility: harness.visibility,
+      profiles: [NODE_PROFILE],
     })
 
     poller.start()

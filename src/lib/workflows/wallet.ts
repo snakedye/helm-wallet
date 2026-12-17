@@ -280,14 +280,25 @@ export interface BoundNodeInfoRead {
   info: RevisedNodeInfo
 }
 
+export interface ReadBoundNodeInfoOptions {
+  signal?: AbortSignal
+  /**
+   * Background confirmation, mempool, and settlement reads only require a live
+   * matching binding, so they may proceed while the node is syncing. Balance,
+   * preparation, and signing keep the default and stay blocked on syncing.
+   */
+  allowSyncing?: boolean
+}
+
 /**
- * Fetches fresh revised `/info` and requires it to match the profile's accepted
- * network binding and report a nonsyncing node before financial reads proceed.
+ * Fetches fresh uncached revised `/info` and requires it to match the profile's
+ * accepted network binding. By default a syncing node is also rejected before
+ * financial reads proceed.
  */
 export async function readBoundNodeInfo(
   client: Pick<WalletHelmClient, 'getInfo'>,
   profileInput: NodeProfile,
-  options: { signal?: AbortSignal } = {},
+  options: ReadBoundNodeInfoOptions = {},
 ): Promise<BoundNodeInfoRead> {
   const profile = normalizeBoundProfile(profileInput)
   const network = profile.network
@@ -306,7 +317,7 @@ export async function readBoundNodeInfo(
   ) {
     throw nodeError('mismatch')
   }
-  if (info.syncing) {
+  if (info.syncing && options.allowSyncing !== true) {
     throw nodeError('syncing')
   }
   return { profile, info }
