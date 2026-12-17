@@ -13,8 +13,12 @@ import {
 } from '../../lib/helm/address'
 import { HelmClient } from '../../lib/helm/client'
 import { isHelmAbortError, isHelmHttpError } from '../../lib/helm/errors'
-import { assertWireHex } from '../../lib/helm/hex'
-import type { Hex32, NodeProfile } from '../../lib/helm/types'
+import { tryWireHex } from '../../lib/helm/hex'
+import type {
+  BoundNodeProfile,
+  Hex32,
+  NodeProfile,
+} from '../../lib/helm/types'
 import { copyAddress } from '../receive/copyAddress'
 import {
   LEGACY_NETWORK_LABEL,
@@ -90,32 +94,87 @@ interface SettlementContext {
   target: SettlementTarget | null
 }
 
+type SettlementUnavailableReason =
+  | 'noncanonical'
+  | 'conflict'
+  | 'missing'
+  | 'failed'
+
+interface SettlementStateBase {
+  requestKey: string
+  scope: string
+  guardKey: string
+}
+
 type SettlementState =
-  | { status: 'idle'; requestKey: string; scope: string }
-  | { status: 'loading'; requestKey: string; scope: string }
-  | {
+  | ({ status: 'idle' } & SettlementStateBase)
+  | ({ status: 'loading' } & SettlementStateBase)
+  | ({
       status: 'canonical'
-      requestKey: string
-      scope: string
       confirmations: bigint
       creditedWork: bigint
-    }
-  | {
+    } & SettlementStateBase)
+  | ({
       status: 'unavailable'
-      requestKey: string
-      scope: string
-      reason: 'noncanonical' | 'conflict' | 'missing' | 'failed'
+      reason: SettlementUnavailableReason
+    } & SettlementStateBase)
+
+function unavailableSettlement(
+  requestKey: string,
+  scope: string,
+  guardKey: string,
+  reason: SettlementUnavailableReason,
+): SettlementState {
+  return { status: 'unavailable', requestKey, scope, guardKey, reason }
+}
+
+function visibleSettlement(
+  settlement: SettlementState,
+  openKey: string | null,
+  context: SettlementContext,
+): SettlementState | null {
+  if (!context.revised || openKey === null) {
+    return null
+  }
+  if (settlement.requestKey !== openKey) {
+    return {
+      status: 'loading',
+      requestKey: openKey,
+      scope: context.scope,
+      guardKey: context.guardKey,
     }
+  }
+  if (
+    settlement.scope !== context.scope ||
+    settlement.guardKey !== context.guardKey
+  ) {
+    return unavailableSettlement(
+      openKey,
+      context.scope,
+      context.guardKey,
+      'conflict',
+    )
+  }
+  return settlement
+}
 
 function canonicalTransactionHash(value: unknown): Hex32 | undefined {
-  if (typeof value !== 'string') {
-    return undefined
-  }
-  try {
-    return assertWireHex(value, 32, 'transaction hash')
-  } catch {
-    return undefined
-  }
+  return tryWireHex(value, 32, 'transaction hash')
+}
+
+function profileScope(profile: BoundNodeProfile | undefined): string {
+  return profile === undefined
+    ? ''
+    : `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
+}
+
+function settlementTarget(
+  profile: BoundNodeProfile | undefined,
+  txHash: Hex32 | undefined,
+): SettlementTarget | null {
+  return profile !== undefined && txHash !== undefined
+    ? { baseUrl: profile.baseUrl, txHash }
+    : null
 }
 
 function settlementContextFor(
@@ -136,19 +195,12 @@ function settlementContextFor(
       record.networkId,
       profiles,
     )
-    const profileScope =
-      profile === undefined
-        ? ''
-        : `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
-    const scope = `sent|${record.nodeProfileId}|${record.networkId ?? ''}|${txHash ?? ''}|${profileScope}`
+    const scope = `sent|${record.nodeProfileId}|${record.networkId ?? ''}|${txHash ?? ''}|${profileScope(profile)}`
     return {
       revised: true,
       scope,
       guardKey: `${scope}|${record.status}`,
-      target:
-        profile !== undefined && txHash !== undefined
-          ? { baseUrl: profile.baseUrl, txHash }
-          : null,
+      target: settlementTarget(profile, txHash),
     }
   }
   if (item.legacy || canonicalNetworkId(item.networkId) === undefined) {
@@ -160,19 +212,12 @@ function settlementContextFor(
     item.networkId,
     profiles,
   )
-  const profileScope =
-    profile === undefined
-      ? ''
-      : `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
-  const scope = `received|${item.nodeProfileId ?? ''}|${item.networkId ?? ''}|${txHash ?? ''}|${profileScope}`
+  const scope = `received|${item.nodeProfileId ?? ''}|${item.networkId ?? ''}|${txHash ?? ''}|${profileScope(profile)}`
   return {
     revised: true,
     scope,
     guardKey: `${scope}|${item.current ? 'current' : 'spent'}|${item.outputIndex}`,
-    target:
-      profile !== undefined && txHash !== undefined
-        ? { baseUrl: profile.baseUrl, txHash }
-        : null,
+    target: settlementTarget(profile, txHash),
   }
 }
 
@@ -207,6 +252,7 @@ export function TransactionDetailDialog({
     status: 'idle',
     requestKey: '',
     scope: '',
+    guardKey: '',
   })
   const activeSettlementRef = useRef<{
     token: number
@@ -217,7 +263,12 @@ export function TransactionDetailDialog({
 
   useEffect(() => {
     if (openKey === null) {
-      setSettlement({ status: 'idle', requestKey: '', scope: '' })
+      setSettlement({
+        status: 'idle',
+        requestKey: '',
+        scope: '',
+        guardKey: '',
+      })
       return
     }
     const requestKey = openKey
@@ -228,19 +279,16 @@ export function TransactionDetailDialog({
     const controller = new AbortController()
 
     if (target === null) {
-      setSettlement({
-        status: 'unavailable',
-        requestKey,
-        scope,
-        reason: 'missing',
-      })
+      setSettlement(
+        unavailableSettlement(requestKey, scope, guardKey, 'missing'),
+      )
       return () => {
         controller.abort()
       }
     }
 
     activeSettlementRef.current = { token, guardKey, controller }
-    setSettlement({ status: 'loading', requestKey, scope })
+    setSettlement({ status: 'loading', requestKey, scope, guardKey })
     let cancelled = false
     void Promise.resolve().then(async () => {
       if (cancelled || activeSettlementRef.current?.token !== token) {
@@ -265,16 +313,14 @@ export function TransactionDetailDialog({
             status: 'canonical',
             requestKey,
             scope,
+            guardKey,
             confirmations: result.confirmations,
             creditedWork: result.credited_work,
           })
         } else {
-          setSettlement({
-            status: 'unavailable',
-            requestKey,
-            scope,
-            reason: 'noncanonical',
-          })
+          setSettlement(
+            unavailableSettlement(requestKey, scope, guardKey, 'noncanonical'),
+          )
         }
       } catch (error) {
         if (
@@ -287,15 +333,14 @@ export function TransactionDetailDialog({
           return
         }
         activeSettlementRef.current = null
-        setSettlement({
-          status: 'unavailable',
-          requestKey,
-          scope,
-          reason:
-            isHelmHttpError(error) && error.status === 404
-              ? 'missing'
-              : 'failed',
-        })
+        setSettlement(
+          unavailableSettlement(
+            requestKey,
+            scope,
+            guardKey,
+            isHelmHttpError(error) && error.status === 404 ? 'missing' : 'failed',
+          ),
+        )
       }
     })
 
@@ -313,16 +358,38 @@ export function TransactionDetailDialog({
       return
     }
     const active = activeSettlementRef.current
-    if (active === null || active.guardKey === settlementContext.guardKey) {
+    if (active !== null) {
+      if (active.guardKey === settlementContext.guardKey) {
+        return
+      }
+      active.controller.abort()
+      activeSettlementRef.current = null
+      setSettlement(
+        unavailableSettlement(
+          openKey,
+          settlementContext.scope,
+          settlementContext.guardKey,
+          'conflict',
+        ),
+      )
       return
     }
-    active.controller.abort()
-    activeSettlementRef.current = null
-    setSettlement({
-      status: 'unavailable',
-      requestKey: openKey,
-      scope: settlementContext.scope,
-      reason: 'conflict',
+    setSettlement((current) => {
+      if (current.requestKey !== openKey) {
+        return current
+      }
+      if (
+        current.scope === settlementContext.scope &&
+        current.guardKey === settlementContext.guardKey
+      ) {
+        return current
+      }
+      return unavailableSettlement(
+        openKey,
+        settlementContext.scope,
+        settlementContext.guardKey,
+        'conflict',
+      )
     })
   }, [openKey, settlementContext.guardKey, settlementContext.scope])
 
@@ -406,12 +473,13 @@ export function TransactionDetailDialog({
   const sentRecord = item.kind === 'sent' ? item.record : null
   const received = item.kind === 'received' ? item : null
   const sent = sentRecord !== null || mempool?.direction === 'sent'
-  const legacy =
-    received !== null
-      ? received.legacy || canonicalNetworkId(received.networkId) === undefined
-      : sentRecord !== null
-        ? isLegacyActivityRecord(sentRecord)
-        : false
+  let legacy = false
+  if (received !== null) {
+    legacy =
+      received.legacy || canonicalNetworkId(received.networkId) === undefined
+  } else if (sentRecord !== null) {
+    legacy = isLegacyActivityRecord(sentRecord)
+  }
   const status = sentRecord === null ? null : sentRecord.status
   const accountId = sentRecord?.accountId ?? mempool?.accountId ?? null
   const profileId =
@@ -454,23 +522,11 @@ export function TransactionDetailDialog({
           })
         : ''
   const observedAt = mempool?.at ?? received?.at ?? ''
-  const currentSettlement =
-    settlementContext.revised
-      ? settlement.requestKey === openKey
-        ? settlement.scope === settlementContext.scope
-          ? settlement
-          : ({
-              status: 'unavailable',
-              requestKey: openKey ?? '',
-              scope: settlementContext.scope,
-              reason: 'conflict',
-            } as const)
-        : ({
-            status: 'loading',
-            requestKey: openKey ?? '',
-            scope: settlementContext.scope,
-          } as const)
-      : null
+  const currentSettlement = visibleSettlement(
+    settlement,
+    openKey,
+    settlementContext,
+  )
   const canonicalSettlement =
     currentSettlement?.status === 'canonical' ? currentSettlement : null
 

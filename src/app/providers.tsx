@@ -84,6 +84,16 @@ interface ConnectionSnapshot {
   error: string | null
 }
 
+function idleConnection(profileId: string | null): ConnectionSnapshot {
+  return {
+    profileId,
+    state: 'idle',
+    info: null,
+    syncing: false,
+    error: null,
+  }
+}
+
 export function AppProviders({
   children,
   databaseName,
@@ -217,13 +227,9 @@ export function AppProviders({
       setProfileVersion((version) => version + 1)
       if (selectedChanged) {
         cancelConnectionCheck()
-        setConnection((previousConnection) => ({
-          profileId: previousConnection.profileId,
-          state: 'idle',
-          info: null,
-          syncing: false,
-          error: null,
-        }))
+        setConnection((previousConnection) =>
+          idleConnection(previousConnection.profileId),
+        )
       }
     } catch {
       // Keep the last known profile list; the next user action can retry.
@@ -666,6 +672,18 @@ export function AppProviders({
     }
   }, [])
 
+  const persistSelectedProfile = useCallback(async (id: string | null) => {
+    const current = servicesRef.current
+    if (current === null) {
+      return
+    }
+    try {
+      await saveSelectedProfileId(current.repos.settings, id)
+    } catch {
+      // The selection effect retries on the next profile state update.
+    }
+  }, [])
+
   const selectProfile = useCallback(
     async (id: string | null) => {
       if (
@@ -677,20 +695,21 @@ export function AppProviders({
       const previous = selectedProfile?.id ?? null
       if (id !== previous) {
         cancelConnectionCheck()
-        setConnection({
-          profileId: id,
-          state: 'idle',
-          info: null,
-          syncing: false,
-          error: null,
-        })
+        setConnection(idleConnection(id))
       }
       await Promise.all([markProfileStale(previous), markProfileStale(id)])
+      await persistSelectedProfile(id)
       setSelectedProfileIdState(id)
       setProfileVersion((version) => version + 1)
       servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
     },
-    [cancelConnectionCheck, markProfileStale, profiles, selectedProfile],
+    [
+      cancelConnectionCheck,
+      markProfileStale,
+      persistSelectedProfile,
+      profiles,
+      selectedProfile,
+    ],
   )
 
   const probeProfile = useCallback(
@@ -736,11 +755,11 @@ export function AppProviders({
         id = newProfileId()
       } else {
         id = input.id
-        if (
-          id === dedicatedProfile?.id ||
-          !customProfiles.some((profile) => profile.id === id)
-        ) {
+        if (id === dedicatedProfile?.id) {
           throw new Error('The dedicated profile is built in and cannot be edited.')
+        }
+        if (!customProfiles.some((profile) => profile.id === id)) {
+          throw new Error('That node profile no longer exists. Reload and try again.')
         }
         if (input.expectedProfile === undefined) {
           throw new ProfileStoreError(
@@ -849,17 +868,14 @@ export function AppProviders({
       }
       setCustomProfiles(next)
       if (shouldSelect) {
+        if (selectedProfileId !== id) {
+          await persistSelectedProfile(id)
+        }
         setSelectedProfileIdState(id)
       }
       setConnection((previousConnection) =>
         previousConnection.profileId === id
-          ? {
-              profileId: id,
-              state: 'idle',
-              info: null,
-              syncing: false,
-              error: null,
-            }
+          ? idleConnection(id)
           : previousConnection,
       )
       setProfileVersion((version) => version + 1)
@@ -871,6 +887,7 @@ export function AppProviders({
       customProfiles,
       dedicatedProfile?.id,
       markProfileStale,
+      persistSelectedProfile,
       probeProfile,
       selectedProfile,
       selectedProfileId,
@@ -878,7 +895,7 @@ export function AppProviders({
   )
 
   const confirmProfileNetwork = useCallback(
-    async (id: string): Promise<NodeProfile> => {
+    async (id: string, expectedNetwork?: NetworkBinding): Promise<NodeProfile> => {
       if (id === dedicatedProfile?.id) {
         throw new Error(
           'The dedicated profile uses the built-in pilot network binding.',
@@ -888,7 +905,19 @@ export function AppProviders({
       if (snapshot === undefined) {
         throw new Error('That node profile does not exist.')
       }
+      if (snapshot.network !== undefined) {
+        throw new Error('This profile already has a confirmed network binding.')
+      }
       const probe = await probeProfile({ baseUrl: snapshot.baseUrl })
+      if (
+        expectedNetwork !== undefined &&
+        !networkBindingsEqual(expectedNetwork, probe.binding)
+      ) {
+        throw new ProfileStoreError(
+          'The node now reports a different network than the one you reviewed. Check the node and try again.',
+          'NETWORK_CHANGED',
+        )
+      }
       const profile = normalizeNodeProfile({
         ...snapshot,
         network: probe.binding,
@@ -903,13 +932,7 @@ export function AppProviders({
       setCustomProfiles(next)
       setConnection((previousConnection) =>
         previousConnection.profileId === id
-          ? {
-              profileId: id,
-              state: 'idle',
-              info: null,
-              syncing: false,
-              error: null,
-            }
+          ? idleConnection(id)
           : previousConnection,
       )
       setProfileVersion((version) => version + 1)
@@ -945,17 +968,12 @@ export function AppProviders({
       }
       setCustomProfiles(next)
       if (wasSelected) {
+        await persistSelectedProfile(fallback)
         setSelectedProfileIdState(null)
       }
       setConnection((previousConnection) =>
         previousConnection.profileId === id
-          ? {
-              profileId: null,
-              state: 'idle',
-              info: null,
-              syncing: false,
-              error: null,
-            }
+          ? idleConnection(null)
           : previousConnection,
       )
       setProfileVersion((version) => version + 1)
@@ -966,6 +984,7 @@ export function AppProviders({
       customProfiles,
       dedicatedProfile?.id,
       markProfileStale,
+      persistSelectedProfile,
       selectedProfileId,
     ],
   )

@@ -1,6 +1,9 @@
-import { MAX_U64, assertWireHex } from '../helm/hex'
+import { MAX_U64 } from '../helm/hex'
 import { isNodeUnavailable, isRateLimited } from '../helm/errors'
-import { normalizeNodeProfile } from '../helm/profile'
+import {
+  canonicalNetworkId,
+  resolveBoundProfileForNetwork,
+} from '../helm/profile'
 import type {
   BoundNodeProfile,
   Hex32,
@@ -88,17 +91,6 @@ export interface ConfirmationUpdate {
 
 const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/
 
-function canonicalNetworkId(value: unknown): Hex32 | undefined {
-  if (typeof value !== 'string') {
-    return undefined
-  }
-  try {
-    return assertWireHex(value, 32, 'network ID')
-  } catch {
-    return undefined
-  }
-}
-
 /** True only for revised trackable records carrying a canonical network ID. */
 export function isRevisedTrackableActivity(
   record: Pick<ActivityRecord, 'status' | 'networkId'>,
@@ -117,29 +109,11 @@ export function resolveConfirmationProfile(
   record: ActivityRecord,
   profiles: readonly NodeProfile[],
 ): BoundNodeProfile | undefined {
-  const networkId = canonicalNetworkId(record.networkId)
-  if (networkId === undefined) {
-    return undefined
-  }
-  const candidate = profiles.find(
-    (profile) => profile.id === record.nodeProfileId,
+  return resolveBoundProfileForNetwork(
+    record.nodeProfileId,
+    record.networkId,
+    profiles,
   )
-  if (candidate === undefined) {
-    return undefined
-  }
-  let normalized: NodeProfile
-  try {
-    normalized = normalizeNodeProfile(candidate)
-  } catch {
-    return undefined
-  }
-  if (normalized.network === undefined) {
-    return undefined
-  }
-  if (normalized.network.networkId !== networkId) {
-    return undefined
-  }
-  return { ...normalized, network: normalized.network }
 }
 
 function isAborted(signal: AbortSignal | undefined): boolean {

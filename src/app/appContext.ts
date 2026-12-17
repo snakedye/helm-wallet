@@ -81,7 +81,10 @@ export interface AppContextValue {
     options?: { signal?: AbortSignal },
   ) => Promise<NodeProfileProbe>
   saveProfile: (input: NodeProfileInput) => Promise<NodeProfile>
-  confirmProfileNetwork: (id: string) => Promise<NodeProfile>
+  confirmProfileNetwork: (
+    id: string,
+    expectedNetwork?: NetworkBinding,
+  ) => Promise<NodeProfile>
   deleteProfile: (id: string) => Promise<void>
   profileVersion: number
   nodeConnection: NodeConnectionState

@@ -229,6 +229,37 @@ describe('refreshAccount', () => {
     expect(isPreparationEnabled(expected, 0, 'ff'.repeat(32))).toBe(false)
   })
 
+  it('ignores pending listing outputs instead of counting them as balance', async () => {
+    const opened = await storage()
+    const ready = makeUtxo(150n, ACCOUNT.address, '11', 0)
+    const pending = makeUtxo(500n, ACCOUNT.address, '22', 1)
+    const page = {
+      items: [
+        { ...ready, spent_in_mempool: false, pending: false },
+        { ...pending, spent_in_mempool: false, pending: true },
+      ],
+      next_cursor: null,
+    } as unknown as UtxoPage
+    const fake = client({
+      getAddressUtxos: vi.fn(async () => page),
+    })
+
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result.cache).toMatchObject({
+      amount: '150',
+      spendableAmount: '150',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+    })
+    expect(result.cache?.utxos).toEqual([ready])
+    expect(result.cache?.ownedV1Outpoints).toEqual([ready.id])
+  })
+
   it('records a real empty UTXO set as zero with a matching epoch', async () => {
     const opened = await storage()
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {

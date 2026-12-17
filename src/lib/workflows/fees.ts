@@ -74,7 +74,10 @@ function ceilRate(rate: number, vsize: bigint): bigint {
     return 0n
   }
   const scaled = Math.ceil(rate * Number(vsize))
-  if (!Number.isFinite(scaled) || scaled <= 0) {
+  if (!Number.isFinite(scaled)) {
+    return MAX_U64
+  }
+  if (scaled <= 0) {
     return 0n
   }
   const fee = BigInt(scaled)

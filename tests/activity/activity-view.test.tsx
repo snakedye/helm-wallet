@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue, MempoolReader } from '../../src/app/appContext'
+import { HeaderRefresh } from '../../src/app/AppShell'
+import { RefreshProvider } from '../../src/app/RefreshProvider'
 import { ActivityView } from '../../src/features/activity/ActivityView'
 import { TransactionDetailDialog } from '../../src/features/activity/TransactionDetailDialog'
 import type {
@@ -1307,6 +1309,47 @@ describe('transaction detail settlement', () => {
     expect(handler).toHaveBeenCalledTimes(1)
   })
 
+  it('clears displayed canonical settlement after a conflicting status update', async () => {
+    const record = revisedRecord({ status: 'confirmed', confirmations: '2' })
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    const app = makeAppContext({
+      profiles: [NODE_PROFILE],
+      selectedProfileId: NODE_PROFILE.id,
+      selectedProfile: NODE_PROFILE,
+    }).app
+    const onClose = vi.fn()
+    const view = render(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
+
+    view.rerender(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog
+          item={revisedItem(
+            revisedRecord({
+              status: 'orphaned',
+              confirmations: '0',
+              updatedAt: '2026-12-02T12:00:00.000Z',
+            }),
+          )}
+          onClose={onClose}
+        />
+      </AppContextHarness>,
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('ignores an old settlement reply after a conflicting status update', async () => {
     const record = revisedRecord({ status: 'submitted' })
     let release!: (response: Response) => void
@@ -1356,5 +1399,29 @@ describe('transaction detail settlement', () => {
     expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
     expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
     expect(handler).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('activity refresh', () => {
+  it('rechecks the selected profile connection when refreshing activity', async () => {
+    const user = userEvent.setup()
+    const checkConnection = vi.fn(async () => undefined)
+    const app = makeActivityApp([], { checkConnection })
+    render(
+      <AppContextHarness value={app}>
+        <RefreshProvider>
+          <HeaderRefresh view="activity" online connection="ready" />
+          <ActivityView />
+        </RefreshProvider>
+      </AppContextHarness>,
+    )
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Refresh activity' }),
+    )
+
+    await waitFor(() =>
+      expect(checkConnection).toHaveBeenCalledWith(NODE_PROFILE),
+    )
   })
 })

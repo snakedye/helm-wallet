@@ -33,6 +33,7 @@ export function ActivityView() {
     reorgWarningIds,
     online,
     pollActivityNow,
+    checkConnection,
     selectedAccount,
     selectedProfile,
     profileVersion,
@@ -140,10 +141,13 @@ export function ActivityView() {
       if (selectedAccount !== null && selectedProfile !== null) {
         await balanceRefreshRef.current()
       }
+      if (selectedProfile !== null) {
+        await checkConnection(selectedProfile)
+      }
     } finally {
       setPolling(false)
     }
-  }, [pollActivityNow, selectedAccount, selectedProfile])
+  }, [checkConnection, pollActivityNow, selectedAccount, selectedProfile])
 
   useViewRefresh('activity', {
     label: 'Refresh activity',

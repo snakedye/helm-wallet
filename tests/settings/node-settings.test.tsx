@@ -387,7 +387,10 @@ describe('node settings view', () => {
       screen.getByRole('button', { name: 'Confirm and bind' }),
     )
     await waitFor(() =>
-      expect(app.confirmProfileNetwork).toHaveBeenCalledWith('custom-1'),
+      expect(app.confirmProfileNetwork).toHaveBeenCalledWith(
+        'custom-1',
+        PILOT_BINDING,
+      ),
     )
   })
 
@@ -470,7 +473,10 @@ describe('node settings view', () => {
     expect(
       screen.getByRole('button', { name: 'Confirm network' }),
     ).toBeEnabled()
-    expect(app.confirmProfileNetwork).toHaveBeenCalledWith('custom-1')
+    expect(app.confirmProfileNetwork).toHaveBeenCalledWith(
+        'custom-1',
+        PILOT_BINDING,
+      )
   })
 
   it('rejects an invalid URL before probing or saving', async () => {
@@ -516,6 +522,45 @@ describe('node settings view', () => {
       }),
     )
     expect(app.probeProfile).not.toHaveBeenCalled()
+  })
+
+  it('keeps the edit snapshot when the profile changes elsewhere before saving', async () => {
+    const user = userEvent.setup()
+    const fixture = makeAppContext({
+      profiles: [DEDICATED, CUSTOM],
+      dedicatedProfile: DEDICATED,
+      selectedProfileId: DEDICATED.id,
+      selectedProfile: DEDICATED,
+    })
+    const view = render(
+      <AppContextHarness value={fixture.app}>
+        <NodeSettings />
+      </AppContextHarness>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const changed = { ...CUSTOM, name: 'Changed elsewhere' }
+    view.rerender(
+      <AppContextHarness
+        value={{ ...fixture.app, profiles: [DEDICATED, changed] }}
+      >
+        <NodeSettings />
+      </AppContextHarness>,
+    )
+    const name = screen.getByLabelText('Profile name')
+    await user.clear(name)
+    await user.type(name, 'Local rename')
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
+
+    await waitFor(() =>
+      expect(fixture.app.saveProfile).toHaveBeenCalledWith({
+        id: 'custom-1',
+        name: 'Local rename',
+        baseUrl: CUSTOM.baseUrl,
+        networkLabel: CUSTOM.networkLabel,
+        expectedProfile: CUSTOM,
+      }),
+    )
   })
 
   it('requires a fresh same-network probe and confirmation before saving a bound URL edit', async () => {

@@ -54,6 +54,22 @@ export function assertWireBytes(value: string, label = 'value'): string {
   return value
 }
 
+/** Returns a canonical wire hex value, or undefined when it is invalid. */
+export function tryWireHex(
+  value: unknown,
+  sizeBytes?: number,
+  label = 'value',
+): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  try {
+    return assertWireHex(value, sizeBytes, label)
+  } catch {
+    return undefined
+  }
+}
+
 export function toBytes(value: string, sizeBytes?: number, label = 'value'): Uint8Array {
   if (typeof value !== 'string') {
     throw new HexError(`${label} must be a hexadecimal string`)

@@ -1,5 +1,5 @@
 import { ZERO_ADDRESS_DATA } from '../helm/address'
-import { MAX_U64, assertWireHex, toHex } from '../helm/hex'
+import { MAX_U64, toHex, tryWireHex } from '../helm/hex'
 import { normalizeNodeProfile } from '../helm/profile'
 import { computeTransactionHash } from '../helm/transaction'
 import type {
@@ -51,14 +51,7 @@ export interface CollectMempoolActivityOptions {
 type OwnedAddress = { address: Hex32; data: Hex32 }
 
 function canonicalWireHex32(value: unknown): Hex32 | undefined {
-  if (typeof value !== 'string') {
-    return undefined
-  }
-  try {
-    return assertWireHex(value, 32, 'value')
-  } catch {
-    return undefined
-  }
+  return tryWireHex(value, 32, 'value')
 }
 
 function canonicalOutpoint(id: OutputId): string | undefined {

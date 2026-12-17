@@ -1,14 +1,18 @@
-import { assertWireHex } from '../../lib/helm/hex'
-import { normalizeNodeProfile } from '../../lib/helm/profile'
+import {
+  canonicalNetworkId,
+  resolveBoundProfileForNetwork,
+} from '../../lib/helm/profile'
 import type {
   BoundNodeProfile,
-  Hex32,
   NodeProfile,
 } from '../../lib/helm/types'
+
 import type {
   ActivityRecord,
   ActivityStatus,
 } from '../../lib/storage/db'
+
+export { canonicalNetworkId } from '../../lib/helm/profile'
 
 export const LEGACY_NETWORK_LABEL = 'Legacy network'
 
@@ -34,17 +38,6 @@ export function isPending(status: ActivityStatus): boolean {
   return status === 'submitting' || status === 'submitted'
 }
 
-export function canonicalNetworkId(value: unknown): Hex32 | undefined {
-  if (typeof value !== 'string') {
-    return undefined
-  }
-  try {
-    return assertWireHex(value, 32, 'network ID')
-  } catch {
-    return undefined
-  }
-}
-
 /** True when a local record has no valid network provenance. */
 export function isLegacyActivityRecord(
   record: Pick<ActivityRecord, 'networkId'>,
@@ -58,31 +51,8 @@ export function isLegacyActivityRecord(
  */
 export function resolveOriginatingBoundProfile(
   profileId: string | null | undefined,
-  networkId: Hex32 | undefined,
+  networkId: string | undefined,
   profiles: readonly NodeProfile[],
 ): BoundNodeProfile | undefined {
-  if (profileId === null || profileId === undefined) {
-    return undefined
-  }
-  const canonical = canonicalNetworkId(networkId)
-  if (canonical === undefined) {
-    return undefined
-  }
-  const candidate = profiles.find((profile) => profile.id === profileId)
-  if (candidate === undefined) {
-    return undefined
-  }
-  let normalized: NodeProfile
-  try {
-    normalized = normalizeNodeProfile(candidate)
-  } catch {
-    return undefined
-  }
-  if (normalized.network === undefined) {
-    return undefined
-  }
-  if (normalized.network.networkId !== canonical) {
-    return undefined
-  }
-  return { ...normalized, network: normalized.network }
+  return resolveBoundProfileForNetwork(profileId, networkId, profiles)
 }

@@ -6,7 +6,10 @@ import type { HelmClient } from '../helm/client'
 import { isHelmNodeRejectedError } from '../helm/errors'
 import { toBytes, toHex } from '../helm/hex'
 import { stringifyTransaction } from '../helm/json'
-import { normalizeNodeProfile } from '../helm/profile'
+import {
+  nodeProfilesEqual,
+  normalizeNodeProfile,
+} from '../helm/profile'
 import { computeTransactionHash, signPayment, ZERO32_HEX } from '../helm/transaction'
 import type {
   BoundNodeProfile,
@@ -233,22 +236,6 @@ function profileChangedError(cause?: unknown): WalletWorkflowError {
   )
 }
 
-function profilesEqual(left: NodeProfile, right: NodeProfile): boolean {
-  const sameNetwork =
-    left.network === undefined || right.network === undefined
-      ? left.network === right.network
-      : left.network.networkId === right.network.networkId &&
-        left.network.genesisHash === right.network.genesisHash
-  return (
-    left.id === right.id &&
-    left.name === right.name &&
-    left.baseUrl === right.baseUrl &&
-    left.networkLabel === right.networkLabel &&
-    left.dedicated === right.dedicated &&
-    sameNetwork
-  )
-}
-
 function normalizeProfileOrNull(profile: NodeProfile): NodeProfile | null {
   try {
     return normalizeNodeProfile(profile)
@@ -288,7 +275,7 @@ function requireProfileMatchesPlan(
   if (
     normalized === null ||
     normalized.network === undefined ||
-    !profilesEqual(normalized, planProfile)
+    !nodeProfilesEqual(normalized, planProfile)
   ) {
     throw profileChangedError()
   }
@@ -320,7 +307,7 @@ function selectionMatchesPlan(
   return (
     snapshot.selectedProfileId === expectedProfile.id &&
     snapshot.profile !== null &&
-    profilesEqual(snapshot.profile, expectedProfile)
+    nodeProfilesEqual(snapshot.profile, expectedProfile)
   )
 }
 
@@ -537,7 +524,7 @@ async function persistedConnectionMatches(
     if (
       normalized === null ||
       normalized.network === undefined ||
-      !profilesEqual(normalized, capturedProfile)
+      !nodeProfilesEqual(normalized, capturedProfile)
     ) {
       return false
     }
@@ -862,7 +849,7 @@ async function preflightVerifiedPlan(
     )
   }
   const verifiedProfile = requireBoundPlanProfile(verified.plan)
-  if (!profilesEqual(verifiedProfile, reviewedProfile)) {
+  if (!nodeProfilesEqual(verifiedProfile, reviewedProfile)) {
     throw profileChangedError()
   }
   requireProfileMatchesPlan(liveCurrentProfile(options), reviewedProfile)

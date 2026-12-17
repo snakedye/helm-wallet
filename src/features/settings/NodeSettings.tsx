@@ -47,7 +47,9 @@ export function NodeSettings() {
   } = useApp()
 
   const [mode, setMode] = useState<'none' | 'add' | 'edit'>('none')
-  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingProfile, setEditingProfile] = useState<NodeProfile | null>(
+    null,
+  )
   const [pendingDelete, setPendingDelete] = useState<NodeProfile | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -66,11 +68,6 @@ export function NodeSettings() {
   >(null)
   const networkReviewHeadingRef = useRef<HTMLHeadingElement>(null)
   const restoreConfirmFocusRef = useRef<string | null>(null)
-
-  const editingProfile =
-    mode === 'edit'
-      ? (profiles.find((profile) => profile.id === editingId) ?? null)
-      : null
 
   useEffect(() => {
     if (mode !== 'none') {
@@ -114,7 +111,11 @@ export function NodeSettings() {
   }
 
   async function handleSave(input: NodeProfileFormInput): Promise<void> {
-    if (mode === 'edit' && editingProfile !== null) {
+    if (mode === 'edit') {
+      if (editingProfile === null) {
+        setMode('none')
+        return
+      }
       await saveProfile({
         id: editingProfile.id,
         ...input,
@@ -124,7 +125,7 @@ export function NodeSettings() {
       await saveProfile(input)
     }
     setMode('none')
-    setEditingId(null)
+    setEditingProfile(null)
     setActionError(null)
   }
 
@@ -154,7 +155,16 @@ export function NodeSettings() {
     setConfirmingId(profile.id)
     setActionError(null)
     try {
-      await confirmProfileNetwork(profile.id)
+      if (
+        networkReview === null ||
+        networkReview.profileId !== profile.id
+      ) {
+        return
+      }
+      await confirmProfileNetwork(
+        profile.id,
+        networkReview.probe.binding,
+      )
       setNetworkReview(null)
     } catch (error) {
       setNetworkReview(null)
@@ -217,7 +227,7 @@ export function NodeSettings() {
             onClick={() => {
               formReturnFocusRef.current = { kind: 'add' }
               setMode('add')
-              setEditingId(null)
+              setEditingProfile(null)
             }}
           >
             <Icon name="plus" size={15} />
@@ -358,7 +368,7 @@ export function NodeSettings() {
                               kind: 'edit',
                               id: profile.id,
                             }
-                            setEditingId(profile.id)
+                            setEditingProfile(profile)
                             setMode('edit')
                             setActionError(null)
                           }}
@@ -507,7 +517,7 @@ export function NodeSettings() {
                 onSubmit={handleSave}
                 onCancel={() => {
                   setMode('none')
-                  setEditingId(null)
+                  setEditingProfile(null)
                 }}
               />
             </div>

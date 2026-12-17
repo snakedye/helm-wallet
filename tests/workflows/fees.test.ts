@@ -5,6 +5,7 @@ import {
   HelmIncompatibleResponseError,
   HelmTransportError,
 } from '../../src/lib/helm/errors'
+import { MAX_U64 } from '../../src/lib/helm/hex'
 import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import type {
   FeeEstimate,
@@ -125,6 +126,12 @@ describe('fee estimation', () => {
         250n,
       ),
     ).toEqual({ fee: 0n, source: 'zero' })
+    expect(
+      suggestedFeeFor(
+        { suggested_fee: null, suggested_fee_rate: Number.MAX_VALUE },
+        250n,
+      ),
+    ).toEqual({ fee: MAX_U64, source: 'ceiling' })
   })
 
   it('applies the node suggested fee for the planned vsize', async () => {

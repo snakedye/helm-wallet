@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { AppContextValue } from '../../app/appContext'
-import { MAX_U64, assertWireHex } from '../../lib/helm/hex'
+import { MAX_U64, tryWireHex } from '../../lib/helm/hex'
 import { normalizeNodeProfile } from '../../lib/helm/profile'
 import type {
   BoundNodeProfile,
@@ -104,14 +104,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function canonicalHex32(value: unknown): Hex32 | undefined {
-  if (typeof value !== 'string') {
-    return undefined
-  }
-  try {
-    return assertWireHex(value, 32, 'value')
-  } catch {
-    return undefined
-  }
+  return tryWireHex(value, 32, 'value')
 }
 
 function isCanonicalAmount(value: unknown): value is string {

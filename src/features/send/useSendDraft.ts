@@ -751,7 +751,7 @@ export function useSendDraft(
       setError("You're offline. Reconnect before sending.")
       return
     }
-    if (blocked) {
+    if (blocked || blockedReason !== null) {
       setError(blockedReason ?? 'Sending is unavailable right now.')
       return
     }

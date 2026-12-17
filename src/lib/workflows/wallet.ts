@@ -6,7 +6,7 @@ import {
 } from '../helm/errors'
 import { MAX_U64, assertHex } from '../helm/hex'
 import { planPayment, type SenderAddress } from '../helm/payment'
-import { normalizeNodeProfile } from '../helm/profile'
+import { nodeProfilesEqual, normalizeNodeProfile } from '../helm/profile'
 import type { RevisedNodeInfo } from '../helm/schemas'
 import type {
   Amount,
@@ -247,15 +247,18 @@ function connectionFlags(state: NodeConnectionState): {
   }
 }
 
-function normalizeBoundProfile(profile: NodeProfile): BoundNodeProfile {
-  let normalized: NodeProfile
+function normalizeWalletProfile(profile: NodeProfile): NodeProfile {
   try {
-    normalized = normalizeNodeProfile(profile)
+    return normalizeNodeProfile(profile)
   } catch (error) {
     throw new WalletWorkflowError('The node profile is invalid.', 'INVALID_PAYMENT', {
       cause: error,
     })
   }
+}
+
+function normalizeBoundProfile(profile: NodeProfile): BoundNodeProfile {
+  const normalized = normalizeWalletProfile(profile)
   if (normalized.network === undefined) {
     throw nodeError('unbound')
   }
@@ -263,15 +266,7 @@ function normalizeBoundProfile(profile: NodeProfile): BoundNodeProfile {
 }
 
 function profileNetwork(profile: NodeProfile): NetworkBinding | undefined {
-  let normalized: NodeProfile
-  try {
-    normalized = normalizeNodeProfile(profile)
-  } catch (error) {
-    throw new WalletWorkflowError('The node profile is invalid.', 'INVALID_PAYMENT', {
-      cause: error,
-    })
-  }
-  return normalized.network
+  return normalizeWalletProfile(profile).network
 }
 
 function signalOptions(signal: AbortSignal | undefined): {
@@ -486,6 +481,9 @@ export async function readAccountBalance(
           entry.output.commitment !== address.address ||
           entry.output.data !== address.data
         ) {
+          continue
+        }
+        if (entry.pending) {
           continue
         }
         const key = `${entry.id.tx_hash}:${entry.id.index}`
@@ -1121,14 +1119,8 @@ export async function refetchAndVerifyPlan(
     }
     const currentNetwork = current.network
     if (
-      current.id !== plan.nodeProfile.id ||
-      current.name !== plan.nodeProfile.name ||
-      current.baseUrl !== plan.nodeProfile.baseUrl ||
-      current.networkLabel !== plan.nodeProfile.networkLabel ||
-      current.dedicated !== plan.nodeProfile.dedicated ||
       currentNetwork === undefined ||
-      currentNetwork.networkId !== plan.nodeProfile.network.networkId ||
-      currentNetwork.genesisHash !== plan.nodeProfile.network.genesisHash
+      !nodeProfilesEqual(current, plan.nodeProfile)
     ) {
       throw new WalletWorkflowError(
         'The node profile changed; review the payment again.',

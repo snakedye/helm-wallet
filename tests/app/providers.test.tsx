@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useApp } from '../../src/app/appContext'
+import type { AppContextValue } from '../../src/app/appContext'
 import { AppProviders } from '../../src/app/providers'
 import { THEME_STORAGE_KEY } from '../../src/app/theme'
 import {
@@ -16,6 +17,7 @@ import {
 import type { ActivityRecord } from '../../src/lib/storage/db'
 import { createVaultSync } from '../../src/lib/storage/sync'
 import {
+  SELECTED_PROFILE_KEY,
   deleteCustomProfile,
   saveCustomProfile,
 } from '../../src/features/settings/profileStore'
@@ -504,7 +506,7 @@ function NetworkProbe() {
             return
           }
           void app
-            .confirmProfileNetwork(id)
+            .confirmProfileNetwork(id, PILOT_BINDING)
             .then((profile) =>
               setBoundResult(JSON.stringify(profile.network ?? null)),
             )
@@ -516,6 +518,31 @@ function NetworkProbe() {
         }}
       >
         Confirm selected network
+      </button>
+    </div>
+  )
+}
+
+function SelectionProbe({
+  onApp,
+}: {
+  onApp: (app: AppContextValue) => void
+}) {
+  const app = useApp()
+  onApp(app)
+  return (
+    <div>
+      <span data-testid="selection-status">{app.status}</span>
+      <span data-testid="selection-value">
+        {app.selectedProfileId ?? 'none'}
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          void app.selectProfile('custom-seeded')
+        }}
+      >
+        Select seeded
       </button>
     </div>
   )
@@ -1161,6 +1188,79 @@ describe('AppProviders', () => {
     )
     expect(screen.getByTestId('selected-profile-id')).not.toHaveTextContent(
       'dedicated',
+    )
+  })
+
+  it('persists the selected profile before publishing cross-tab sync', async () => {
+    const user = userEvent.setup()
+    const db = await openWalletDatabase({ name: DB_NAME })
+    try {
+      await saveCustomProfile(createRepositories(db).settings, {
+        id: 'custom-seeded',
+        name: 'Seeded node',
+        baseUrl: 'http://127.0.0.1:4444',
+        networkLabel: 'local',
+        dedicated: false,
+      })
+    } finally {
+      db.close()
+    }
+    let currentApp: AppContextValue | null = null
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <SelectionProbe onApp={(value) => (currentApp = value)} />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-status')).toHaveTextContent('ready'),
+    )
+    const services = currentApp!.services!
+    let observedAtSync: unknown = 'unread'
+    services.sync.post = () => {
+      void services.repos.settings.get(SELECTED_PROFILE_KEY).then((value) => {
+        observedAtSync = value
+      })
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Select seeded' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-value')).toHaveTextContent(
+        'custom-seeded',
+      ),
+    )
+    await waitFor(() => expect(observedAtSync).toBe('custom-seeded'))
+  })
+
+  it('rejects a network confirmation whose fresh probe differs from the reviewed binding', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo({ network_id: 'ff'.repeat(32) })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirm selected network' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /different network/i,
+      ),
+    )
+    expect(screen.getByTestId('network-selected-binding')).toHaveTextContent(
+      'null',
     )
   })
 

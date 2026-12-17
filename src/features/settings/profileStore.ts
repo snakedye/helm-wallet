@@ -1,9 +1,15 @@
-import { normalizeNodeProfile } from '../../lib/helm/profile'
+import {
+  networkBindingsEqual,
+  nodeProfilesEqual,
+  normalizeNodeProfile,
+} from '../../lib/helm/profile'
 import { REVISED_PILOT_BINDING } from '../../lib/helm/schemas'
 import type { RevisedNodeInfo } from '../../lib/helm/schemas'
 import type { NetworkBinding, NodeProfile } from '../../lib/helm/types'
 import type { SettingsRepository } from '../../lib/storage/db'
 import type { RuntimeConfig } from '../../app/runtimeConfig'
+
+export { networkBindingsEqual }
 
 export const NODE_PROFILES_KEY = 'helm.nodeProfiles.v1'
 export const SELECTED_PROFILE_KEY = 'helm.selectedProfile.v1'
@@ -36,30 +42,6 @@ export function networkBindingFromInfo(
     networkId: info.network_id,
     genesisHash: info.genesis_hash,
   }
-}
-
-export function networkBindingsEqual(
-  left: NetworkBinding | undefined,
-  right: NetworkBinding | undefined,
-): boolean {
-  if (left === undefined || right === undefined) {
-    return left === undefined && right === undefined
-  }
-  return (
-    left.networkId === right.networkId &&
-    left.genesisHash === right.genesisHash
-  )
-}
-
-function sameProfile(left: NodeProfile, right: NodeProfile): boolean {
-  return (
-    left.id === right.id &&
-    left.name === right.name &&
-    left.baseUrl === right.baseUrl &&
-    left.networkLabel === right.networkLabel &&
-    left.dedicated === right.dedicated &&
-    networkBindingsEqual(left.network, right.network)
-  )
 }
 
 export function dedicatedProfileFromConfig(
@@ -205,7 +187,7 @@ export async function saveCustomProfile(
     }
 
     const existing = latest.find((profile) => profile.id === expected.id)
-    if (existing === undefined || !sameProfile(existing, expected)) {
+    if (existing === undefined || !nodeProfilesEqual(existing, expected)) {
       throw new ProfileStoreError(
         'The node profile changed in another tab. Try again.',
         'CONFLICT',
