@@ -1,21 +1,25 @@
 import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
-  lstatSync,
+  copyFileSync,
   mkdirSync,
-  readlinkSync,
+  readFileSync,
   rmSync,
-  symlinkSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  isLosslessNumber,
+  parse as parseLosslessJson,
+  stringify as stringifyLosslessJson,
+} from 'lossless-json'
 
-import type { Output, OutputId } from '../../src/lib/helm/types'
+import type { OrdinaryOutput, OutputId } from '../../src/lib/helm/types'
 
-export const HELM_COMMIT = '6d695d0eb96af84a1e0346c31205b029287e8c47'
+export const HELM_COMMIT = '05f13abbc6955182d0cea0127dee2a86e77869b2'
+export const HASH_COUNT_WIDTH_BYTES = 8
 export const HELM_REPO_URL =
   process.env.HELM_REPO_URL?.trim() || 'https://github.com/snakedye/helm.git'
 
@@ -58,6 +62,7 @@ export interface CliRunOptions {
   readonly secretKeyHex: string
   readonly recipient?: string
   readonly amount: bigint
+  readonly fee?: bigint
 }
 
 export interface CliRunResult {
@@ -66,10 +71,17 @@ export interface CliRunResult {
   readonly stderr: string
 }
 
+export interface RustV1OutputRequest {
+  readonly publicKey: string
+  readonly amount: bigint
+  readonly data: string
+}
+
 export interface RustFixtureRequest {
   readonly outpoints: readonly OutputId[]
-  readonly outputs: readonly Output[]
+  readonly outputs: readonly OrdinaryOutput[]
   readonly secrets: readonly string[]
+  readonly v1Outputs?: readonly RustV1OutputRequest[]
 }
 
 export interface RustFixtureInputWire {
@@ -81,7 +93,7 @@ export interface RustFixtureInputWire {
 
 export interface RustFixtureOutputWire {
   readonly version: number
-  readonly amount: number
+  readonly amount: bigint
   readonly data: string
   readonly commitment: string
 }
@@ -95,7 +107,8 @@ export interface RustFixtureResult {
     readonly inputs: readonly RustFixtureInputWire[]
     readonly outputs: readonly RustFixtureOutputWire[]
   }
-  readonly usize_bytes: number
+  readonly v1_outputs: readonly RustFixtureOutputWire[]
+  readonly hash_count_width_bytes: number
 }
 
 interface CommandOptions {
@@ -278,34 +291,17 @@ function ensureCheckout(): {
   }
 }
 
-function isSymbolicLink(directory: string): boolean {
-  try {
-    return lstatSync(directory).isSymbolicLink()
-  } catch {
-    return false
-  }
-}
+function buildFixture(checkout: string, targetDir: string): string {
+  // Cargo must load helm-core at its real path for workspace inheritance.
+  const fixtureDir = path.join(targetDir, 'source')
+  mkdirSync(path.join(fixtureDir, 'src'), { recursive: true })
+  copyFileSync(path.join(FIXTURE_DIR, 'src/main.rs'), path.join(fixtureDir, 'src/main.rs'))
+  copyFileSync(path.join(FIXTURE_DIR, 'Cargo.lock'), path.join(fixtureDir, 'Cargo.lock'))
+  const manifest = readFileSync(path.join(FIXTURE_DIR, 'Cargo.toml'), 'utf8')
+  const corePath = JSON.stringify(path.join(checkout, 'helm-core'))
+  const manifestPath = path.join(fixtureDir, 'Cargo.toml')
+  writeFileSync(manifestPath, manifest.replace('path = "helm-core"', `path = ${corePath}`))
 
-function linkFixtureCore(checkout: string): void {
-  const link = path.join(FIXTURE_DIR, 'helm-core')
-  const target = path.join(checkout, 'helm-core')
-
-  if (existsSync(link) || isSymbolicLink(link)) {
-    if (isSymbolicLink(link)) {
-      const current = path.resolve(path.dirname(link), readlinkSync(link))
-      if (current === path.resolve(target)) {
-        return
-      }
-      unlinkSync(link)
-    } else {
-      throw new Error(`${link} must be a symlink to the pinned helm-core checkout`)
-    }
-  }
-
-  symlinkSync(target, link, 'dir')
-}
-
-function buildFixture(targetDir: string): string {
   runCommand(
     'cargo',
     [
@@ -313,10 +309,10 @@ function buildFixture(targetDir: string): string {
       '--release',
       '--locked',
       '--manifest-path',
-      path.join(FIXTURE_DIR, 'Cargo.toml'),
+      manifestPath,
     ],
     {
-      cwd: FIXTURE_DIR,
+      cwd: fixtureDir,
       timeout: BUILD_TIMEOUT_MS,
       env: {
         CARGO_TARGET_DIR: targetDir,
@@ -346,8 +342,8 @@ async function prepare(): Promise<DifferentialBuild> {
     throw new Error(`pinned helm-cli binary was not produced at ${cliPath}`)
   }
 
-  linkFixtureCore(checkout)
   const fixturePath = buildFixture(
+    checkout,
     path.join(CACHE_ROOT, 'fixture-target', revision),
   )
   if (!existsSync(fixturePath)) {
@@ -356,12 +352,6 @@ async function prepare(): Promise<DifferentialBuild> {
 
   const cargoVersion = runCommand('cargo', ['--version'])
   const rustcVersion = runCommand('rustc', ['--version'])
-  const pointerWidth = runCommand('rustc', ['--print', 'cfg']).match(
-    /target_pointer_width="(\d+)"/u,
-  )?.[1]
-  if (pointerWidth === undefined) {
-    throw new Error('Rust pointer width could not be determined')
-  }
   const build: DifferentialBuild = {
     revision,
     sourceMode,
@@ -374,21 +364,20 @@ async function prepare(): Promise<DifferentialBuild> {
   }
 
   mkdirSync(CACHE_ROOT, { recursive: true })
-  writeFileSync(
-    path.join(CACHE_ROOT, 'build-info.json'),
-    `${JSON.stringify(
-      {
-        ...build,
-        repoUrl: HELM_REPO_URL,
-        nodeVersion: process.version,
-        targetArch: process.arch,
-        usizeBytes: Number(pointerWidth) / 8,
-        generatedAt: new Date().toISOString(),
-      },
-      null,
-      2,
-    )}\n`,
-  )
+  const buildInfo = `${JSON.stringify(
+    {
+      ...build,
+      repoUrl: HELM_REPO_URL,
+      nodeVersion: process.version,
+      targetArch: process.arch,
+      hashCountWidthBytes: HASH_COUNT_WIDTH_BYTES,
+      generatedAt: new Date().toISOString(),
+    },
+    null,
+    2,
+  )}\n`
+  writeFileSync(path.join(CACHE_ROOT, 'build-info.json'), buildInfo)
+  writeFileSync(path.join(CACHE_ROOT, `build-info-${revision}.json`), buildInfo)
 
   prepared = build
   return build
@@ -418,6 +407,9 @@ export async function runCli(options: CliRunOptions): Promise<CliRunResult> {
     args.push('--address', options.recipient)
   }
   args.push('--amount', options.amount.toString())
+  if (options.fee !== undefined) {
+    args.push('--fee', options.fee.toString())
+  }
 
   const result = await runProcess(requirePrepared().cliPath, args)
   return {
@@ -425,14 +417,6 @@ export async function runCli(options: CliRunOptions): Promise<CliRunResult> {
     stdout: result.stdout,
     stderr: result.stderr,
   }
-}
-
-function amountToJson(amount: bigint): number {
-  const value = Number(amount)
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error('Rust fixture amounts must be safe non-negative integers')
-  }
-  return value
 }
 
 export async function runFixture(
@@ -445,15 +429,20 @@ export async function runFixture(
     })),
     outputs: request.outputs.map((output) => ({
       version: output.version,
-      amount: amountToJson(output.amount),
+      amount: output.amount,
       data: output.data,
       commitment: output.commitment,
     })),
     secrets: [...request.secrets],
+    v1_outputs: (request.v1Outputs ?? []).map((output) => ({
+      public_key: output.publicKey,
+      amount: output.amount,
+      data: output.data,
+    })),
   }
 
   const result = await runProcess(requirePrepared().fixturePath, [], {
-    input: JSON.stringify(payload),
+    input: stringifyLosslessJson(payload),
   })
 
   if (result.status !== 0) {
@@ -463,7 +452,20 @@ export async function runFixture(
   }
 
   try {
-    return JSON.parse(result.stdout) as RustFixtureResult
+    return parseLosslessJson(result.stdout, (key, value) => {
+      if (!isLosslessNumber(value)) {
+        return value
+      }
+      const token = value.toString()
+      if (key === 'amount') {
+        return BigInt(token)
+      }
+      const numeric = Number(token)
+      if (!Number.isFinite(numeric)) {
+        throw new Error(`invalid fixture number for ${key}`)
+      }
+      return numeric
+    }) as RustFixtureResult
   } catch (error) {
     throw new Error(`Rust fixture helper returned invalid JSON: ${result.stdout}`, {
       cause: error,

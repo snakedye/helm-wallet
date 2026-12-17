@@ -1,14 +1,47 @@
-import { normalizeNodeProfile } from '../../lib/helm/profile'
-import type { NodeProfile } from '../../lib/helm/types'
+import {
+  networkBindingsEqual,
+  nodeProfilesEqual,
+  normalizeNodeProfile,
+} from '../../lib/helm/profile'
+import { HELM_03_BINDING } from '../../lib/helm/schemas'
+import type { RevisedNodeInfo } from '../../lib/helm/schemas'
+import type { NetworkBinding, NodeProfile } from '../../lib/helm/types'
 import type { SettingsRepository } from '../../lib/storage/db'
 import type { RuntimeConfig } from '../../app/runtimeConfig'
+
+export { networkBindingsEqual }
 
 export const NODE_PROFILES_KEY = 'helm.nodeProfiles.v1'
 export const SELECTED_PROFILE_KEY = 'helm.selectedProfile.v1'
 export const DEDICATED_PROFILE_ID = 'dedicated'
 
+export type ProfileStoreErrorCode =
+  | 'INVALID_PROFILE'
+  | 'CONFLICT'
+  | 'NETWORK_CHANGED'
+  | 'DEDICATED_PROFILE'
+
+export class ProfileStoreError extends Error {
+  readonly code: ProfileStoreErrorCode
+
+  constructor(message: string, code: ProfileStoreErrorCode) {
+    super(message)
+    this.name = 'ProfileStoreError'
+    this.code = code
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function networkBindingFromInfo(
+  info: Pick<RevisedNodeInfo, 'network_id' | 'genesis_hash'>,
+): NetworkBinding {
+  return {
+    networkId: info.network_id,
+    genesisHash: info.genesis_hash,
+  }
 }
 
 export function dedicatedProfileFromConfig(
@@ -23,6 +56,7 @@ export function dedicatedProfileFromConfig(
     baseUrl: config.dedicatedNode.baseUrl,
     networkLabel: config.dedicatedNode.networkLabel,
     dedicated: true,
+    network: { ...HELM_03_BINDING },
   }
 }
 
@@ -40,15 +74,7 @@ export function newProfileId(): string {
   throw new Error('Secure profile ID generation is unavailable.')
 }
 
-export async function loadCustomProfiles(
-  settings: SettingsRepository,
-): Promise<NodeProfile[]> {
-  let stored: unknown
-  try {
-    stored = await settings.get(NODE_PROFILES_KEY)
-  } catch {
-    return []
-  }
+function normalizeStoredProfiles(stored: unknown): NodeProfile[] {
   if (!Array.isArray(stored)) {
     return []
   }
@@ -74,18 +100,126 @@ export async function loadCustomProfiles(
   return profiles
 }
 
+function validateCustomProfile(profile: NodeProfile): NodeProfile {
+  let normalized: NodeProfile
+  try {
+    normalized = normalizeNodeProfile(profile)
+  } catch (error) {
+    throw new ProfileStoreError(
+      error instanceof Error
+        ? error.message
+        : 'The node profile is invalid.',
+      'INVALID_PROFILE',
+    )
+  }
+  if (normalized.dedicated) {
+    throw new ProfileStoreError(
+      'The dedicated profile is built in and cannot be saved.',
+      'DEDICATED_PROFILE',
+    )
+  }
+  return normalized
+}
+
+function normalizeExpectedProfile(expected: NodeProfile): NodeProfile {
+  try {
+    return normalizeNodeProfile(expected)
+  } catch {
+    throw new ProfileStoreError(
+      'The node profile changed in another tab. Try again.',
+      'CONFLICT',
+    )
+  }
+}
+
+export async function loadCustomProfiles(
+  settings: SettingsRepository,
+): Promise<NodeProfile[]> {
+  let stored: unknown
+  try {
+    stored = await settings.get(NODE_PROFILES_KEY)
+  } catch {
+    return []
+  }
+  return normalizeStoredProfiles(stored)
+}
+
 export async function saveCustomProfiles(
   settings: SettingsRepository,
   profiles: readonly NodeProfile[],
 ): Promise<void> {
-  const normalized = profiles.map((profile) => {
-    const next = normalizeNodeProfile(profile)
-    if (next.dedicated) {
-      throw new Error('The dedicated profile is built in and cannot be saved.')
+  const normalized = profiles.map((profile) => validateCustomProfile(profile))
+  await settings.update(NODE_PROFILES_KEY, () => normalized)
+}
+
+/**
+ * Saves one custom profile in a single read-modify-write settings transaction.
+ * Edits compare the persisted target with the caller's snapshot and merge into
+ * the latest array so concurrent edits to other profiles survive.
+ */
+export async function saveCustomProfile(
+  settings: SettingsRepository,
+  desiredInput: NodeProfile,
+  expectedInput?: NodeProfile,
+): Promise<NodeProfile[]> {
+  const desired = validateCustomProfile(desiredInput)
+  const expected =
+    expectedInput === undefined
+      ? undefined
+      : normalizeExpectedProfile(expectedInput)
+  if (expected !== undefined && desired.id !== expected.id) {
+    throw new ProfileStoreError(
+      'The node profile target changed. Reload and try again.',
+      'CONFLICT',
+    )
+  }
+
+  return settings.update(NODE_PROFILES_KEY, (current) => {
+    const latest = normalizeStoredProfiles(current)
+    if (expected === undefined) {
+      if (latest.some((profile) => profile.id === desired.id)) {
+        throw new ProfileStoreError(
+          'A node profile with that id already exists.',
+          'CONFLICT',
+        )
+      }
+      return [...latest, desired]
     }
-    return next
+
+    const existing = latest.find((profile) => profile.id === expected.id)
+    if (existing === undefined || !nodeProfilesEqual(existing, expected)) {
+      throw new ProfileStoreError(
+        'The node profile changed in another tab. Try again.',
+        'CONFLICT',
+      )
+    }
+    if (existing.network !== undefined) {
+      if (desired.network === undefined) {
+        throw new ProfileStoreError(
+          'A confirmed network binding is required to edit this node profile.',
+          'INVALID_PROFILE',
+        )
+      }
+      if (!networkBindingsEqual(existing.network, desired.network)) {
+        throw new ProfileStoreError(
+          'This endpoint is on a different network. Add a new node profile instead.',
+          'NETWORK_CHANGED',
+        )
+      }
+    }
+    return latest.map((profile) =>
+      profile.id === desired.id ? desired : profile,
+    )
   })
-  await settings.put(NODE_PROFILES_KEY, normalized)
+}
+
+export async function deleteCustomProfile(
+  settings: SettingsRepository,
+  id: string,
+): Promise<NodeProfile[]> {
+  return settings.update(NODE_PROFILES_KEY, (current) =>
+    normalizeStoredProfiles(current).filter((profile) => profile.id !== id),
+  )
 }
 
 export async function loadSelectedProfileId(

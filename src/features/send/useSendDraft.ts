@@ -72,6 +72,12 @@ export function sendErrorMessage(error: unknown): string {
         return "Can't reach the wallet service. Refresh, then review the payment again."
       case 'NODE_INCOMPATIBLE':
         return 'The wallet service sent an unexpected response. Refresh before sending.'
+      case 'NODE_UNBOUND':
+        return "Confirm this profile's network in Settings before sending."
+      case 'NODE_MISMATCH':
+        return 'The node reports a different network than this profile expects. Reconnect or choose a matching profile in Settings before sending.'
+      case 'NODE_SYNCING':
+        return 'The node is syncing. Sending is paused until it finishes.'
       case 'STORAGE_FAILURE':
         return 'The wallet could not read or save its local data.'
       case 'PREPARATION_DISABLED':
@@ -245,6 +251,7 @@ export function useSendDraft(
     profileVersion,
     online,
     nodeConnection,
+    nodeSyncing,
     vaultStatus,
     unit,
     reconciliationReady,
@@ -336,11 +343,10 @@ export function useSendDraft(
     feeTouchedRef.current = false
   }, [vaultStatus?.locked])
 
+  const unboundProfile =
+    selectedProfile !== null && selectedProfile.network === undefined
   const blocked =
-    nodeConnection === 'unreachable' ||
-    nodeConnection === 'incompatible' ||
-    nodeConnection === 'quarantined' ||
-    nodeConnection === 'checking'
+    nodeConnection !== 'ready' || nodeSyncing === true || unboundProfile
 
   const currentKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${recipient}|${amount}|${fee}`
   const prepared = stored?.key === currentKey ? stored.prepared : null
@@ -395,14 +401,23 @@ export function useSendDraft(
     if (!online) {
       return "You're offline. Sending is paused until you reconnect."
     }
-    if (nodeConnection === 'checking') {
+    if (nodeConnection === 'unbound' || unboundProfile) {
+      return "Confirm this profile's network in Settings before sending."
+    }
+    if (nodeConnection === 'mismatch') {
+      return 'The node reports a different network than this profile expects. Reconnect or choose a matching profile in Settings before sending.'
+    }
+    if (nodeConnection === 'syncing' || nodeSyncing === true) {
+      return 'The node is syncing. Sending is paused until it finishes.'
+    }
+    if (nodeConnection === 'checking' || nodeConnection === 'idle') {
       return 'Checking the connection. Sending returns in a moment.'
     }
-    if (nodeConnection === 'unreachable' || nodeConnection === 'incompatible') {
+    if (nodeConnection === 'unreachable') {
       return "Can't reach the wallet service. Refresh before sending."
     }
-    if (nodeConnection === 'quarantined') {
-      return 'The wallet service is updating. Sending is paused until it finishes.'
+    if (nodeConnection === 'incompatible') {
+      return 'The wallet service sent an unexpected response. Refresh before sending.'
     }
     if (reconciliationError !== null) {
       return 'Interrupted payments could not be checked. Retry from Home before sending.'
@@ -424,12 +439,14 @@ export function useSendDraft(
     balance.canPrepare,
     balance.freshness,
     nodeConnection,
+    nodeSyncing,
     online,
     reconciliationError,
     reconciliationReady,
     selectedAccount,
     selectedProfile,
     spendableBlocked,
+    unboundProfile,
   ])
 
   function setRecipient(value: string): void {
@@ -547,17 +564,27 @@ export function useSendDraft(
     return true
   }
 
+  // A new recipient or amount is a new payment: start from the suggested fee
+  // again. Connection-state changes keep the draft and fee selection intact so
+  // a compatible reconnect can resume the same payment.
+  const feeDraftKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${recipient}|${amount}|${unit}`
+  const feeResetKey = `${feeDraftKey}|${feeRefreshToken}`
+  const feeResetKeyRef = useRef<string | null>(null)
+
   useEffect(() => {
-    // A new recipient or amount is a new payment: start from the suggested fee
-    // again. The fee stays at zero until a suggestion is available, and the
-    // Review action waits for that suggestion.
+    if (feeResetKeyRef.current === feeResetKey) {
+      return
+    }
+    feeResetKeyRef.current = feeResetKey
     feeTouchedRef.current = false
     setFeeRate(null)
     setFeeTiers([])
     setFeeValue('')
     setFeeError(null)
     setFeeSuggestionError(null)
+  }, [feeResetKey])
 
+  useEffect(() => {
     if (
       !online ||
       blocked ||
@@ -724,8 +751,8 @@ export function useSendDraft(
       setError("You're offline. Reconnect before sending.")
       return
     }
-    if (blocked) {
-      setError("Can't reach the wallet service. Refresh before sending.")
+    if (blocked || blockedReason !== null) {
+      setError(blockedReason ?? 'Sending is unavailable right now.')
       return
     }
 

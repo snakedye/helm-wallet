@@ -16,6 +16,8 @@ const ZERO32 = '00'.repeat(32)
 const HASH_A = '11'.repeat(32)
 const HASH_B = '22'.repeat(32)
 const HASH_C = '33'.repeat(32)
+const PILOT_NETWORK = '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
+const PILOT_GENESIS = 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
 
 const PROFILE = {
   id: 'node-local',
@@ -23,6 +25,10 @@ const PROFILE = {
   baseUrl: 'https://node.example.test/',
   networkLabel: 'Testnet',
   dedicated: true,
+  network: {
+    networkId: PILOT_NETWORK,
+    genesisHash: PILOT_GENESIS,
+  },
 }
 
 function utxo(
@@ -31,7 +37,7 @@ function utxo(
   amount: bigint,
   commitment = SENDER,
   data = ZERO32,
-  version: 1 | 2 = 1,
+  version: number = 1,
 ): OutputEntry {
   return {
     id: { tx_hash: txHash, index },
@@ -237,11 +243,13 @@ describe('payment planning', () => {
         planPayment(input({ utxos: [utxo(HASH_A, 0, 60000n, SENDER, '00'.repeat(31) + '01')] })),
       ).code,
     ).toBe('NON_OWNED_UTXO')
-    expect(
-      paymentError(() =>
-        planPayment(input({ utxos: [utxo(HASH_A, 0, 60000n, SENDER, ZERO32, 2)] })),
-      ).code,
-    ).toBe('UNSUPPORTED_OUTPUT_VERSION')
+    for (const version of [2, 4, 255]) {
+      expect(
+        paymentError(() =>
+          planPayment(input({ utxos: [utxo(HASH_A, 0, 60000n, SENDER, ZERO32, version)] })),
+        ).code,
+      ).toBe('UNSUPPORTED_OUTPUT_VERSION')
+    }
     expect(
       paymentError(() =>
         planPayment(input({ utxos: [utxo('ab', 0, 60000n)] })),
@@ -353,6 +361,35 @@ describe('payment planning', () => {
         ),
       ).code,
     ).toBe('INVALID_PROFILE')
+    expect(
+      paymentError(() =>
+        planPayment(
+          input({
+            nodeProfile: { ...PROFILE, network: undefined },
+          }),
+        ),
+      ).code,
+    ).toBe('INVALID_PROFILE')
+    for (const network of [
+      { networkId: PILOT_NETWORK.toUpperCase(), genesisHash: PILOT_GENESIS },
+      { networkId: PILOT_NETWORK.slice(2), genesisHash: PILOT_GENESIS },
+      { networkId: PILOT_NETWORK, genesisHash: `0x${PILOT_GENESIS}` },
+      { networkId: PILOT_NETWORK },
+      'not-a-binding',
+    ]) {
+      expect(
+        paymentError(() =>
+          planPayment(
+            input({
+              nodeProfile: {
+                ...PROFILE,
+                network: network as typeof PROFILE.network,
+              },
+            }),
+          ),
+        ).code,
+      ).toBe('INVALID_PROFILE')
+    }
     expect(
       paymentError(() =>
         planPayment(input({ utxos: undefined as unknown as OutputEntry[] })),

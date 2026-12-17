@@ -25,10 +25,11 @@ function makeDir() {
 
 function baseEnv() {
   const env = { ...process.env }
-  delete env.HELM_SECRET_KEY
-  delete env.SECRET_KEY
-  delete env.HELM_SECRET_KEY_FILE
-  delete env.OUT_FILE
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('HELM_') || key === 'SECRET_KEY' || key === 'OUT_FILE') {
+      delete env[key]
+    }
+  }
   return env
 }
 
@@ -48,6 +49,19 @@ function runEntrypoint({ dir, keyFile, secret, outFile }) {
       timeout: 15_000,
     },
   )
+}
+
+function runEntrypointCommand({ dir, keyFile, env = {}, command }) {
+  return spawnSync('sh', [script, 'sh', '-c', command], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...baseEnv(),
+      HELM_SECRET_KEY_FILE: keyFile,
+      ...env,
+    },
+    timeout: 15_000,
+  })
 }
 
 function readKey(file) {
@@ -137,5 +151,34 @@ describe('helm node entrypoint key lifecycle', () => {
     assert.equal(runEntrypoint({ dir, keyFile, outFile }).status, 0)
     assert.equal(modeOf(keyFile), 0o600)
     assert.equal(readFileSync(outFile, 'utf8'), 'cd'.repeat(32))
+  })
+})
+
+describe('helm node entrypoint storage and mining settings', () => {
+  it('defaults to full storage without enabling mining', () => {
+    const dir = makeDir()
+    const result = runEntrypointCommand({
+      dir,
+      keyFile: resolve(dir, 'secret.key'),
+      command:
+        'printf "%s|%s|%s|%s|%s" "$HELM_API_PORT" "$HELM_P2P_PORT" "$HELM_INDEX_DB_PATH" "$HELM_BLOCK_FILE" "${HELM_MINING_ENABLED-}"',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(
+      result.stdout,
+      '3333|9000|/var/lib/helm/index.db|/var/lib/helm/blocks.dat|',
+    )
+  })
+
+  it('preserves an empty block file setting for pruned storage', () => {
+    const dir = makeDir()
+    const result = runEntrypointCommand({
+      dir,
+      keyFile: resolve(dir, 'secret.key'),
+      env: { HELM_BLOCK_FILE: '', HELM_GOSSIP_NAMESPACE: 'review-net' },
+      command: 'printf "%s|%s" "$HELM_BLOCK_FILE" "$HELM_GOSSIP_NAMESPACE"',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, '|review-net')
   })
 })

@@ -45,15 +45,21 @@ export function submissionErrorMessage(error: unknown): string {
     }
   }
   if (error instanceof WalletWorkflowError) {
-    return sendErrorMessage(error)
+    switch (error.code) {
+      case 'NODE_UNBOUND':
+        return "Confirm this node profile's network before sending."
+      case 'NODE_MISMATCH':
+        return 'The node reports a different network than this profile. Choose the matching connection and review the payment again.'
+      case 'NODE_SYNCING':
+        return 'The Helm node is syncing. Wait for it to finish, refresh, and review the payment again.'
+      default:
+        return sendErrorMessage(error)
+    }
   }
   if (error instanceof VaultServiceError) {
     return error.code === 'SIGNER_LOCKED' || error.code === 'VAULT_LOCKED'
       ? 'Unlock the wallet before signing.'
       : 'The wallet could not sign the payment.'
-  }
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message
   }
   return 'The payment could not be submitted.'
 }
@@ -71,12 +77,16 @@ export function usePaymentSubmission(app: AppContextValue): PaymentSubmission {
     services,
     selectedAccount,
     selectedProfile,
+    selectedProfileId,
+    dedicatedProfile,
     notifyActivityChanged,
   } = app
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<SubmissionResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const inFlight = useRef(false)
+  const latestApp = useRef(app)
+  latestApp.current = app
 
   async function submit(prepared: PreparedPayment): Promise<void> {
     if (inFlight.current) {
@@ -92,7 +102,8 @@ export function usePaymentSubmission(app: AppContextValue): PaymentSubmission {
     setError(null)
     setResult(null)
     try {
-      const client = new HelmClient({ nodeUrl: selectedProfile.baseUrl })
+      const reviewedBaseUrl = prepared.plan.nodeProfile.baseUrl
+      const client = new HelmClient({ nodeUrl: reviewedBaseUrl })
       const next = await verifyAndSubmitPayment(
         prepared,
         async (plan) => {
@@ -103,12 +114,23 @@ export function usePaymentSubmission(app: AppContextValue): PaymentSubmission {
         },
         {
           activity: services.repos.activity,
-          broadcast: (transaction, expectedHash, options) =>
-            client.broadcastTransaction(transaction, expectedHash, options),
+          broadcast: (transaction, expectedHash, options) => {
+            const nodeUrl = options?.nodeUrl ?? reviewedBaseUrl
+            return new HelmClient({ nodeUrl }).broadcastTransaction(
+              transaction,
+              expectedHash,
+              { ...options, nodeUrl },
+            )
+          },
           client,
           cache: services.repos.cache,
           reconciliation: services.repos.reconciliation,
+          settings: services.repos.settings,
+          dedicatedProfile: dedicatedProfile,
           currentProfile: selectedProfile,
+          selectedProfileId,
+          getCurrentProfile: () => latestApp.current.selectedProfile,
+          getSelectedProfileId: () => latestApp.current.selectedProfileId,
           onSubmissionStarted: notifyActivityChanged,
         },
       )

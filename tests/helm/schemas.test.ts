@@ -2,148 +2,194 @@ import { describe, expect, it } from 'vitest'
 
 import { HelmIncompatibleResponseError } from '../../src/lib/helm/errors'
 import {
+  HELM_03_BINDING,
   decodeFeeEstimate,
-  decodeNodeInfo,
+  decodeRevisedNodeInfo,
   decodeTransactionStatus,
   parseFeeEstimate,
   parseNodeErrorEnvelope,
-  parseNodeInfo,
+  parseRevisedNodeInfo,
   parseTransactionHashBytes,
+  parseTransactionSettlement,
   parseTransactionStatus,
 } from '../../src/lib/helm/schemas'
 
 const TIP_HASH = 'ab'.repeat(32)
 const BLOCK_HASH = 'cd'.repeat(32)
 const PUBLIC_KEY = '56'.repeat(32)
-const DIFFICULTY = '7a'.repeat(32)
 
-function objectBody(fields: Record<string, string>): string {
-  return `{${Object.entries(fields)
-    .map(([key, value]) => `"${key}":${value}`)
-    .join(',')}}`
+const HELM_03_GENESIS = '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f'
+const HELM_03_NETWORK = '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253'
+const MAX_U64 = '18446744073709551615'
+const MAX_U128 = '340282366920938463463374607431768211455'
+const LARGE_WORK = (1n << 300n).toString()
+
+const revisedInfo = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: HELM_03_GENESIS,
+  tip_height: 0,
+  network_name: '',
+  network_id: HELM_03_NETWORK,
+  genesis_hash: HELM_03_GENESIS,
+  initial_supply: '18446744073709551615',
+  cumulative_work: '0',
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: '18446744073709551615',
+  outside_pool: '0',
+  historical_available_supply: '0',
+  public_key: PUBLIC_KEY,
+  peers: [],
 }
 
-function infoFields(overrides: Record<string, string> = {}, omit: string[] = []): Record<string, string> {
-  const fields: Record<string, string> = {
-    status: '"ok"',
-    syncing: 'false',
-    tip_hash: `"${TIP_HASH}"`,
-    tip_height: '1',
-    available_supply: '2',
-    public_key: `"${PUBLIC_KEY}"`,
-    peers: '["127.0.0.1:3333"]',
-    cummulative_difficulty: `"${DIFFICULTY}"`,
-    ...overrides,
-  }
-  for (const key of omit) {
-    delete fields[key]
-  }
-  return fields
+const legacyInfo = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: TIP_HASH,
+  tip_height: 1,
+  available_supply: '2',
+  public_key: PUBLIC_KEY,
+  peers: ['127.0.0.1:3333'],
+  cummulative_difficulty: '7a'.repeat(32),
 }
 
-describe('NodeInfo schema', () => {
-  it('decodes every required field and preserves full u64 values as bigint', () => {
-    const info = parseNodeInfo(
-      objectBody(
-        infoFields({
-          tip_height: '9007199254740993',
-          available_supply: '18446744073709551615',
-        }),
-      ),
-    )
+const legacyQuarantineInfo = {
+  ...legacyInfo,
+  status: 'quarantined',
+}
 
-    expect(info).toEqual({
-      status: 'ok',
-      syncing: false,
-      tip_hash: TIP_HASH,
-      tip_height: 9007199254740993n,
-      available_supply: 18446744073709551615n,
-      public_key: PUBLIC_KEY,
-      peers: ['127.0.0.1:3333'],
-      cummulative_difficulty: DIFFICULTY,
-    })
-  })
-
-  it('accepts a direct decoded value including the quarantined status', () => {
-    const info = decodeNodeInfo({
-      status: 'quarantined',
-      syncing: true,
-      tip_hash: TIP_HASH,
-      tip_height: 3n,
-      available_supply: 4n,
-      public_key: PUBLIC_KEY,
-      peers: [],
-      cummulative_difficulty: DIFFICULTY,
-    })
-
-    expect(info.status).toBe('quarantined')
-    expect(info.syncing).toBe(true)
-    expect(info.tip_height).toBe(3n)
-    expect(info.available_supply).toBe(4n)
-    expect(info.peers).toEqual([])
-  })
-
-  it('rejects unknown status values and non-boolean sync flags', () => {
-    for (const fields of [
-      infoFields({ status: '"reindex_required"' }),
-      infoFields({ status: '"degraded"' }),
-      infoFields({ syncing: '1' }),
-    ]) {
-      expect(() => parseNodeInfo(objectBody(fields))).toThrow(
+describe('revised NodeInfo schema', () => {
+  it('rejects legacy /info shapes without decoding them', () => {
+    for (const info of [legacyInfo, legacyQuarantineInfo]) {
+      expect(() => decodeRevisedNodeInfo(info)).toThrow(
+        HelmIncompatibleResponseError,
+      )
+      expect(() => parseRevisedNodeInfo(JSON.stringify(info))).toThrow(
         HelmIncompatibleResponseError,
       )
     }
   })
 
-  it('rejects missing and extra fields', () => {
-    expect(() => parseNodeInfo(objectBody(infoFields({}, ['peers'])))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-    expect(() => parseNodeInfo(objectBody(infoFields({ extra: '1' })))).toThrow(
-      HelmIncompatibleResponseError,
-    )
+  it('decodes the published Helm 0.3 Genesis with no gossip namespace', () => {
+    const info = parseRevisedNodeInfo(JSON.stringify(revisedInfo))
+    expect(info).toEqual({
+      ...revisedInfo,
+      tip_height: 0n,
+      initial_supply: 18446744073709551615n,
+      cumulative_work: 0n,
+      locked_supply: 18446744073709551615n,
+      outside_pool: 0n,
+      historical_available_supply: 0n,
+    })
+    expect(HELM_03_BINDING).toEqual({
+      networkId: HELM_03_NETWORK,
+      genesisHash: HELM_03_GENESIS,
+    })
   })
 
-  it('rejects malformed hashes and public keys', () => {
-    const cases = [
-      infoFields({ tip_hash: `"${TIP_HASH.toUpperCase()}"` }),
-      infoFields({ tip_hash: `"0x${TIP_HASH}"` }),
-      infoFields({ tip_hash: `"${TIP_HASH.slice(2)}"` }),
-      infoFields({ public_key: `"${PUBLIC_KEY.slice(2)}"` }),
-      infoFields({ cummulative_difficulty: `"${DIFFICULTY.toUpperCase()}"` }),
-    ]
+  it('preserves exact u64 and u128 values and work above 256 bits', () => {
+    const body = JSON.stringify({
+      ...revisedInfo,
+      initial_supply: MAX_U64,
+      locked_supply: MAX_U64,
+      historical_available_supply: MAX_U128,
+      cumulative_work: LARGE_WORK,
+    }).replace('"tip_height":0', `"tip_height":${MAX_U64}`)
+    expect(parseRevisedNodeInfo(body)).toMatchObject({
+      tip_height: BigInt(MAX_U64),
+      initial_supply: BigInt(MAX_U64),
+      locked_supply: BigInt(MAX_U64),
+      historical_available_supply: BigInt(MAX_U128),
+      cumulative_work: BigInt(LARGE_WORK),
+    })
+  })
 
-    for (const fields of cases) {
-      expect(() => parseNodeInfo(objectBody(fields))).toThrow(HelmIncompatibleResponseError)
+  it('requires the revised shape, canonical IDs, and valid unsigned fields', () => {
+    for (const body of [
+      JSON.stringify(legacyInfo),
+      JSON.stringify({ ...revisedInfo, network_name: undefined, profile: 'helm-revised-pilot-v1' }),
+      JSON.stringify({ ...revisedInfo, network_name: null }),
+      JSON.stringify({ ...revisedInfo, available_supply: '2' }),
+      JSON.stringify({ ...revisedInfo, genesis_hash: undefined }),
+      JSON.stringify({ ...revisedInfo, genesis_hash: `0x${HELM_03_GENESIS}` }),
+      JSON.stringify({ ...revisedInfo, network_id: HELM_03_NETWORK.toUpperCase() }),
+      JSON.stringify({ ...revisedInfo, status: 'quarantined' }),
+      JSON.stringify({ ...revisedInfo, locked_supply: 10 }),
+      JSON.stringify({ ...revisedInfo, outside_pool: '18446744073709551616' }),
+      JSON.stringify({ ...revisedInfo, historical_available_supply: '340282366920938463463374607431768211456' }),
+      JSON.stringify({ ...revisedInfo, cumulative_work: '01' }),
+      JSON.stringify({ ...revisedInfo, cumulative_work: '1'.repeat(129) }),
+      JSON.stringify({ ...revisedInfo, tip_solved_difficulty: 65536 }),
+      JSON.stringify({ ...revisedInfo, tip_announced_difficulty: -1 }),
+      '{',
+    ]) {
+      expect(() => parseRevisedNodeInfo(body)).toThrow(HelmIncompatibleResponseError)
+    }
+  })
+})
+
+describe('transaction settlement schema', () => {
+  const pending = {
+    tx_hash: TIP_HASH,
+    canonical: false,
+    block_hash: null,
+    confirmations: 0,
+    credited_work: '0',
+    included_height: null,
+  }
+
+  it('decodes pending and orphaned settlement with zero work', () => {
+    for (const wire of [
+      pending,
+      { ...pending, block_hash: BLOCK_HASH, included_height: 1 },
+    ]) {
+      expect(parseTransactionSettlement(JSON.stringify(wire))).toEqual({
+        ...wire,
+        confirmations: 0n,
+        credited_work: 0n,
+      })
     }
   })
 
-  it('rejects invalid u64 values without precision loss', () => {
-    const cases = [
-      infoFields({ tip_height: '"1"' }),
-      infoFields({ tip_height: '-1' }),
-      infoFields({ tip_height: '1.5' }),
-      infoFields({ tip_height: '18446744073709551616' }),
-      infoFields({ available_supply: '9007199254740993.5' }),
-    ]
-
-    for (const fields of cases) {
-      expect(() => parseNodeInfo(objectBody(fields))).toThrow(HelmIncompatibleResponseError)
+  it('decodes canonical work including zero at Genesis and values above 256 bits', () => {
+    for (const [height, work] of [[0, '0'], [1, LARGE_WORK]] as const) {
+      const wire = {
+        ...pending,
+        canonical: true,
+        block_hash: BLOCK_HASH,
+        confirmations: 1,
+        credited_work: work,
+        included_height: height,
+      }
+      expect(parseTransactionSettlement(JSON.stringify(wire))).toEqual({
+        ...wire,
+        confirmations: 1n,
+        credited_work: BigInt(work),
+      })
     }
   })
 
-  it('requires peers to be an array of strings', () => {
-    expect(() => parseNodeInfo(objectBody(infoFields({ peers: '"[]"' })))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-    expect(() => parseNodeInfo(objectBody(infoFields({ peers: '[1]' })))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-  })
-
-  it('rejects invalid JSON as an incompatible response', () => {
-    expect(() => parseNodeInfo('{')).toThrow(HelmIncompatibleResponseError)
-    expect(() => parseNodeInfo('null')).toThrow(HelmIncompatibleResponseError)
+  it('rejects inconsistent lifecycle combinations and malformed values', () => {
+    for (const wire of [
+      { ...pending, confirmations: 1 },
+      { ...pending, credited_work: '1' },
+      { ...pending, credited_work: '00' },
+      { ...pending, credited_work: 0 },
+      { ...pending, included_height: 1 },
+      { ...pending, block_hash: BLOCK_HASH },
+      { ...pending, block_hash: BLOCK_HASH, included_height: 4294967296 },
+      { ...pending, canonical: true, confirmations: 1 },
+      { ...pending, canonical: true, block_hash: BLOCK_HASH, included_height: 1 },
+      { ...pending, canonical: 'false' },
+      { ...pending, tx_hash: TIP_HASH.toUpperCase() },
+      { ...pending, block_hash: undefined },
+      { ...pending, status: 'pending' },
+    ]) {
+      expect(() => parseTransactionSettlement(JSON.stringify(wire))).toThrow(
+        HelmIncompatibleResponseError,
+      )
+    }
   })
 })
 

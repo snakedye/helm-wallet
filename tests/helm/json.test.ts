@@ -97,6 +97,38 @@ describe('mempool entry codec', () => {
     ).toEqual({ transaction: transaction(1n), fee: MAX_U64 })
   })
 
+  it('decodes ordinary mempool transactions with nonzero output versions', () => {
+    for (const version of [2, 3, 4, 255]) {
+      const json = `[{"transaction":${transactionJson('1').replace(
+        '"version":1',
+        `"version":${version}`,
+      )},"fee":1}]`
+      expect(parseMempoolEntries(json)).toEqual([
+        {
+          transaction: {
+            ...transaction(1n),
+            outputs: [{ ...transaction(1n).outputs[0], version }],
+          },
+          fee: 1n,
+        },
+      ])
+    }
+  })
+
+  it('rejects V0 in mempool transactions and keeps broadcast stringify V1-only', () => {
+    const v0 = `[{"transaction":${transactionJson('1').replace(
+      '"version":1',
+      '"version":0',
+    )},"fee":1}]`
+    expect(() => parseMempoolEntries(v0)).toThrow(HelmJsonError)
+    expect(() =>
+      stringifyTransaction({
+        ...transaction(1n),
+        outputs: [{ ...transaction(1n).outputs[0], version: 4 } as never],
+      }),
+    ).toThrow(HelmJsonError)
+  })
+
   it('accepts an empty mempool', () => {
     expect(parseMempoolEntries('[]')).toEqual([])
   })
@@ -200,8 +232,8 @@ function pageJson(items: string, nextCursor: string | null = null): string {
 }
 
 describe('wallet output listing codec', () => {
-  it('decodes V1, V2, and V3 outputs with their spend state', () => {
-    for (const version of [1, 2, 3] as const) {
+  it('decodes every nonzero output version with its spend state', () => {
+    for (const version of [1, 2, 3, 4, 255] as const) {
       const entry = decodeWalletOutputEntry(
         parseJson(walletEntryJson(version, true, true)),
       )
@@ -228,8 +260,8 @@ describe('wallet output listing codec', () => {
     expect(page.items).toHaveLength(1)
   })
 
-  it('rejects versions outside V1–V3', () => {
-    for (const version of [0, 4, 255]) {
+  it('rejects V0 and invalid output versions', () => {
+    for (const version of [0, -1, 1.5, 256]) {
       expect(() => decodeWalletOutputEntry(parseJson(walletEntryJson(version)))).toThrow(
         HelmJsonError,
       )
@@ -269,14 +301,23 @@ describe('wallet output listing codec', () => {
     }
   })
 
-  it('decodes a page containing V2 and V3 outputs', () => {
+  it('decodes a page containing V2, V3, V4, and V255 outputs', () => {
     const page = parseUtxoPage(
       pageJson(
-        `${walletEntryJson(2, false, false)},${walletEntryJson(3, true, false)}`,
+        [
+          walletEntryJson(2, false, false),
+          walletEntryJson(3, true, false),
+          walletEntryJson(4, false, false),
+          walletEntryJson(255, true, false),
+        ].join(','),
       ),
     )
-    expect(page.items.map((entry) => entry.output.version)).toEqual([2, 3])
+    expect(page.items.map((entry) => entry.output.version)).toEqual([
+      2, 3, 4, 255,
+    ])
     expect(page.items.map((entry) => entry.spent_in_mempool)).toEqual([
+      false,
+      true,
       false,
       true,
     ])

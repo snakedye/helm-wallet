@@ -34,6 +34,9 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
     selectedProfileId: null,
     selectedProfile: null,
     selectProfile: vi.fn(async () => undefined),
+    probeProfile: vi.fn(async () => {
+      throw new Error('probeProfile is not configured in this fixture')
+    }),
     saveProfile: vi.fn(async () => ({
       id: 'custom-test',
       name: 'Test',
@@ -41,6 +44,9 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
       networkLabel: 'test',
       dedicated: false,
     })),
+    confirmProfileNetwork: vi.fn(async () => {
+      throw new Error('confirmProfileNetwork is not configured in this fixture')
+    }),
     deleteProfile: vi.fn(async () => undefined),
     profileVersion: 0,
     nodeConnection: 'idle',

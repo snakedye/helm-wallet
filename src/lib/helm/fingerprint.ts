@@ -8,6 +8,7 @@ import {
 } from './profile'
 import type {
   Amount,
+  BoundNodeProfile,
   Hex32,
   NodeProfile,
   Output,
@@ -15,7 +16,7 @@ import type {
   OutputId,
 } from './types'
 
-export const PLAN_FINGERPRINT_VERSION = 'helm-wallet-plan/v1'
+export const PLAN_FINGERPRINT_VERSION = 'helm-wallet-plan/v2'
 
 export interface FingerprintOutput {
   version: 1
@@ -33,7 +34,7 @@ export interface FingerprintPayload {
   version: typeof PLAN_FINGERPRINT_VERSION
   accountId: string
   senderAddress: Hex32
-  nodeProfile: NodeProfile
+  nodeProfile: BoundNodeProfile
   recipient: Hex32
   amount: string
   fee: string
@@ -132,6 +133,17 @@ function normalizeFingerprintInput(value: unknown, label: string): FingerprintIn
   }
 }
 
+function normalizeBoundProfile(value: unknown): BoundNodeProfile {
+  const profile = normalizeNodeProfile(value as NodeProfile)
+  const network = profile.network
+  if (network === undefined) {
+    throw fingerprintError(
+      'fingerprint node profile must include a confirmed network binding',
+    )
+  }
+  return { ...profile, network }
+}
+
 function normalizeFingerprintPayload(value: FingerprintPayload): FingerprintPayload {
   const raw: unknown = value
   if (!isRecord(raw)) {
@@ -151,7 +163,7 @@ function normalizeFingerprintPayload(value: FingerprintPayload): FingerprintPayl
     version: PLAN_FINGERPRINT_VERSION,
     accountId: raw.accountId,
     senderAddress: normalizeHex32(raw.senderAddress, 'sender address'),
-    nodeProfile: normalizeNodeProfile(raw.nodeProfile as unknown as NodeProfile),
+    nodeProfile: normalizeBoundProfile(raw.nodeProfile),
     recipient: normalizeHex32(raw.recipient, 'recipient'),
     amount: normalizeDecimal(raw.amount, 'payment amount', false),
     fee: normalizeDecimal(raw.fee, 'fee', true),
@@ -207,11 +219,12 @@ export function createFingerprintPayload(
       ? toHex(components.sighash)
       : components.sighash
 
+  const nodeProfile = normalizeBoundProfile(components.nodeProfile)
   const payload: FingerprintPayload = {
     version: PLAN_FINGERPRINT_VERSION,
     accountId: components.accountId,
     senderAddress: components.senderAddress,
-    nodeProfile: components.nodeProfile,
+    nodeProfile,
     recipient: components.recipient,
     amount: domainAmount(components.amount, 'payment amount'),
     fee: domainAmount(components.fee ?? 0n, 'fee'),

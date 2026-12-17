@@ -142,9 +142,15 @@ describe('header refresh control', () => {
     )
   })
 
-  it.each(['unreachable', 'incompatible', 'quarantined'] as const)(
-    'swaps the sync glyph for a broken link when the node reports %s',
-    async (connection) => {
+  it.each([
+    ['unreachable', /can.t reach/i],
+    ['incompatible', /incompatible/i],
+    ['syncing', /syncing/i],
+    ['unbound', /not confirmed/i],
+    ['mismatch', /different network/i],
+  ] as const)(
+    'swaps the sync glyph for a broken link and names %s',
+    async (connection, titlePattern) => {
       renderHeader(
         'home',
         true,
@@ -159,8 +165,10 @@ describe('header refresh control', () => {
         'data-icon',
         'link-off',
       )
+      expect(control).toHaveAttribute('title', expect.stringMatching(titlePattern))
       expect(control).not.toHaveAttribute('title', 'Refresh balance')
       expect(control).toBeEnabled()
+      expect(screen.getAllByRole('button')).toHaveLength(1)
     },
   )
 

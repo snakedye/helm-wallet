@@ -108,6 +108,11 @@ export function PaymentReview({
             </div>
           </details>
         </Row>
+        <Row label="Network">
+          <span className="text-[15px] font-medium break-words">
+            {review.networkLabel}
+          </span>
+        </Row>
         <Row label="Fee">
           <Amount micro={review.fee} size="small" />
         </Row>

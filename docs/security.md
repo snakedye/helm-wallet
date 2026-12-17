@@ -30,47 +30,69 @@ Stored locally in IndexedDB:
 
 - the encrypted vault;
 - public account names, public keys, and addresses;
-- locally submitted activity;
-- cached node balances/UTXOs;
-- node profiles and UI preferences.
+- locally submitted activity, scoped to its network when known;
+- cached node balances/UTXOs, scoped to a node profile and network;
+- node profiles with expected network bindings, and UI preferences.
 
-Public metadata, activity, cache, and preferences are intentionally plaintext. They contain no private keys, passwords, or vault ciphertext outside the vault store. Browser storage is origin-scoped; clearing site data removes the wallet.
+Public metadata, activity, cache, and preferences are intentionally plaintext. They contain no private keys, passwords, or vault ciphertext outside the vault store. Browser storage is origin-scoped; clearing site data removes the wallet. The atomic IndexedDB v5 upgrade preserves the vault, accounts, contacts, and existing local history; legacy unscoped records remain readable as `Legacy network` history and never contribute to live balances, spendable totals, pending receipt matching, polling, or settlement details.
 
 ## Node trust
 
-The pinned Helm API exposes no chain identifier. `/info` reports reachability,
-sync, and reindex state, but proves nothing about chain identity. Therefore:
+Revised `/info` reports the gossip namespace, network ID, Genesis hash,
+sync state, supply fields, and exact cumulative work. The wallet compares the
+reported network ID and Genesis hash with the selected profile binding to catch
+accidental network switches. That report is still a node assertion: Helm exposes
+no cryptographic network identity proof, and a dishonest node can present the
+expected identity. Therefore:
 
-- network labels are user-assigned, not verified;
-- `/info` proves reachability, sync, and reindex state, not chain identity;
-- a malicious node can lie about balances, UTXOs, confirmations, health, fees, and mempool contents;
-- a node operator can observe queried addresses and submitted transactions.
+- display labels are configured for presentation, and profile bindings compare the network
+  identity the operator chose to trust;
+- `/info` proves only what the responding node reports; it does not prove chain
+  identity, synchronization, or honest data;
+- the browser identity check and the subsequent node operation are separate
+  requests;
+- a malicious node can lie about its reported identity, balances, UTXOs,
+  confirmations, settlement credited work, health, fees, and mempool contents;
+- a node operator can observe queried addresses, transaction hashes, and
+  submitted transactions.
 
 Balance and Spendable Balance are separate. The wallet treats the node listing as
 current UTXOs, never as complete history, and never selects outputs marked
-spent-in-mempool or V2/V3 outputs. The UI states these limits rather than
-implying that browser signing makes node data trustworthy.
+spent-in-mempool or any non-V1 output version. The UI states these limits rather
+than implying that browser signing makes node data trustworthy.
 
-## Balance and quarantine
+## Balance and output versions
 
-- Spendable = V1 outputs not spent in the mempool. It is the only amount used for
-  selection, Max, and validation.
+- Spendable = confirmed V1 outputs not spent in the mempool and matching the V1
+  commitment and data. It is the only amount used for selection, Max, and
+  validation.
 - Balance = Spendable + mempool-spent + unsupported outputs.
-- A migrated pre-v4 cache keeps its old Balance but marks components unknown;
-  Spendable is withheld until a refresh.
-- `/info` reports `status: "quarantined"` with HTTP 503. A quarantined node is
-  a distinct state: cached balance stays stale, sends are blocked, and the
-  wallet never deletes or reindexes node data automatically.
+- Output Version 0 is excluded from wallet reads and spending. Every non-V1
+  version is unsupported: listings and mempool decoding accept structurally valid
+  nonzero versions so other rows stay readable, but non-V1 outputs are never
+  selected for spending or treated as owned incoming outputs.
+- Mempool relevance requires a matching V1 recipient or a known owned V1 outpoint
+  in the same network scope. A public key in an arbitrary script input is not
+  ownership evidence.
+- Cache rows and legacy records without matching network scope are withheld from
+  live reads until a fresh refresh succeeds.
+
+The revised node has no quarantine or manual reindex state. If revised storage
+does not match the compiled-in network, the node fails startup with
+`storage_profile_mismatch`. An unclean index may undergo redb recovery before
+the node can check its identity. The wallet shows the node as unreachable.
+Start Helm 0.3 with fresh storage.
 
 ## Submission safety
 
 - The signed payload is held in memory only and is never persisted.
 - A `submitting` record is committed under a fingerprint-scoped cross-tab Web Lock before the single broadcast.
 - A matching 201, or a matching `409 duplicate_transaction` while pending, is accepted.
-- `409 conflict`, `422 invalid_transaction`, `400 invalid_request`/`invalid_path`, and `503 node_requires_reindex` are definitive rejections with a persisted reason.
+- `409 conflict`, `422 invalid_transaction`, and `400 invalid_request`/`invalid_path` are definitive rejections with a persisted reason.
+- A profile or binding change detected before dispatch produces a local `rejected` outcome with zero broadcasts. Once dispatch begins, the outcome reconciles against the original record.
 - Timeouts, transport failures, rate limits, `503 node_busy`/other 5xx, malformed success bodies, and mismatched hashes become `submission_unknown`.
 - No ambiguous payload is retried automatically. A rejected payment may be prepared again explicitly.
-- Startup converts abandoned `submitting` records to `submission_unknown` under the same lock discipline.
+- Startup converts abandoned `submitting` records to `submission_unknown` under the same lock discipline and never polls or rebroadcasts them.
 
 ## Locking and cross-tab state
 
@@ -82,7 +104,7 @@ implying that browser signing makes node data trustworthy.
 
 ## Gateway exposure
 
-The gateway accepts only the six Helm routes used by the wallet. It validates Host and origin, rejects cross-site fetch metadata, strips upstream headers, disables redirects, bounds request/response sizes, and returns sanitized errors.
+The gateway accepts only the fixed Helm routes used by the wallet, including on-demand transaction settlement requests. It validates Host and origin, rejects cross-site fetch metadata, strips upstream headers, disables redirects, bounds request/response sizes, and returns sanitized errors.
 
 The gateway can reach private and loopback targets because local and Docker nodes require it. This makes deployment placement important:
 
@@ -95,10 +117,10 @@ The gateway can reach private and loopback targets because local and Docker node
 
 The application includes no analytics, telemetry, advertising, price feeds, third-party fonts, or CDN assets. Content Security Policy permits only same-origin scripts, styles, images, and connections.
 
-The gateway and wallet do not send data to any host other than the selected Helm node through the same-origin gateway.
+The gateway and wallet do not send data to any host other than the selected Helm node through the same-origin gateway. Transaction settlement is requested only when the user opens details for a revised transaction and uses its originating bound profile; it is not polled in the background.
 
 ## Environment and credentials
 
-`.env` is untracked and ignored while remaining available locally. Secret scanning runs in CI.
+`.env` is untracked and ignored while remaining available locally. Existing `.env` values override Compose defaults, so review old files before switching to revised storage. Secret scanning runs in CI. The revised node key and ledger live in the new `helm-v03-data` volume.
 
 A credential was previously present in tracked Git history. It must be rotated/revoked by the operator before a production release. No Git history rewrite is performed as part of normal implementation or release. See [Release](release.md).

@@ -6,7 +6,6 @@ import {
   HelmNodeUnavailableError,
   HelmRateLimitedError,
   isHelmNodeRejectedError,
-  isNodeRequiresReindex,
   isNodeUnavailable,
   isRateLimited,
 } from '../../src/lib/helm/errors'
@@ -65,7 +64,6 @@ describe('node error classes', () => {
       [400, 'invalid_request'],
       [409, 'conflict'],
       [422, 'invalid_transaction'],
-      [503, 'node_requires_reindex'],
     ] as const) {
       const error = new HelmNodeRejectedError(status, 'rejected', { apiCode })
       expect(isHelmNodeRejectedError(error)).toBe(true)
@@ -74,23 +72,7 @@ describe('node error classes', () => {
     }
   })
 
-  it('detects a reindex requirement on reads and broadcasts without message text', () => {
-    expect(
-      isNodeRequiresReindex(
-        new HelmHttpError(503, 'anything', { apiCode: 'node_requires_reindex' }),
-      ),
-    ).toBe(true)
-    expect(
-      isNodeRequiresReindex(
-        new HelmNodeRejectedError(503, 'anything', {
-          apiCode: 'node_requires_reindex',
-        }),
-      ),
-    ).toBe(true)
-    expect(
-      isNodeRequiresReindex(new HelmHttpError(503, 'node_requires_reindex')),
-    ).toBe(false)
-    expect(isNodeRequiresReindex(new Error('node_requires_reindex'))).toBe(false)
+  it('detects rate limits without message text', () => {
     expect(isRateLimited(new HelmRateLimitedError('slow', 5))).toBe(true)
     expect(isRateLimited(new HelmHttpError(429, 'slow'))).toBe(false)
   })

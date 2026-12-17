@@ -1,4 +1,4 @@
-import type { Hex32, OutputEntry } from '../helm/types'
+import type { Hex32, OutputEntry, OutputId } from '../helm/types'
 import {
   ZERO_ADDRESS_DATA,
   parsePaymentAddress,
@@ -7,6 +7,7 @@ import { decodeEnvelope, envelopeIdentity } from '../vault/crypto'
 import type { VaultEnvelope } from '../vault/types'
 import {
   ACCOUNTS_STORE,
+  ACTIVITY_NETWORK_INDEX,
   ACTIVITY_STORE,
   BALANCE_EPOCH_STORE,
   CACHE_STORE,
@@ -31,10 +32,11 @@ export {
 export type { Migration } from './migrations'
 
 export const WALLET_DB_NAME = 'helm-wallet'
-export const WALLET_DB_VERSION = 4
+export const WALLET_DB_VERSION = 5
 export const CURRENT_VAULT_KEY = 'current'
 export const BACKUP_REMINDER_KEY = 'helm.backupReminder.v1'
 export const INCOMING_ACTIVITY_KEY = 'helm.incomingActivity.v1'
+export const REVISED_INCOMING_ACTIVITY_KEY = 'helm.incomingActivity.v2'
 
 export type ActivityStatus =
   | 'submitting'
@@ -70,6 +72,8 @@ export interface ActivityRecord {
   transactionHash: Hex32
   accountId: string
   nodeProfileId: string
+  /** Absent on payments recorded before the wallet tracked network identity. */
+  networkId?: Hex32
   recipient: Hex32
   /** Output data when the recipient was a data-tagged address. */
   recipientData?: Hex32
@@ -88,6 +92,8 @@ export interface ActivityRecord {
 export interface CachedBalance {
   accountId: string
   nodeProfileId: string
+  /** Absent on balances fetched before the wallet tracked network identity. */
+  networkId?: Hex32
   /** Balance: every owned output, whether currently spendable or not. */
   amount: string
   spendableAmount: string
@@ -97,6 +103,8 @@ export interface CachedBalance {
   componentsKnown: boolean
   /** Spendable V1 outputs only. */
   utxos: OutputEntry[]
+  /** V1 outputs observed for this account, including those spent in the mempool. */
+  ownedV1Outpoints?: OutputId[]
   fetchedAt: string
   stale: boolean
   epoch: number
@@ -445,6 +453,7 @@ export interface ActivityRepository {
   list(): Promise<ActivityRecord[]>
   /** Scoped read through the accountId index. */
   listByAccount(accountId: string): Promise<ActivityRecord[]>
+  listByNetwork(nodeProfileId: string, networkId: Hex32): Promise<ActivityRecord[]>
   listByFingerprint(planFingerprint: Hex32): Promise<ActivityRecord[]>
   get(id: string): Promise<ActivityRecord | undefined>
   create(record: ActivityRecord): Promise<void>
@@ -468,7 +477,12 @@ export interface ActivityRepository {
 
 export interface CacheRepository {
   list(): Promise<CachedBalance[]>
-  get(accountId: string, nodeProfileId: string): Promise<CachedBalance | undefined>
+  listByNetwork(nodeProfileId: string, networkId: Hex32): Promise<CachedBalance[]>
+  get(
+    accountId: string,
+    nodeProfileId: string,
+    networkId?: Hex32,
+  ): Promise<CachedBalance | undefined>
   put(balance: CachedBalance): Promise<void>
   markStaleForNode(nodeProfileId: string): Promise<void>
   clear(): Promise<void>
@@ -495,6 +509,8 @@ export interface BalanceReconciliationRepository {
 export interface SettingsRepository {
   get(key: string): Promise<unknown>
   put(key: string, value: unknown): Promise<void>
+  /** Read and replace a setting in one transaction using a synchronous callback. */
+  update<T>(key: string, change: (current: unknown) => T): Promise<T>
   clear(): Promise<void>
 }
 
@@ -661,6 +677,17 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
       return result as ActivityRecord[]
     },
 
+    async listByNetwork(nodeProfileId, networkId) {
+      const transaction = db.transaction(ACTIVITY_STORE, 'readonly')
+      const request = transaction
+        .objectStore(ACTIVITY_STORE)
+        .index(ACTIVITY_NETWORK_INDEX)
+        .getAll([nodeProfileId, networkId])
+      const records = (await requestResult(request)) as ActivityRecord[]
+      await transactionComplete(transaction)
+      return records
+    },
+
     async listByFingerprint(planFingerprint) {
       const transaction = db.transaction(ACTIVITY_STORE, 'readonly')
       const request = transaction
@@ -788,12 +815,23 @@ function createCacheRepository(db: IDBDatabase): CacheRepository {
       return getAll<CachedBalance>(db, CACHE_STORE)
     },
 
-    async get(accountId, nodeProfileId) {
+    async listByNetwork(nodeProfileId, networkId) {
+      const transaction = db.transaction(CACHE_STORE, 'readonly')
+      const request = transaction.objectStore(CACHE_STORE).index('nodeProfileId').getAll(nodeProfileId)
+      const balances = (await requestResult(request)) as CachedBalance[]
+      await transactionComplete(transaction)
+      return balances.filter((balance) => balance.networkId === networkId)
+    },
+
+    async get(accountId, nodeProfileId, networkId) {
       const transaction = db.transaction(CACHE_STORE, 'readonly')
       const request = transaction.objectStore(CACHE_STORE).get([accountId, nodeProfileId])
-      const result = await requestResult(request)
+      const balance = (await requestResult(request)) as CachedBalance | undefined
       await transactionComplete(transaction)
-      return result as CachedBalance | undefined
+      if (networkId !== undefined && balance?.networkId !== networkId) {
+        return undefined
+      }
+      return balance
     },
 
     async put(balance) {
@@ -839,6 +877,28 @@ function createSettingsRepository(db: IDBDatabase): SettingsRepository {
       const transaction = db.transaction(SETTINGS_STORE, 'readwrite')
       transaction.objectStore(SETTINGS_STORE).put({ key, value })
       await transactionComplete(transaction)
+    },
+
+    update<T>(key: string, change: (current: unknown) => T): Promise<T> {
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(SETTINGS_STORE, 'readwrite')
+        const store = transaction.objectStore(SETTINGS_STORE)
+        const request = store.get(key)
+        let next: T
+
+        transaction.oncomplete = () => resolve(next)
+        transaction.onabort = () => reject(transaction.error)
+        request.onsuccess = () => {
+          try {
+            const current = request.result as { key: string; value: unknown } | undefined
+            next = change(current?.value)
+            store.put({ key, value: next })
+          } catch (error) {
+            abortQuietly(transaction)
+            reject(error)
+          }
+        }
+      })
     },
 
     async clear() {
@@ -1157,5 +1217,6 @@ export async function clearVaultData(db: IDBDatabase): Promise<void> {
   transaction.objectStore(RECIPIENTS_STORE).clear()
   transaction.objectStore(SETTINGS_STORE).delete(BACKUP_REMINDER_KEY)
   transaction.objectStore(SETTINGS_STORE).delete(INCOMING_ACTIVITY_KEY)
+  transaction.objectStore(SETTINGS_STORE).delete(REVISED_INCOMING_ACTIVITY_KEY)
   await transactionComplete(transaction)
 }

@@ -1,8 +1,14 @@
-import { accountAddresses, type AccountRecord } from '../storage/db'
+import {
+  isHelmAbortError,
+  isHelmTransportError,
+} from '../helm/errors'
 import { MAX_U64 } from '../helm/hex'
 import { planPayment, type SenderAddress } from '../helm/payment'
+import type { RevisedNodeInfo } from '../helm/schemas'
+import { accountAddresses, type AccountRecord } from '../storage/db'
 import type {
   Amount,
+  BoundNodeProfile,
   FeeEstimate,
   Hex32,
   NodeProfile,
@@ -10,7 +16,11 @@ import type {
   TransactionPlan,
   UtxoPage,
 } from '../helm/types'
-import { readAccountBalance, WalletWorkflowError } from './wallet'
+import {
+  readAccountBalance,
+  readBoundNodeInfo,
+  WalletWorkflowError,
+} from './wallet'
 import type { UtxoSweepCache } from './sweep-cache'
 
 /** Local V1 size estimate: witnesses are fixed-size for the supported flow. */
@@ -31,6 +41,7 @@ export interface AppliedFee {
 }
 
 export interface FeeClient {
+  getInfo(options?: { signal?: AbortSignal }): Promise<RevisedNodeInfo>
   getAddressUtxos(
     address: string,
     query?: { limit?: number; cursor?: string },
@@ -63,7 +74,10 @@ function ceilRate(rate: number, vsize: bigint): bigint {
     return 0n
   }
   const scaled = Math.ceil(rate * Number(vsize))
-  if (!Number.isFinite(scaled) || scaled <= 0) {
+  if (!Number.isFinite(scaled)) {
+    return MAX_U64
+  }
+  if (scaled <= 0) {
     return 0n
   }
   const fee = BigInt(scaled)
@@ -92,21 +106,49 @@ export function suggestedFeeFor(
 
 function planAtFee(
   options: ApplySuggestedFeeOptions,
+  nodeProfile: BoundNodeProfile,
   utxos: OutputEntry[],
   senderAddresses: SenderAddress[],
   fee: Amount,
 ): TransactionPlan {
-  return planPayment({
-    accountId: options.account.id,
-    nodeProfile: options.nodeProfile,
-    senderAddress: options.account.address,
-    senderAddresses,
-    recipient: options.recipient,
-    recipientData: options.recipientData,
-    amount: options.amount,
-    fee,
-    utxos,
-  })
+  try {
+    return planPayment({
+      accountId: options.account.id,
+      nodeProfile,
+      senderAddress: options.account.address,
+      senderAddresses,
+      recipient: options.recipient,
+      recipientData: options.recipientData,
+      amount: options.amount,
+      fee,
+      utxos,
+    })
+  } catch (error) {
+    throw new WalletWorkflowError(
+      error instanceof Error ? error.message : 'The payment could not be planned.',
+      'INVALID_PAYMENT',
+      { cause: error },
+    )
+  }
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw new WalletWorkflowError(
+      'The Helm node request was aborted.',
+      'NODE_UNREACHABLE',
+    )
+  }
+}
+
+function readEstimate(
+  client: FeeClient,
+  vsize: bigint,
+  signal: AbortSignal | undefined,
+): Promise<FeeEstimate> {
+  return signal === undefined
+    ? client.getFeeEstimate(vsize)
+    : client.getFeeEstimate(vsize, { signal })
 }
 
 /**
@@ -116,15 +158,49 @@ function planAtFee(
 export async function applySuggestedFee(
   options: ApplySuggestedFeeOptions,
 ): Promise<AppliedFee> {
-  const breakdown = await readAccountBalance(
+  const { profile: nodeProfile } = await readBoundNodeInfo(
     options.client,
-    accountAddresses(options.account),
-    options.signal,
-    options.sweepCache === undefined ? {} : { sweepCache: options.sweepCache },
+    options.nodeProfile,
+    options.signal === undefined ? {} : { signal: options.signal },
   )
-  const senderAddresses: SenderAddress[] = accountAddresses(options.account).map(
-    (address) => ({ address: address.address, data: address.data }),
-  )
+  throwIfAborted(options.signal)
+  const addresses = accountAddresses(options.account)
+  let breakdown
+  try {
+    breakdown = await readAccountBalance(
+      options.client,
+      addresses,
+      options.signal,
+      {
+        ...(options.sweepCache === undefined
+          ? {}
+          : { sweepCache: options.sweepCache }),
+        scope: {
+          profileId: nodeProfile.id,
+          baseUrl: nodeProfile.baseUrl,
+          network: nodeProfile.network,
+        },
+      },
+    )
+  } catch (error) {
+    if (error instanceof WalletWorkflowError) {
+      throw error
+    }
+    const unreachable =
+      isHelmTransportError(error) || isHelmAbortError(error)
+    throw new WalletWorkflowError(
+      unreachable
+        ? 'The Helm node could not be reached; cached state is stale.'
+        : 'The Helm node response is incompatible; cached state is stale.',
+      unreachable ? 'NODE_UNREACHABLE' : 'NODE_INCOMPATIBLE',
+      { cause: error },
+    )
+  }
+  throwIfAborted(options.signal)
+  const senderAddresses: SenderAddress[] = addresses.map((address) => ({
+    address: address.address,
+    data: address.data,
+  }))
   if (breakdown.spendableUtxos.length === 0) {
     throw new WalletWorkflowError(
       'There are no spendable outputs to pay this fee from.',
@@ -132,17 +208,19 @@ export async function applySuggestedFee(
     )
   }
 
-  let plan = planAtFee(options, breakdown.spendableUtxos, senderAddresses, 0n)
+  let plan = planAtFee(options, nodeProfile, breakdown.spendableUtxos, senderAddresses, 0n)
   let vsize = estimateVsize(plan.selectedUtxos.length, plan.outputs.length)
-  let estimate = await options.client.getFeeEstimate(vsize)
+  let estimate = await readEstimate(options.client, vsize, options.signal)
+  throwIfAborted(options.signal)
   let { fee, source } = suggestedFeeFor(estimate, vsize)
   const firstInputCount = plan.selectedUtxos.length
 
-  const next = planAtFee(options, breakdown.spendableUtxos, senderAddresses, fee)
+  const next = planAtFee(options, nodeProfile, breakdown.spendableUtxos, senderAddresses, fee)
   if (next.selectedUtxos.length !== firstInputCount) {
     plan = next
     vsize = estimateVsize(plan.selectedUtxos.length, plan.outputs.length)
-    estimate = await options.client.getFeeEstimate(vsize)
+    estimate = await readEstimate(options.client, vsize, options.signal)
+    throwIfAborted(options.signal)
     ;({ fee, source } = suggestedFeeFor(estimate, vsize))
   } else {
     plan = next

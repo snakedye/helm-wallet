@@ -28,8 +28,8 @@ describe('readSnapshotShared', () => {
     const listByAccount = vi.spyOn(repos.activity, 'listByAccount')
 
     const [first, second] = await Promise.all([
-      readSnapshotShared(repos, 'account-1', 'dedicated', '0|0|0'),
-      readSnapshotShared(repos, 'account-1', 'dedicated', '0|0|0'),
+      readSnapshotShared(repos, 'account-1', 'dedicated', '0|0|0', null),
+      readSnapshotShared(repos, 'account-1', 'dedicated', '0|0|0', null),
     ])
 
     expect(first).toEqual(second)
@@ -43,8 +43,8 @@ describe('readSnapshotShared', () => {
     const { repos, close } = await open()
     const listByAccount = vi.spyOn(repos.activity, 'listByAccount')
 
-    await readSnapshotShared(repos, 'account-1', 'dedicated', '0|0|0')
-    await readSnapshotShared(repos, 'account-1', 'dedicated', '0|1|0')
+    await readSnapshotShared(repos, 'account-1', 'dedicated', '0|0|0', null)
+    await readSnapshotShared(repos, 'account-1', 'dedicated', '0|1|0', null)
 
     expect(listByAccount).toHaveBeenCalledTimes(2)
     listByAccount.mockRestore()
@@ -58,8 +58,8 @@ describe('readSnapshotShared', () => {
     const listA = vi.spyOn(a.repos.activity, 'listByAccount')
     const listB = vi.spyOn(b.repos.activity, 'listByAccount')
 
-    await readSnapshotShared(a.repos, 'account-1', 'dedicated', '0|0|0')
-    await readSnapshotShared(b.repos, 'account-1', 'dedicated', '0|0|0')
+    await readSnapshotShared(a.repos, 'account-1', 'dedicated', '0|0|0', null)
+    await readSnapshotShared(b.repos, 'account-1', 'dedicated', '0|0|0', null)
 
     // A shared module-level cache keyed only by ids would collapse these.
     expect(listA).toHaveBeenCalledTimes(1)
@@ -76,7 +76,7 @@ describe('readSnapshotShared', () => {
     const listAll = vi.spyOn(repos.activity, 'list')
     const listByAccount = vi.spyOn(repos.activity, 'listByAccount')
 
-    await readSnapshotShared(repos, 'account-1', 'dedicated', '9|9|9')
+    await readSnapshotShared(repos, 'account-1', 'dedicated', '9|9|9', null)
 
     expect(listAll).not.toHaveBeenCalled()
     expect(listByAccount).toHaveBeenCalledWith('account-1')

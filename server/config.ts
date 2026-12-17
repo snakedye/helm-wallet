@@ -227,18 +227,11 @@ export function loadRuntimeConfig(
     return { dedicatedNode: null }
   }
 
-  const networkLabel = env.HELM_DEDICATED_NETWORK_LABEL?.trim() ?? ''
-  if (networkLabel.length === 0) {
-    throw new ConfigurationError(
-      'A dedicated node network label is required when HELM_DEDICATED_NODE_URL is set.',
-    )
-  }
-
   return {
     dedicatedNode: {
       name: 'Dedicated Node',
       baseUrl: normalizeNodeBaseUrl(nodeUrl),
-      networkLabel,
+      networkLabel: env.HELM_GOSSIP_NAMESPACE?.trim() || 'Helm 0.3',
     },
   }
 }

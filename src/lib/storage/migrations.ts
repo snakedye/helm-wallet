@@ -5,6 +5,7 @@ export const CACHE_STORE = 'cache'
 export const SETTINGS_STORE = 'settings'
 export const BALANCE_EPOCH_STORE = 'balanceEpochs'
 export const RECIPIENTS_STORE = 'recipients'
+export const ACTIVITY_NETWORK_INDEX = 'nodeProfileNetwork'
 
 export const WALLET_STORE_NAMES = [
   VAULT_STORE,
@@ -106,6 +107,13 @@ function addWalletApiReadComponents(
   }
 }
 
+function indexActivityByNetwork(_db: IDBDatabase, transaction: IDBTransaction): void {
+  // Rows with no network identity remain available as unscoped local history.
+  transaction
+    .objectStore(ACTIVITY_STORE)
+    .createIndex(ACTIVITY_NETWORK_INDEX, ['nodeProfileId', 'networkId'])
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -122,6 +130,10 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 4,
     migrate: addWalletApiReadComponents,
+  },
+  {
+    version: 5,
+    migrate: indexActivityByNetwork,
   },
 ]
 

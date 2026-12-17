@@ -1,11 +1,11 @@
 {
-  "version": "helm-wallet-plan/v1",
-  "description": "Independent Python/SHA-256 vectors for payment-plan fingerprints.",
+  "version": "helm-wallet-plan/v2",
+  "description": "Independent Python/SHA-256 vectors for network-bound v2 payment-plan fingerprints.",
   "vectors": [
     {
       "name": "baseline",
       "description": "Two selected UTXOs with nonzero sender change.",
-      "expectFingerprint": "94c2684332acffd8119b076aefc9c2c49dbf9892c26c527296dced961778df9d",
+      "expectFingerprint": "40fbad6e8ade0adffc6603e06e0ea29aafa32578e0db1c3c3fdc31e52427bba9",
       "input": {
         "accountId": "acct-001",
         "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
@@ -16,7 +16,11 @@
           "name": "Café Node",
           "baseUrl": "https://node.example.test/",
           "networkLabel": "Testnet",
-          "dedicated": true
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
         },
         "utxos": [
           {
@@ -49,7 +53,7 @@
     {
       "name": "node-url",
       "description": "A different normalized node base URL changes the digest.",
-      "expectFingerprint": "3dd28dd3dd84830d1ef655f898f4f4b8ffa0c13ec29ac9b443d65a524616add2",
+      "expectFingerprint": "67d89290bf4912bc559e154d3d4baffb21854b196955a5b800ad9b92049b33ed",
       "input": {
         "accountId": "acct-001",
         "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
@@ -60,7 +64,11 @@
           "name": "Café Node",
           "baseUrl": "https://other.example.test/",
           "networkLabel": "Testnet",
-          "dedicated": true
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
         },
         "utxos": [
           {
@@ -93,7 +101,7 @@
     {
       "name": "network-label",
       "description": "A different node network label changes the digest.",
-      "expectFingerprint": "f4280f5dff8eb457f7e7bda06fa6bc6544e8b393d46c1c36f9664981ee5e74c2",
+      "expectFingerprint": "a004dd3b22181dd411ec45a4569cc6801b6073abcbe62700e4ce829c30cea597",
       "input": {
         "accountId": "acct-001",
         "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
@@ -104,7 +112,11 @@
           "name": "Café Node",
           "baseUrl": "https://node.example.test/",
           "networkLabel": "Mainnet",
-          "dedicated": true
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
         },
         "utxos": [
           {
@@ -137,7 +149,7 @@
     {
       "name": "utxo-order",
       "description": "Reordering the same UTXO set changes the digest.",
-      "expectFingerprint": "43090f771d976bd1d80efde1336180a07e435f8f5e4408fa03beb410661b9b51",
+      "expectFingerprint": "4992b3d3dfbfca0cb8055ba0ee34051811d3bca6eb306a042407098064870590",
       "input": {
         "accountId": "acct-001",
         "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
@@ -148,7 +160,11 @@
           "name": "Café Node",
           "baseUrl": "https://node.example.test/",
           "networkLabel": "Testnet",
-          "dedicated": true
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
         },
         "utxos": [
           {
@@ -181,7 +197,7 @@
     {
       "name": "recipient",
       "description": "A different recipient changes the digest.",
-      "expectFingerprint": "dda7077479b5225f0a6fe0aa0a5207af8c4aa32d569a2d2ac9c1320bcc49318e",
+      "expectFingerprint": "d25d34fee4a46b95b3c95e7a93453c27b879c744abf5db7e713d4a0a6d94dc46",
       "input": {
         "accountId": "acct-001",
         "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
@@ -192,7 +208,11 @@
           "name": "Café Node",
           "baseUrl": "https://node.example.test/",
           "networkLabel": "Testnet",
-          "dedicated": true
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
         },
         "utxos": [
           {
@@ -225,7 +245,7 @@
     {
       "name": "amount",
       "description": "A different payment amount changes the digest.",
-      "expectFingerprint": "31525e69f029ea3520d2bba80b8c6112aa2bfad36bdd0e1be5d7a779c6fa919d",
+      "expectFingerprint": "03c8cec26aac664f756eafb8aeb0eb9f9f08cff86607aaa4013f75c2fc2bc222",
       "input": {
         "accountId": "acct-001",
         "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
@@ -236,7 +256,107 @@
           "name": "Café Node",
           "baseUrl": "https://node.example.test/",
           "networkLabel": "Testnet",
-          "dedicated": true
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
+        },
+        "utxos": [
+          {
+            "id": {
+              "tx_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "index": 0
+            },
+            "output": {
+              "version": 1,
+              "amount": "60000",
+              "data": "0000000000000000000000000000000000000000000000000000000000000000",
+              "commitment": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862"
+            }
+          },
+          {
+            "id": {
+              "tx_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+              "index": 1
+            },
+            "output": {
+              "version": 1,
+              "amount": "70000",
+              "data": "0000000000000000000000000000000000000000000000000000000000000000",
+              "commitment": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "network-id",
+      "description": "A different network ID with the same Genesis changes the digest.",
+      "expectFingerprint": "b1530b5303b396032ac9ec95a7276a4fe3a91391dedd26d21c7ccb084afb21d4",
+      "input": {
+        "accountId": "acct-001",
+        "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
+        "recipient": "3d1a7e2116dd25f2c44fb4bb4845cb016ed53a9c6a90962c59f663dedaa123eb",
+        "amount": "100000",
+        "nodeProfile": {
+          "id": "node-local",
+          "name": "Café Node",
+          "baseUrl": "https://node.example.test/",
+          "networkLabel": "Testnet",
+          "dedicated": true,
+          "network": {
+            "networkId": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
+        },
+        "utxos": [
+          {
+            "id": {
+              "tx_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+              "index": 0
+            },
+            "output": {
+              "version": 1,
+              "amount": "60000",
+              "data": "0000000000000000000000000000000000000000000000000000000000000000",
+              "commitment": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862"
+            }
+          },
+          {
+            "id": {
+              "tx_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+              "index": 1
+            },
+            "output": {
+              "version": 1,
+              "amount": "70000",
+              "data": "0000000000000000000000000000000000000000000000000000000000000000",
+              "commitment": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "genesis",
+      "description": "A different Genesis hash with the same network ID changes the digest.",
+      "expectFingerprint": "2eb06c44970c6d4a5bfec898b2e3d1275d2a84d513bf58335d4e3ac0443ccaef",
+      "input": {
+        "accountId": "acct-001",
+        "senderAddress": "4c90483fcf4168c6b9716a3d4e50745883efaaeb52eef9e33105eac0353f9862",
+        "recipient": "3d1a7e2116dd25f2c44fb4bb4845cb016ed53a9c6a90962c59f663dedaa123eb",
+        "amount": "100000",
+        "nodeProfile": {
+          "id": "node-local",
+          "name": "Café Node",
+          "baseUrl": "https://node.example.test/",
+          "networkLabel": "Testnet",
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "abababababababababababababababababababababababababababababababab"
+          }
         },
         "utxos": [
           {
@@ -269,7 +389,7 @@
     {
       "name": "identical-semantics",
       "description": "Normalized whitespace, NFC, URL slashes, and 0x addresses reproduce the baseline.",
-      "expectFingerprint": "94c2684332acffd8119b076aefc9c2c49dbf9892c26c527296dced961778df9d",
+      "expectFingerprint": "40fbad6e8ade0adffc6603e06e0ea29aafa32578e0db1c3c3fdc31e52427bba9",
       "input": {
         "accountId": "acct-001",
         "senderAddress": "0x4C90483FCF4168C6B9716A3D4E50745883EFAAEB52EEF9E33105EAC0353F9862",
@@ -280,7 +400,11 @@
           "name": "  Café Node  ",
           "baseUrl": "https://node.example.test///",
           "networkLabel": " Testnet ",
-          "dedicated": true
+          "dedicated": true,
+          "network": {
+            "networkId": "1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296",
+            "genesisHash": "a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc"
+          }
         },
         "utxos": [
           {

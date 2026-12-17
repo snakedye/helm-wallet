@@ -22,6 +22,8 @@ const RECIPIENT = '3d1a7e2116dd25f2c44fb4bb4845cb016ed53a9c6a90962c59f663dedaa12
 const ZERO32 = '00'.repeat(32)
 const HASH_A = '11'.repeat(32)
 const HASH_B = '22'.repeat(32)
+const PILOT_NETWORK = '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296'
+const PILOT_GENESIS = 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc'
 
 const PROFILE: NodeProfile = {
   id: 'node-local',
@@ -29,6 +31,10 @@ const PROFILE: NodeProfile = {
   baseUrl: 'https://node.example.test',
   networkLabel: 'Testnet',
   dedicated: true,
+  network: {
+    networkId: PILOT_NETWORK,
+    genesisHash: PILOT_GENESIS,
+  },
 }
 
 interface FixtureUtxo {
@@ -135,13 +141,17 @@ function payloadFor(value: PlanPaymentInput): FingerprintPayload {
 }
 
 describe('node profile normalization', () => {
-  it('trims and NFC-normalizes display strings while preserving id and dedicated', () => {
+  it('trims and NFC-normalizes display strings while preserving id, dedicated, and binding', () => {
     const raw = {
       id: ' node-local ',
       name: '  Cafe\u0301 Node  ',
       baseUrl: '  https://e\u0301xample.test///  ',
       networkLabel: '  Re\u0301seau Test  ',
       dedicated: true,
+      network: {
+        networkId: PILOT_NETWORK,
+        genesisHash: PILOT_GENESIS,
+      },
     }
     const normalized = normalizeNodeProfile(raw)
 
@@ -151,12 +161,27 @@ describe('node profile normalization', () => {
       baseUrl: 'https://éxample.test',
       networkLabel: 'Réseau Test',
       dedicated: true,
+      network: {
+        networkId: PILOT_NETWORK,
+        genesisHash: PILOT_GENESIS,
+      },
     })
     expect(raw.name).toBe('  Cafe\u0301 Node  ')
     expect(raw.baseUrl).toBe('  https://e\u0301xample.test///  ')
 
     const first = normalizeNodeProfile(normalized)
     expect(first).toEqual(normalized)
+  })
+
+  it('keeps an unbound profile loadable for later network enrollment', () => {
+    const unbound = {
+      id: PROFILE.id,
+      name: PROFILE.name,
+      baseUrl: PROFILE.baseUrl,
+      networkLabel: PROFILE.networkLabel,
+      dedicated: PROFILE.dedicated,
+    }
+    expect(normalizeNodeProfile(unbound)).toEqual(unbound)
   })
 
   it.each([
@@ -167,6 +192,24 @@ describe('node profile normalization', () => {
     ['blank base URL', { ...PROFILE, baseUrl: ' / ' }],
     ['blank label', { ...PROFILE, networkLabel: '' }],
     ['non-boolean dedicated', { ...PROFILE, dedicated: 'true' }],
+    ['non-object network', { ...PROFILE, network: 'pilot' }],
+    ['missing networkId', { ...PROFILE, network: { genesisHash: PILOT_GENESIS } }],
+    ['extra network field', {
+      ...PROFILE,
+      network: {
+        networkId: PILOT_NETWORK,
+        genesisHash: PILOT_GENESIS,
+        extra: true,
+      },
+    }],
+    ['uppercase networkId', {
+      ...PROFILE,
+      network: { networkId: PILOT_NETWORK.toUpperCase(), genesisHash: PILOT_GENESIS },
+    }],
+    ['short genesisHash', {
+      ...PROFILE,
+      network: { networkId: PILOT_NETWORK, genesisHash: PILOT_GENESIS.slice(2) },
+    }],
   ])('rejects %s profiles with INVALID_PROFILE', (_label, value) => {
     expect(
       paymentError(() => normalizeNodeProfile(value as unknown as NodeProfile)).code,
@@ -181,7 +224,7 @@ describe('plan fingerprint payload', () => {
     const payload = payloadFor(value)
 
     expect(payload).toEqual({
-      version: 'helm-wallet-plan/v1',
+      version: 'helm-wallet-plan/v2',
       accountId: 'acct-001',
       senderAddress: SENDER,
       nodeProfile: PROFILE,
@@ -237,7 +280,7 @@ describe('plan fingerprint payload', () => {
 
     expect(
       paymentError(() =>
-        planFingerprintSync({ ...payload, version: 'v2' as 'helm-wallet-plan/v1' }),
+        planFingerprintSync({ ...payload, version: 'v1' as 'helm-wallet-plan/v2' }),
       ).code,
     ).toBe('INVALID_FINGERPRINT')
     expect(
@@ -252,16 +295,24 @@ describe('plan fingerprint payload', () => {
     expect(
       paymentError(() => planFingerprintSync({ ...payload, sighash: 'ab' })).code,
     ).toBe('INVALID_FINGERPRINT')
+    expect(
+      paymentError(() =>
+        planFingerprintSync({
+          ...payload,
+          nodeProfile: { ...payload.nodeProfile, network: undefined } as never,
+        }),
+      ).code,
+    ).toBe('INVALID_FINGERPRINT')
 
     await expect(
-      planFingerprint({ ...payload, version: 'v2' as 'helm-wallet-plan/v1' }),
+      planFingerprint({ ...payload, version: 'v1' as 'helm-wallet-plan/v2' }),
     ).rejects.toMatchObject({ code: 'INVALID_FINGERPRINT' })
   })
 })
 
 describe('checked-in fingerprint vectors', () => {
   it('validates the fixture version and baseline semantic stability', () => {
-    expect(fixture.version).toBe('helm-wallet-plan/v1')
+    expect(fixture.version).toBe('helm-wallet-plan/v2')
 
     const baseline = fixture.vectors.find((vector) => vector.name === 'baseline')
     const identical = fixture.vectors.find(

@@ -1,4 +1,4 @@
-import type { Hex32, OutputEntry } from '../helm/types'
+import type { Hex32, NetworkBinding, OutputEntry, OutputId } from '../helm/types'
 
 /**
  * A short-lived, in-memory holder for one account's balance breakdown.
@@ -17,17 +17,54 @@ export interface SweepCacheOptions {
   now?: () => number
 }
 
+export interface SweepCacheScope {
+  profileId?: string
+  nodeIdentity?: string
+  baseUrl?: string
+  network?: NetworkBinding
+  networkId?: Hex32
+  genesisHash?: Hex32
+}
+
 export interface SweepBreakdown {
   balance: bigint
   spendable: bigint
   mempoolSpent: bigint
   unsupported: bigint
   spendableUtxos: OutputEntry[]
+  ownedV1Outpoints: OutputId[]
 }
 
 export interface SweepResult {
   breakdown: SweepBreakdown
   fetchedAt: number
+}
+
+function scopePrefix(identity: string | SweepCacheScope): string {
+  if (typeof identity === 'string') {
+    return identity
+  }
+  const parts: string[] = []
+  if (identity.profileId !== undefined) {
+    parts.push(`profile:${identity.profileId}`)
+  }
+  if (identity.nodeIdentity !== undefined) {
+    parts.push(`node:${identity.nodeIdentity}`)
+  }
+  if (identity.baseUrl !== undefined) {
+    parts.push(`baseUrl:${identity.baseUrl}`)
+  }
+  if (identity.network !== undefined) {
+    parts.push(
+      `network:${identity.network.networkId}:${identity.network.genesisHash}`,
+    )
+  }
+  if (identity.networkId !== undefined || identity.genesisHash !== undefined) {
+    parts.push(
+      `network:${identity.networkId ?? ''}:${identity.genesisHash ?? ''}`,
+    )
+  }
+  return parts.join('|')
 }
 
 export class UtxoSweepCache {
@@ -41,17 +78,24 @@ export class UtxoSweepCache {
   }
 
   /**
-   * Stable key for the read: owned addresses plus the node the read came from.
-   * Two profiles can share an address set, so the node must be part of it.
+   * Stable key for the read: owned addresses, profile/node identity, and the
+   * accepted network binding. Two profiles or network bindings can share an
+   * address set, so none of those may collide.
    */
   static keyFor(
     addresses: readonly { address: Hex32; data: Hex32 }[],
-    nodeIdentity: string,
+    identity: string | SweepCacheScope,
+    network?: NetworkBinding,
   ): string {
+    const base = scopePrefix(identity)
+    const binding =
+      network === undefined
+        ? ''
+        : `|network:${network.networkId}:${network.genesisHash}`
     const set = addresses
       .map((address) => `${address.address}:${address.data}`)
       .join(',')
-    return `${nodeIdentity}|${set}`
+    return `${base}${binding}|${set}`
   }
 
   read(key: string): SweepBreakdown | null {
@@ -71,6 +115,7 @@ export class UtxoSweepCache {
       breakdown: {
         ...breakdown,
         spendableUtxos: [...breakdown.spendableUtxos],
+        ownedV1Outpoints: [...(breakdown.ownedV1Outpoints ?? [])],
       },
       fetchedAt: this.now(),
     })

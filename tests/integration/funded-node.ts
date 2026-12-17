@@ -7,13 +7,20 @@ import { fileURLToPath } from 'node:url'
 
 import { accountFromSecretKey } from '../../src/lib/helm/address'
 import { HelmClient } from '../../src/lib/helm/client'
-import type { NodeInfo } from '../../src/lib/helm/schemas'
+import { toHex } from '../../src/lib/helm/hex'
+import type { RevisedNodeInfo } from '../../src/lib/helm/schemas'
 import { createOutput, signTransaction } from '../../src/lib/helm/transaction'
-import type { Hex32, OutputEntry } from '../../src/lib/helm/types'
+import type {
+  Hex32,
+  OutputEntry,
+  SignedTransaction,
+} from '../../src/lib/helm/types'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-export const PINNED_HELM_COMMIT =
-  '6d695d0eb96af84a1e0346c31205b029287e8c47'
+export const HELM_03_INITIAL_SUPPLY = 18_446_744_073_709_551_615n
+export const HELM_03_BOOTSTRAP_DIFFICULTY = 4
+export const HELM_03_BOOTSTRAP_REWARD = 1_747_237n
+export const HELM_03_WORK_PER_BLOCK = 1n << BigInt(HELM_03_BOOTSTRAP_DIFFICULTY)
 export const INTERNAL_NODE_URL = 'http://helm-node:3333'
 export const MINER_SECRET = '01'.repeat(32)
 export const RECIPIENT_SECRET = '02'.repeat(32)
@@ -126,6 +133,7 @@ export async function waitFor<T>(
   label: string,
   timeoutMs: number,
   poll: () => Promise<T | undefined>,
+  intervalMs = 500,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs
   let lastError: unknown
@@ -138,7 +146,7 @@ export async function waitFor<T>(
     } catch (error) {
       lastError = error
     }
-    await delay(500)
+    await delay(intervalMs)
   }
   const detail =
     lastError instanceof Error ? `: ${lastError.message}` : ''
@@ -188,13 +196,12 @@ export class ComposeStack {
     writeFileSync(
       envFile,
       [
-        `HELM_NETWORK_NAME=${networkName}`,
+        `HELM_GOSSIP_NAMESPACE=${networkName}`,
         'HELM_API_PORT=3333',
         `HELM_SECRET_KEY=${MINER_SECRET}`,
         'HELM_BOOTSTRAP_MULTIADDR=',
-        'HELM_MINING_DIFFICULTY=8',
+        'HELM_MINING_ENABLED=true',
         'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
-        `HELM_DEDICATED_NETWORK_LABEL=${networkName}`,
         'HELM_ALLOWED_HOSTS=localhost,127.0.0.1',
         `WALLET_PORT=${walletPort}`,
         `HELM_P2P_PORT=${p2pPort}`,
@@ -415,7 +422,7 @@ export function createGatewayClient(walletOrigin: string): GatewayClient {
 export async function waitForGatewayInfo(
   client: HelmClient,
   timeoutMs = 120_000,
-): Promise<NodeInfo> {
+): Promise<RevisedNodeInfo> {
   return waitFor('the gateway to report node info', timeoutMs, async () => {
     try {
       return await client.getInfo({ signal: AbortSignal.timeout(10_000) })
@@ -425,10 +432,16 @@ export async function waitForGatewayInfo(
   })
 }
 
+export interface AddressOutputsOptions {
+  signal?: AbortSignal
+  /** Only list outputs whose address data matches this exact value. */
+  data?: Hex32
+}
+
 export async function addressOutputs(
   client: HelmClient,
   address: Hex32,
-  signal?: AbortSignal,
+  options: AddressOutputsOptions = {},
 ): Promise<OutputEntry[]> {
   const entries: OutputEntry[] = []
   let cursor: string | undefined
@@ -436,10 +449,16 @@ export async function addressOutputs(
     const page = await client.getAddressUtxos(
       address,
       cursor === undefined ? { limit: 1000 } : { limit: 1000, cursor },
-      signal === undefined ? undefined : { signal },
+      options.signal === undefined ? undefined : { signal: options.signal },
     )
     for (const entry of page.items) {
       if (entry.output.version !== 1 || entry.spent_in_mempool) {
+        continue
+      }
+      if (
+        options.data !== undefined &&
+        entry.output.data !== options.data
+      ) {
         continue
       }
       entries.push({
@@ -460,34 +479,48 @@ export async function addressOutputs(
   return entries
 }
 
+export interface ZeroSelfSendResult {
+  hash: Hex32
+  data: Hex32
+  signed: SignedTransaction
+}
+
 /**
- * The upstream funding recipe: a zero-amount miner self-send with no inputs
- * creates a mempool entry, which is all the node needs to mine a block while
- * the mempool is otherwise empty.
+ * Upstream's test-only lazy-miner bootstrap: a zero-value V1 self-send with no
+ * inputs and distinct 32-byte output data per round. With the relay fee floor
+ * at zero each transaction enters the mempool and triggers one lazy mining
+ * round that pays the node key the profile reward for difficulty 4.
  */
 export async function broadcastZeroSelfSend(
   client: HelmClient,
   secretKey: Uint8Array,
-): Promise<Hex32> {
+  markerByte = 0,
+): Promise<ZeroSelfSendResult> {
+  if (
+    !Number.isInteger(markerByte) ||
+    markerByte < 0 ||
+    markerByte > 255
+  ) {
+    throw new Error('bootstrap marker byte must be an unsigned byte')
+  }
   const account = await accountFromSecretKey(secretKey)
-  // Match helm-cli send-to --amount 0: spend every currently visible UTXO,
-  // send zero to the recipient, and return the whole balance as change. The
-  // first send has no inputs; the second spends the first block reward, so the
-  // two transactions differ and each can trigger one mining round.
-  const utxos = (await addressOutputs(client, account.address)).slice(0, 255)
-  const balance = totalAmount(utxos)
+  const data: Hex32 = toHex(
+    Uint8Array.from({ length: 32 }, () => markerByte),
+  )
   const signed = await signTransaction({
-    outpoints: utxos.map((entry) => entry.id),
-    outputs: [createOutput(0n, account.address), createOutput(balance, account.address)],
+    outpoints: [],
+    outputs: [createOutput(0n, account.address, data)],
     secretKey,
   })
-  return (await client.broadcastTransaction(signed.payload, signed.hash)).hash
+  const outcome = await client.broadcastTransaction(signed.payload, signed.hash)
+  return { hash: outcome.hash, data, signed }
 }
 
 export async function waitForConfirmation(
   client: HelmClient,
   hash: Hex32,
   timeoutMs = 90_000,
+  intervalMs = 500,
 ): Promise<bigint> {
   let last = 0n
   return waitFor(
@@ -500,6 +533,7 @@ export async function waitForConfirmation(
       last = result.confirmations
       return last >= 1n ? last : undefined
     },
+    intervalMs,
   ).catch((error: unknown) => {
     const suffix = error instanceof Error ? ` (last count ${last})` : ''
     throw new Error(

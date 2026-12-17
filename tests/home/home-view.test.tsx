@@ -85,6 +85,7 @@ function freshCache(overrides: Partial<CachedBalance> = {}): CachedBalance {
   return {
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
+    networkId: NODE_PROFILE.network.networkId,
     amount,
     spendableAmount: amount,
     mempoolSpentAmount: '0',
@@ -117,20 +118,58 @@ function activity(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
 }
 
 describe('home view', () => {
-  it('shows a quarantine banner above the balance', async () => {
+  it('shows a network mismatch warning and keeps the matching stale balance visible', async () => {
     const opened = await storage()
     await opened.repos.cache.put(freshCache())
-    renderHome(homeApp(homeServices(opened), { nodeConnection: 'quarantined' }))
+    renderHome(homeApp(homeServices(opened), { nodeConnection: 'mismatch' }))
 
     expect(
-      await screen.findByText(/needs a reindex/i),
+      await screen.findByText(/different network than this profile expects/i),
     ).toBeInTheDocument()
+    expect(screen.queryByText(/quarantine|reindex/i)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(
+        '0.00015',
+      ),
+    )
     expect(
-      screen.getByText(/sending is blocked until the node finishes/i),
-    ).toBeInTheDocument()
+      within(screen.getByTestId('home-balance-amount')).getByRole('img')
+        .className,
+    ).toContain('text-warning')
   })
 
-  it('shows a syncing banner without blocking reads', async () => {
+  it('shows an unbound network warning without confirmation', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(freshCache())
+    renderHome(homeApp(homeServices(opened), { nodeConnection: 'unbound' }))
+
+    expect(
+      await screen.findByText(/network is not confirmed/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/quarantine|reindex/i)).not.toBeInTheDocument()
+  })
+
+  it('never shows a legacy unscoped balance as current', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(
+      freshCache({ networkId: undefined, amount: '150' }),
+    )
+    renderHome(homeApp(homeServices(opened)))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(
+        /Balance unavailable/i,
+      ),
+    )
+    expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent(
+      '0.00015',
+    )
+    expect(
+      screen.queryByTestId('home-balance-components'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows a syncing banner without hiding matching stale reads', async () => {
     const opened = await storage()
     await opened.repos.cache.put(freshCache())
     renderHome(
@@ -146,6 +185,10 @@ describe('home view', () => {
         '0.00015',
       ),
     )
+    expect(
+      within(screen.getByTestId('home-balance-amount')).getByRole('img')
+        .className,
+    ).toContain('text-warning')
   })
 
   it('asks for an account when none is selected', () => {
@@ -356,6 +399,14 @@ describe('home view', () => {
 
     expect(await screen.findByText(/IndexedDB read failed/)).toBeInTheDocument()
     expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent('0.00')
+  })
+
+  it('labels a legacy sent row in recent activity as Legacy network', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(activity({ id: 'legacy-activity' }))
+    renderHome(homeApp(homeServices(opened)))
+
+    expect(await screen.findByText('Legacy network')).toBeInTheDocument()
   })
 
   it('shows submitted payments as pending and keeps the caveat visible', async () => {

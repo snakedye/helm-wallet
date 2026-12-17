@@ -47,7 +47,7 @@ export default defineConfig({
         PORT: String(APP_PORT),
         HELM_ALLOWED_HOSTS: '127.0.0.1,localhost',
         HELM_DEDICATED_NODE_URL: `http://127.0.0.1:${STUB_PORT}`,
-        HELM_DEDICATED_NETWORK_LABEL: 'helm-perf',
+        HELM_GOSSIP_NAMESPACE: 'helm-perf',
       },
     },
   ],

@@ -49,6 +49,11 @@ const ROUTES: readonly RouteDefinition[] = [
   },
   {
     method: 'GET',
+    pattern: /^\/api\/helm\/transactions\/([0-9a-f]{64})\/settlement$/u,
+    upstreamPath: (match) => `/transactions/${match[1] ?? ''}/settlement`,
+  },
+  {
+    method: 'GET',
     pattern: /^\/api\/helm\/fees$/u,
     upstreamPath: () => '/fees',
     query: 'fees',

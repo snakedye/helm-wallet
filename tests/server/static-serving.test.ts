@@ -58,7 +58,7 @@ beforeAll(async () => {
       PORT: '0',
       HELM_ALLOWED_HOSTS: '127.0.0.1,localhost',
       HELM_DEDICATED_NODE_URL: 'http://127.0.0.1:65535',
-      HELM_DEDICATED_NETWORK_LABEL: 'helm-test',
+      HELM_GOSSIP_NAMESPACE: 'helm-test',
     },
     port: 0,
     host: '127.0.0.1',

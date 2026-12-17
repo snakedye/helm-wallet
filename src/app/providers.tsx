@@ -14,20 +14,29 @@ import type { LockReason } from '../lib/vault/lock'
 import { VaultService } from '../lib/vault/service'
 import type { VaultStatus } from '../lib/vault/service'
 import { HelmClient } from '../lib/helm/client'
+import { HelmTransportError } from '../lib/helm/errors'
 import { normalizeNodeProfile } from '../lib/helm/profile'
-import type { NodeInfo } from '../lib/helm/schemas'
-import type { NodeProfile } from '../lib/helm/types'
+import type { RevisedNodeInfo } from '../lib/helm/schemas'
+import type { NetworkBinding, NodeProfile } from '../lib/helm/types'
 import { invalidateNodeCaches } from '../lib/workflows/wallet'
+import { readBoundMempool } from '../lib/workflows/mempool'
 import { recoverAbandonedSubmissions } from '../lib/workflows/submission'
-import { ActivityPoller } from '../lib/workflows/activity'
+import {
+  ActivityPoller,
+  resolveConfirmationProfile,
+} from '../lib/workflows/activity'
 import { checkNodeConnection } from '../features/settings/connection'
 import type { NodeConnectionState } from '../features/settings/connection'
 import {
+  deleteCustomProfile,
   dedicatedProfileFromConfig,
   loadCustomProfiles,
   loadSelectedProfileId,
+  networkBindingFromInfo,
+  networkBindingsEqual,
   newProfileId,
-  saveCustomProfiles,
+  ProfileStoreError,
+  saveCustomProfile,
   saveSelectedProfileId,
 } from '../features/settings/profileStore'
 import { validateNodeUrl } from '../features/settings/urlValidation'
@@ -47,6 +56,7 @@ import type {
   AppStatus,
   BalancesContextValue,
   NodeProfileInput,
+  NodeProfileProbe,
   ProfilesContextValue,
   SessionContextValue,
   WalletServices,
@@ -71,9 +81,19 @@ import { useOnlineStatus } from './useOnlineStatus'
 interface ConnectionSnapshot {
   profileId: string | null
   state: NodeConnectionState
-  info: NodeInfo | null
+  info: RevisedNodeInfo | null
   syncing: boolean
   error: string | null
+}
+
+function idleConnection(profileId: string | null): ConnectionSnapshot {
+  return {
+    profileId,
+    state: 'idle',
+    info: null,
+    syncing: false,
+    error: null,
+  }
 }
 
 export function AppProviders({
@@ -138,8 +158,23 @@ export function AppProviders({
   const servicesRef = useRef<WalletServices | null>(null)
   const refreshAccountsRef = useRef<() => Promise<void>>(async () => undefined)
   const checkAbortRef = useRef<AbortController | null>(null)
+  const checkProfileIdRef = useRef<string | null>(null)
   const activityPollerRef = useRef<ActivityPoller | null>(null)
   const online = useOnlineStatus()
+
+  const cancelConnectionCheck = useCallback((profileId?: string) => {
+    if (
+      profileId !== undefined &&
+      checkProfileIdRef.current !== profileId
+    ) {
+      return false
+    }
+    const controller = checkAbortRef.current
+    checkAbortRef.current = null
+    checkProfileIdRef.current = null
+    controller?.abort()
+    return controller !== null
+  }, [])
 
   const refreshAccounts = useCallback(async () => {
     const current = servicesRef.current
@@ -180,13 +215,28 @@ export function AppProviders({
         loadCustomProfiles(current.repos.settings),
         loadSelectedProfileId(current.repos.settings),
       ])
+      const selectedBefore = customProfiles.find(
+        (profile) => profile.id === selectedProfileIdState,
+      )
+      const selectedAfter = custom.find(
+        (profile) => profile.id === selected,
+      )
+      const selectedChanged =
+        selected !== selectedProfileIdState ||
+        JSON.stringify(selectedBefore) !== JSON.stringify(selectedAfter)
       setCustomProfiles(custom)
       setSelectedProfileIdState(selected)
       setProfileVersion((version) => version + 1)
+      if (selectedChanged) {
+        cancelConnectionCheck()
+        setConnection((previousConnection) =>
+          idleConnection(previousConnection.profileId),
+        )
+      }
     } catch {
       // Keep the last known profile list; the next user action can retry.
     }
-  }, [])
+  }, [cancelConnectionCheck, customProfiles, selectedProfileIdState])
 
   const refreshVaultStatus = useCallback(async () => {
     const current = servicesRef.current
@@ -268,7 +318,11 @@ export function AppProviders({
           sync,
           mempool: {
             read: (profile, options) =>
-              new HelmClient({ nodeUrl: profile.baseUrl }).getMempool(options),
+              readBoundMempool(
+                new HelmClient({ nodeUrl: profile.baseUrl }),
+                profile,
+                options,
+              ),
           },
         }
         servicesRef.current = openedServices
@@ -624,6 +678,14 @@ export function AppProviders({
     }
   }, [])
 
+  const persistSelectedProfile = useCallback(async (id: string | null) => {
+    const current = servicesRef.current
+    if (current === null) {
+      return
+    }
+    await saveSelectedProfileId(current.repos.settings, id)
+  }, [])
+
   const selectProfile = useCallback(
     async (id: string | null) => {
       if (
@@ -633,12 +695,45 @@ export function AppProviders({
         throw new Error('That node profile does not exist.')
       }
       const previous = selectedProfile?.id ?? null
+      await persistSelectedProfile(id)
       await Promise.all([markProfileStale(previous), markProfileStale(id)])
+      if (id !== previous) {
+        cancelConnectionCheck()
+        setConnection(idleConnection(id))
+      }
       setSelectedProfileIdState(id)
       setProfileVersion((version) => version + 1)
       servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
     },
-    [markProfileStale, profiles, selectedProfile],
+    [
+      cancelConnectionCheck,
+      markProfileStale,
+      persistSelectedProfile,
+      profiles,
+      selectedProfile,
+    ],
+  )
+
+  const probeProfile = useCallback(
+    async (
+      input: { baseUrl: string },
+      options: { signal?: AbortSignal } = {},
+    ): Promise<NodeProfileProbe> => {
+      const validated = validateNodeUrl(input.baseUrl)
+      if (!validated.ok) {
+        throw new Error(validated.message)
+      }
+      const client = new HelmClient({ nodeUrl: validated.baseUrl })
+      const info = await client.getInfo(
+        options.signal === undefined ? {} : { signal: options.signal },
+      )
+      return {
+        baseUrl: validated.baseUrl,
+        info,
+        binding: networkBindingFromInfo(info),
+      }
+    },
+    [],
   )
 
   const saveProfile = useCallback(
@@ -657,16 +752,90 @@ export function AppProviders({
       }
 
       let id: string
+      let snapshot: NodeProfile | undefined
       if (input.id === undefined) {
         id = newProfileId()
       } else {
         id = input.id
-        if (
-          !customProfiles.some((profile) => profile.id === id) ||
-          id === dedicatedProfile?.id
-        ) {
+        if (id === dedicatedProfile?.id) {
           throw new Error('The dedicated profile is built in and cannot be edited.')
         }
+        if (!customProfiles.some((profile) => profile.id === id)) {
+          throw new Error('That node profile no longer exists. Reload and try again.')
+        }
+        if (input.expectedProfile === undefined) {
+          throw new ProfileStoreError(
+            'Reload the node profile before saving it.',
+            'CONFLICT',
+          )
+        }
+        try {
+          snapshot = normalizeNodeProfile(input.expectedProfile)
+        } catch {
+          throw new ProfileStoreError(
+            'The node profile changed in another tab. Try again.',
+            'CONFLICT',
+          )
+        }
+        if (snapshot.id !== id) {
+          throw new ProfileStoreError(
+            'The node profile target changed. Reload and try again.',
+            'CONFLICT',
+          )
+        }
+      }
+
+      let network: NetworkBinding | undefined
+      if (snapshot !== undefined) {
+        if (snapshot.network !== undefined) {
+          if (validated.baseUrl !== snapshot.baseUrl) {
+            if (input.network === undefined) {
+              throw new ProfileStoreError(
+                'Confirm the endpoint network before saving this profile.',
+                'INVALID_PROFILE',
+              )
+            }
+            if (!networkBindingsEqual(snapshot.network, input.network)) {
+              throw new ProfileStoreError(
+                'This endpoint is on a different network. Add a new node profile instead.',
+                'NETWORK_CHANGED',
+              )
+            }
+            network = input.network
+          } else {
+            if (
+              input.network !== undefined &&
+              !networkBindingsEqual(snapshot.network, input.network)
+            ) {
+              throw new ProfileStoreError(
+                'This endpoint is on a different network. Add a new node profile instead.',
+                'NETWORK_CHANGED',
+              )
+            }
+            network = snapshot.network
+          }
+        } else {
+          network = input.network
+        }
+      } else {
+        network = input.network
+      }
+
+      if (
+        network !== undefined &&
+        (input.network !== undefined ||
+          snapshot === undefined ||
+          snapshot.network === undefined ||
+          validated.baseUrl !== snapshot.baseUrl)
+      ) {
+        const probe = await probeProfile({ baseUrl: validated.baseUrl })
+        if (!networkBindingsEqual(network, probe.binding)) {
+          throw new ProfileStoreError(
+            'This endpoint is on a different network. Add a new node profile instead.',
+            'NETWORK_CHANGED',
+          )
+        }
+        network = probe.binding
       }
 
       const profile = normalizeNodeProfile({
@@ -675,18 +844,28 @@ export function AppProviders({
         baseUrl: validated.baseUrl,
         networkLabel,
         dedicated: false,
+        ...(network === undefined ? {} : { network }),
       })
-      const next =
-        input.id === undefined
-          ? [...customProfiles, profile]
-          : customProfiles.map((item) => (item.id === id ? profile : item))
-
-      const current = servicesRef.current
-      if (current !== null) {
-        await saveCustomProfiles(current.repos.settings, next)
-      }
       const previous = selectedProfile?.id ?? null
       const shouldSelect = input.id === undefined || selectedProfileId === id
+      const current = servicesRef.current
+      const next =
+        current === null
+          ? input.id === undefined
+            ? [...customProfiles, profile]
+            : customProfiles.map((item) => (item.id === id ? profile : item))
+          : await saveCustomProfile(
+              current.repos.settings,
+              profile,
+              snapshot,
+            )
+      if (shouldSelect && selectedProfileId !== id) {
+        await persistSelectedProfile(id)
+      }
+      cancelConnectionCheck(id)
+      if (input.id === undefined && previous !== null) {
+        cancelConnectionCheck(previous)
+      }
       if (input.id === undefined && previous !== null && previous !== id) {
         await Promise.all([markProfileStale(previous), markProfileStale(id)])
       } else {
@@ -696,16 +875,75 @@ export function AppProviders({
       if (shouldSelect) {
         setSelectedProfileIdState(id)
       }
+      setConnection((previousConnection) =>
+        previousConnection.profileId === id
+          ? idleConnection(id)
+          : previousConnection,
+      )
       setProfileVersion((version) => version + 1)
       servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
       return profile
     },
     [
+      cancelConnectionCheck,
       customProfiles,
       dedicatedProfile?.id,
       markProfileStale,
+      persistSelectedProfile,
+      probeProfile,
       selectedProfile,
       selectedProfileId,
+    ],
+  )
+
+  const confirmProfileNetwork = useCallback(
+    async (id: string, expectedNetwork: NetworkBinding): Promise<NodeProfile> => {
+      if (id === dedicatedProfile?.id) {
+        throw new Error(
+          'The dedicated profile uses the built-in Helm 0.3 network binding.',
+        )
+      }
+      const snapshot = customProfiles.find((profile) => profile.id === id)
+      if (snapshot === undefined) {
+        throw new Error('That node profile does not exist.')
+      }
+      if (snapshot.network !== undefined) {
+        throw new Error('This profile already has a confirmed network binding.')
+      }
+      const probe = await probeProfile({ baseUrl: snapshot.baseUrl })
+      if (!networkBindingsEqual(expectedNetwork, probe.binding)) {
+        throw new ProfileStoreError(
+          'The node now reports a different network than the one you reviewed. Check the node and try again.',
+          'NETWORK_CHANGED',
+        )
+      }
+      const profile = normalizeNodeProfile({
+        ...snapshot,
+        network: probe.binding,
+      })
+      const current = servicesRef.current
+      const next =
+        current === null
+          ? customProfiles.map((item) => (item.id === id ? profile : item))
+          : await saveCustomProfile(current.repos.settings, profile, snapshot)
+      cancelConnectionCheck(id)
+      await markProfileStale(id)
+      setCustomProfiles(next)
+      setConnection((previousConnection) =>
+        previousConnection.profileId === id
+          ? idleConnection(id)
+          : previousConnection,
+      )
+      setProfileVersion((version) => version + 1)
+      servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
+      return profile
+    },
+    [
+      cancelConnectionCheck,
+      customProfiles,
+      dedicatedProfile?.id,
+      markProfileStale,
+      probeProfile,
     ],
   )
 
@@ -714,14 +952,17 @@ export function AppProviders({
       if (!customProfiles.some((profile) => profile.id === id)) {
         throw new Error('That node profile is built in or does not exist.')
       }
-      const next = customProfiles.filter((profile) => profile.id !== id)
       const current = servicesRef.current
-      if (current !== null) {
-        await saveCustomProfiles(current.repos.settings, next)
-      }
-      const fallback =
-        dedicatedProfile?.id ?? next[0]?.id ?? null
+      const next =
+        current === null
+          ? customProfiles.filter((profile) => profile.id !== id)
+          : await deleteCustomProfile(current.repos.settings, id)
+      const fallback = dedicatedProfile?.id ?? next[0]?.id ?? null
       const wasSelected = selectedProfileId === id
+      if (wasSelected) {
+        await persistSelectedProfile(fallback)
+      }
+      cancelConnectionCheck(id)
       if (wasSelected) {
         await Promise.all([markProfileStale(id), markProfileStale(fallback)])
       } else {
@@ -731,13 +972,20 @@ export function AppProviders({
       if (wasSelected) {
         setSelectedProfileIdState(null)
       }
+      setConnection((previousConnection) =>
+        previousConnection.profileId === id
+          ? idleConnection(null)
+          : previousConnection,
+      )
       setProfileVersion((version) => version + 1)
       servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
     },
     [
+      cancelConnectionCheck,
       customProfiles,
       dedicatedProfile?.id,
       markProfileStale,
+      persistSelectedProfile,
       selectedProfileId,
     ],
   )
@@ -746,6 +994,9 @@ export function AppProviders({
     async (profile?: NodeProfile) => {
       const target = profile ?? selectedProfile
       if (target === null) {
+        checkAbortRef.current?.abort()
+        checkAbortRef.current = null
+        checkProfileIdRef.current = null
         setConnection({
           profileId: null,
           state: 'incompatible',
@@ -759,6 +1010,7 @@ export function AppProviders({
       checkAbortRef.current?.abort()
       const controller = new AbortController()
       checkAbortRef.current = controller
+      checkProfileIdRef.current = target.id
       setConnection((previous) => ({
         profileId: target.id,
         state: 'checking',
@@ -771,11 +1023,15 @@ export function AppProviders({
       }))
 
       const client = new HelmClient({ nodeUrl: target.baseUrl })
-      const result = await checkNodeConnection(client, {
+      const result = await checkNodeConnection(client, target, {
         signal: controller.signal,
       })
       if (controller.signal.aborted) {
         return
+      }
+      if (checkAbortRef.current === controller) {
+        checkAbortRef.current = null
+        checkProfileIdRef.current = null
       }
       setConnection({
         profileId: target.id,
@@ -813,21 +1069,27 @@ export function AppProviders({
     }
 
     const fallbackClient = {
+      getInfo: async () => {
+        throw new HelmTransportError(
+          'The node profile for this activity is unavailable.',
+        )
+      },
       getTransactionStatus: async () => {
-        throw new Error('The node profile for this activity is unavailable.')
+        throw new HelmTransportError(
+          'The node profile for this activity is unavailable.',
+        )
       },
     }
     const poller = new ActivityPoller({
       activity: services.repos.activity,
       client: fallbackClient,
+      profiles,
       // Locking mid-session stops polling without waiting for effect teardown.
       isLocked: () => vaultStatus.locked,
       resolveClient: (record) => {
-        const profile = profiles.find(
-          (item) => item.id === record.nodeProfileId,
-        )
+        const profile = resolveConfirmationProfile(record, profiles)
         if (profile === undefined) {
-          return fallbackClient
+          return null
         }
         return new HelmClient({ nodeUrl: profile.baseUrl })
       },
@@ -847,14 +1109,6 @@ export function AppProviders({
           'Confirmation polling failed. The node or profile may be unavailable.',
         )
       },
-      onQuarantine: (record) => {
-        const profile =
-          profiles.find((item) => item.id === record.nodeProfileId) ??
-          selectedProfile
-        if (profile !== null) {
-          void checkConnection(profile)
-        }
-      },
     })
     activityPollerRef.current = poller
     poller.start()
@@ -870,8 +1124,6 @@ export function AppProviders({
     services,
     vaultStatus?.exists,
     vaultStatus?.locked,
-    selectedProfile,
-    checkConnection,
   ])
 
   const selectedAccount = useMemo(
@@ -940,7 +1192,9 @@ export function AppProviders({
       selectedProfileId,
       selectedProfile,
       selectProfile,
+      probeProfile,
       saveProfile,
+      confirmProfileNetwork,
       deleteProfile,
       profileVersion,
       nodeConnection: activeConnection.state,
@@ -952,8 +1206,10 @@ export function AppProviders({
     [
       activeConnection,
       checkConnection,
+      confirmProfileNetwork,
       dedicatedProfile,
       deleteProfile,
+      probeProfile,
       profileVersion,
       profiles,
       saveProfile,

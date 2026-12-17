@@ -152,6 +152,15 @@ describe('gateway route table', () => {
       responseBody: '{"status":"pending"}',
     },
     {
+      name: 'transaction settlement',
+      method: 'GET',
+      path: `/api/helm/transactions/${HASH}/settlement`,
+      upstreamPath: `/transactions/${HASH}/settlement`,
+      body: undefined,
+      status: 200,
+      responseBody: `{"tx_hash":"${HASH}","canonical":true}`,
+    },
+    {
       name: 'fees',
       method: 'GET',
       path: '/api/helm/fees',
@@ -495,8 +504,8 @@ describe('gateway request constraints', () => {
 })
 
 describe('gateway upstream constraints', () => {
-  it('forwards a quarantined info response unchanged', async () => {
-    const quarantine = JSON.stringify({
+  it('forwards a legacy structured 503 info response unchanged', async () => {
+    const legacyBody = JSON.stringify({
       status: 'quarantined',
       syncing: false,
       tip_hash: '00'.repeat(32),
@@ -507,7 +516,7 @@ describe('gateway upstream constraints', () => {
       cummulative_difficulty: '00'.repeat(32),
     })
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(quarantine, 503))
+    fetchMock.mockResolvedValue(jsonResponse(legacyBody, 503))
     const server = await start(fetchMock)
 
     const response = await request(server, '/api/helm/info', {
@@ -515,7 +524,7 @@ describe('gateway upstream constraints', () => {
     })
 
     expect(response.status).toBe(503)
-    expect(await response.text()).toBe(quarantine)
+    expect(await response.text()).toBe(legacyBody)
   })
 
   it('returns upstream status and body for client classification', async () => {
@@ -741,6 +750,7 @@ describe('gateway route and method restrictions', () => {
       '/api/helm/outputs',
       '/api/helm/outputs/search',
       `/api/helm/transactions/${HASH}/confirmations`,
+      `/api/helm/transactions/${HASH}/settlement/extra`,
       `/api/helm/transactions/${HASH}/block`,
       '/api/helm/transactions/not-a-hash',
       `/api/helm/addresses/${HASH.slice(0, 63)}/utxos`,
@@ -766,17 +776,22 @@ describe('gateway route and method restrictions', () => {
     const fetchMock = vi.fn<typeof fetch>()
     const server = await start(fetchMock)
 
-    const response = await request(server, '/api/helm/info', {
-      method: 'POST',
-      headers: {
-        'X-Helm-Node-URL': NODE_URL,
-        'Content-Type': 'application/json',
-      },
-      body: '{}',
-    })
+    for (const path of [
+      '/api/helm/info',
+      `/api/helm/transactions/${HASH}/settlement`,
+    ]) {
+      const response = await request(server, path, {
+        method: 'POST',
+        headers: {
+          'X-Helm-Node-URL': NODE_URL,
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      })
 
-    expect(response.status).toBe(405)
-    expect((await errorBody(response)).error.code).toBe('METHOD_NOT_ALLOWED')
+      expect(response.status).toBe(405)
+      expect((await errorBody(response)).error.code).toBe('METHOD_NOT_ALLOWED')
+    }
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -795,6 +810,7 @@ describe('gateway route and method restrictions', () => {
     for (const hash of invalid) {
       for (const path of [
         `/api/helm/transactions/${hash}/status`,
+        `/api/helm/transactions/${hash}/settlement`,
         `/api/helm/addresses/${hash}/utxos`,
       ]) {
         const response = await request(server, path, {
@@ -814,6 +830,7 @@ describe('gateway route and method restrictions', () => {
     for (const path of [
       '/api/helm/info?debug=1',
       `/api/helm/transactions/${HASH}/status?x=1`,
+      `/api/helm/transactions/${HASH}/settlement?x=1`,
     ]) {
       const response = await request(server, path, {
         headers: { 'X-Helm-Node-URL': NODE_URL },

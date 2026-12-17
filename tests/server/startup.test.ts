@@ -7,11 +7,11 @@ describe('server startup message', () => {
     expect(
       formatStartupMessage(
         'http://127.0.0.1:8080',
-        '0.2.3',
-        '6d695d0eb96af84a1e0346c31205b029287e8c47',
+        '0.3.0',
+        '05f13abbc6955182d0cea0127dee2a86e77869b2',
       ),
     ).toBe(
-      'helm-wallet server listening at http://127.0.0.1:8080 - Helm v0.2.3 (6d695d0…)',
+      'helm-wallet server listening at http://127.0.0.1:8080 - Helm v0.3.0 (05f13ab…)',
     )
   })
 
@@ -20,10 +20,10 @@ describe('server startup message', () => {
       formatStartupMessage(
         'http://127.0.0.1:8080',
         undefined,
-        '6d695d0eb96af84a1e0346c31205b029287e8c47',
+        '05f13abbc6955182d0cea0127dee2a86e77869b2',
       ),
     ).toBe(
-      'helm-wallet server listening at http://127.0.0.1:8080 - Helm 6d695d0…',
+      'helm-wallet server listening at http://127.0.0.1:8080 - Helm 05f13ab…',
     )
   })
 

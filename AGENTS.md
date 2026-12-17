@@ -68,14 +68,18 @@ The UI uses `HelmClient`, the vault service, and workflow modules with runtime n
 - `src/lib/workflows/submission.ts` must persist `submitting` before exactly one broadcast. Persist ambiguous outcomes as `submission_unknown`; never auto-retry them or rebroadcast abandoned submissions during recovery.
 - Use typed errors and type guards from the owning module. Do not branch on error message strings.
 - Current-UTXO search is the only supported balance source. Helm has no complete history API, so activity must not claim complete chain history.
-- Helm exposes no cryptographic network identity. Node network labels are user-assigned and do not verify chain identity.
+- Wallet reads and spending are V1-only. Decode structurally valid nonzero output versions for listings and mempool reads, exclude V0, and classify every non-V1 version as unsupported; never select non-V1 outputs or infer ownership from public-key matches alone.
+- Helm 0.3 `/info` reports the gossip namespace, network ID, and Genesis hash. Node profiles bind the expected network ID and Genesis; a dishonest node can lie about its reported identity, and profile labels are display metadata.
+- Legacy unscoped financial records remain local history only. Never infer network scope from a reused profile ID or use legacy records for live balances, pending receipt matching, or polling.
+- Credited work belongs to on-demand transaction detail settlement lookups tied to the originating bound profile. Show confirmations and exact credited work together only for canonical settlement responses; do not poll settlement in the background.
 
 ## Pins and deployment
 
-- Deployment images pin Helm commit `6d695d0eb96af84a1e0346c31205b029287e8c47` in `compose.yaml` and `docker/`.
-- The differential CLI and Rust fixture oracle pin `6d695d0eb96af84a1e0346c31205b029287e8c47` in `tests/differential/helm-source.ts`. These tools are test oracles, not runtime dependencies. Keep each pin synchronized with its owning tests and documentation when changing it.
+- Deployment images pin Helm commit `05f13abbc6955182d0cea0127dee2a86e77869b2` in `compose.yaml` and `docker/`.
+- The differential CLI and Rust fixture oracle pin `05f13abbc6955182d0cea0127dee2a86e77869b2` in `tests/differential/helm-source.ts`. These tools are test oracles, not runtime dependencies. Keep each pin synchronized with its owning tests and documentation when changing it.
+- Compose defaults use the built-in Helm 0.3 network and full storage, with mining disabled and no gossip namespace or bootstrap peer. Existing `.env` values override Compose defaults. Incompatible storage fails with `storage_profile_mismatch`.
 - Behind a reverse proxy, preserve `HELM_ALLOWED_HOSTS` and the exact external `HELM_PUBLIC_ORIGIN`. Non-local exposure also requires HTTPS and access control; keep the node API off host-published ports.
-- Never commit `.env` or generated node keys. The Compose `helm-data` volume contains the node key and ledger, so `docker compose down -v` destroys both.
+- Never commit `.env` or generated node keys. The Compose `helm-v03-data` volume contains the current node key and ledger, so `docker compose down -v` destroys both.
 
 ## References
 

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
 import { HelmClient } from '../../lib/helm/client'
+import type { Hex32, NodeProfile } from '../../lib/helm/types'
 import type {
   AccountRecord,
   CachedBalance,
   WalletRepositories,
 } from '../../lib/storage/db'
-import type { NodeProfile } from '../../lib/helm/types'
-import { refreshAccount } from '../../lib/workflows/wallet'
+import {
+  refreshAccount,
+  type NodeConnectionState,
+} from '../../lib/workflows/wallet'
 
 export type BalanceFreshness = 'unknown' | 'loading' | 'fresh' | 'stale'
 
@@ -24,7 +27,7 @@ export interface BalanceRefreshResult {
   cache: CachedBalance | undefined
   error: string | null
   superseded: boolean
-  state?: 'ready' | 'quarantined' | 'unreachable' | 'incompatible'
+  state?: NodeConnectionState
 }
 
 export interface AccountBalance {
@@ -90,7 +93,11 @@ function storeFor(repos: WalletRepositories): SnapshotStore {
   return created
 }
 
-function snapshotKey(accountId: string, profileId: string, version: string): string {
+function snapshotKey(
+  accountId: string,
+  profileId: string,
+  version: string,
+): string {
   return `${accountId}|${profileId}|${version}`
 }
 
@@ -99,10 +106,12 @@ export async function readSnapshotShared(
   accountId: string,
   profileId: string,
   version: string,
+  networkId: Hex32 | null,
   now: () => number = Date.now,
 ): Promise<Snapshot> {
   const { cache, inFlight } = storeFor(repos)
-  const key = snapshotKey(accountId, profileId, version)
+  const scope = networkId === null ? 'unbound' : `network:${networkId}`
+  const key = snapshotKey(accountId, profileId, `${version}|${scope}`)
   const cached = cache.get(key)
   if (cached !== undefined && now() - cached.at < SNAPSHOT_TTL_MS) {
     return cached.snapshot
@@ -111,7 +120,7 @@ export async function readSnapshotShared(
   if (existing !== undefined) {
     return existing
   }
-  const pending = readSnapshot(repos, accountId, profileId)
+  const pending = readSnapshot(repos, accountId, profileId, networkId)
     .then((snapshot) => {
       cache.set(key, { snapshot, at: now() })
       // Keep only the newest version per account/profile.
@@ -135,9 +144,14 @@ async function readSnapshot(
   repos: WalletRepositories,
   accountId: string,
   profileId: string,
+  networkId: Hex32 | null,
 ): Promise<Snapshot> {
+  const cacheRequest =
+    networkId === null
+      ? Promise.resolve(undefined)
+      : repos.cache.get(accountId, profileId, networkId)
   const [cache, epochRecord] = await Promise.all([
-    repos.cache.get(accountId, profileId),
+    cacheRequest,
     repos.reconciliation.get(accountId, profileId),
   ])
   const epochAgain = await repos.reconciliation.get(accountId, profileId)
@@ -151,13 +165,20 @@ async function readSnapshot(
     // Scoped index read: this hook only ever needs one account's records.
     const records = await repos.activity.listByAccount(accountId)
     pending = records
-      .filter(
-        (record) =>
-          record.nodeProfileId === profileId &&
-          (record.status === 'submitting' ||
-            record.status === 'submitted' ||
-            record.status === 'submission_unknown'),
-      )
+      .filter((record) => {
+        if (
+          record.nodeProfileId !== profileId ||
+          networkId === null ||
+          record.networkId !== networkId
+        ) {
+          return false
+        }
+        return (
+          record.status === 'submitting' ||
+          record.status === 'submitted' ||
+          record.status === 'submission_unknown'
+        )
+      })
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
       .map((record) => ({
         activityId: record.id,
@@ -197,6 +218,7 @@ export function useAccountBalance(
     vaultStatus,
     online,
     nodeConnection,
+    nodeSyncing,
     checkConnection,
   } = useApp()
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY_SNAPSHOT)
@@ -207,17 +229,48 @@ export function useAccountBalance(
   } | null>(null)
   const request = useRef(0)
   const refreshRequest = useRef(0)
+  const refreshAbort = useRef<AbortController | null>(null)
   const keyRef = useRef('')
 
   const accountId = account?.id ?? null
   const profileId = profile?.id ?? null
-  const key = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}`
+  const profileNetworkId = profile?.network?.networkId ?? null
+  const profileGenesisHash = profile?.network?.genesisHash ?? null
+  const bindingKey = `${profileNetworkId ?? ''}:${profileGenesisHash ?? ''}`
+  const key = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${bindingKey}`
+  const snapshotVersion = `${profileVersion}|${bindingKey}|${activityVersion}|${balanceVersion}`
 
   useEffect(() => {
     keyRef.current = key
+    return () => {
+      refreshAbort.current?.abort()
+      refreshAbort.current = null
+    }
   }, [key])
 
   const current = snapshot.key === key ? snapshot : EMPTY_SNAPSHOT
+
+  const matchingCache = useMemo(() => {
+    if (
+      accountId === null ||
+      profileId === null ||
+      profileNetworkId === null
+    ) {
+      return undefined
+    }
+    const candidate = current.cache
+    if (candidate === undefined) {
+      return undefined
+    }
+    if (
+      candidate.accountId !== accountId ||
+      candidate.nodeProfileId !== profileId ||
+      candidate.networkId !== profileNetworkId
+    ) {
+      return undefined
+    }
+    return candidate
+  }, [accountId, current.cache, profileId, profileNetworkId])
 
   const load = useCallback(async (): Promise<void> => {
     const token = ++request.current
@@ -232,7 +285,9 @@ export function useAccountBalance(
         services.repos,
         accountId,
         profileId,
-        `${profileVersion}|${activityVersion}|${balanceVersion}`,
+        snapshotVersion,
+        profileNetworkId,
+        Date.now,
       )
       if (request.current === token && keyRef.current === expectedKey) {
         setSnapshot({ ...next, key: expectedKey })
@@ -252,12 +307,11 @@ export function useAccountBalance(
     }
   }, [
     accountId,
-    activityVersion,
-    balanceVersion,
     key,
     profileId,
-    profileVersion,
+    profileNetworkId,
     services,
+    snapshotVersion,
   ])
 
   useEffect(() => {
@@ -273,7 +327,9 @@ export function useAccountBalance(
       services.repos,
       accountId,
       profileId,
-      `${profileVersion}|${activityVersion}|${balanceVersion}`,
+      snapshotVersion,
+      profileNetworkId,
+      Date.now,
     )
       .then((next) => {
         if (request.current === token && keyRef.current === expectedKey) {
@@ -303,25 +359,43 @@ export function useAccountBalance(
     balanceVersion,
     key,
     profileId,
+    profileNetworkId,
     profileVersion,
     reconciliationReady,
     services,
+    snapshotVersion,
     vaultStatus?.locked,
   ])
+
+  const connectionBlocksFreshness =
+    nodeSyncing === true ||
+    (nodeConnection !== 'ready' && nodeConnection !== 'idle')
 
   const freshness = useMemo<BalanceFreshness>(() => {
     if (!reconciliationReady) {
       return 'unknown'
     }
-    if (current.cache === undefined) {
+    if (matchingCache === undefined) {
       const awaiting = snapshot.key !== key
       return loading || awaiting ? 'loading' : 'unknown'
     }
-    if (current.cache.stale === false && current.cache.epoch === current.epoch) {
-      return 'fresh'
+    if (
+      connectionBlocksFreshness ||
+      matchingCache.stale !== false ||
+      matchingCache.epoch !== current.epoch
+    ) {
+      return 'stale'
     }
-    return 'stale'
-  }, [current, key, loading, reconciliationReady, snapshot.key])
+    return 'fresh'
+  }, [
+    connectionBlocksFreshness,
+    current.epoch,
+    key,
+    loading,
+    matchingCache,
+    reconciliationReady,
+    snapshot.key,
+  ])
 
   const refresh = useCallback(async (): Promise<BalanceRefreshResult> => {
     if (services === null || account === null || profile === null) {
@@ -334,6 +408,9 @@ export function useAccountBalance(
     const expectedKey = key
     const token = ++request.current
     const refreshToken = ++refreshRequest.current
+    refreshAbort.current?.abort()
+    const controller = new AbortController()
+    refreshAbort.current = controller
     setRefreshing({ key: expectedKey, token })
     const notify = () => {
       services.sync.post({
@@ -343,28 +420,37 @@ export function useAccountBalance(
         nodeProfileId: profile.id,
       })
     }
+    const networkScope = profile.network?.networkId ?? null
     try {
       const result = await refreshAccount(account, profile, {
         client: new HelmClient({ nodeUrl: profile.baseUrl }),
         cache: services.repos.cache,
         reconciliation: services.repos.reconciliation,
+        signal: controller.signal,
       })
-      if (result.state === 'quarantined') {
+      if (
+        refreshRequest.current !== refreshToken ||
+        keyRef.current !== expectedKey ||
+        controller.signal.aborted
+      ) {
+        return { cache: undefined, error: null, superseded: true }
+      }
+      if (result.state !== 'ready') {
         void checkConnection(profile)
       }
       if (result.cache !== undefined) {
         notify()
       }
+      const next = await readSnapshot(
+        services.repos,
+        account.id,
+        profile.id,
+        networkScope,
+      )
       if (
         refreshRequest.current !== refreshToken ||
-        keyRef.current !== expectedKey
-      ) {
-        return { cache: undefined, error: null, superseded: true }
-      }
-      const next = await readSnapshot(services.repos, account.id, profile.id)
-      if (
-        refreshRequest.current !== refreshToken ||
-        keyRef.current !== expectedKey
+        keyRef.current !== expectedKey ||
+        controller.signal.aborted
       ) {
         return { cache: undefined, error: null, superseded: true }
       }
@@ -377,33 +463,65 @@ export function useAccountBalance(
           cache: undefined,
           error: result.error.message,
           superseded: false,
+          state: result.state,
         }
       }
-      if (result.invalidatedDuringRead || !result.ready || result.cache === undefined) {
+      if (
+        result.invalidatedDuringRead ||
+        !result.ready ||
+        result.cache === undefined
+      ) {
         const message = result.invalidatedDuringRead
           ? 'The balance changed while node data was loading. Refresh again.'
           : 'The balance could not be refreshed.'
         setSnapshot({ ...next, key: expectedKey, error: message })
-        return { cache: undefined, error: message, superseded: false }
+        return {
+          cache: undefined,
+          error: message,
+          superseded: false,
+          state: result.state,
+        }
       }
       setSnapshot({ ...next, key: expectedKey })
-      if (result.cache.stale === true || result.cache.epoch !== next.epoch) {
-        return { cache: undefined, error: null, superseded: false }
+      if (
+        result.cache.stale === true ||
+        result.cache.epoch !== next.epoch ||
+        networkScope === null ||
+        result.cache.networkId !== networkScope
+      ) {
+        return {
+          cache: undefined,
+          error: null,
+          superseded: false,
+          state: result.state,
+        }
       }
-      return { cache: result.cache, error: null, superseded: false }
+      return {
+        cache: result.cache,
+        error: null,
+        superseded: false,
+        state: result.state,
+      }
     } catch (error) {
       if (
         refreshRequest.current !== refreshToken ||
-        keyRef.current !== expectedKey
+        keyRef.current !== expectedKey ||
+        controller.signal.aborted
       ) {
         return { cache: undefined, error: null, superseded: true }
       }
       const message = errorMessage(error)
-      const next = await readSnapshot(services.repos, account.id, profile.id).catch(
-        () => EMPTY_SNAPSHOT,
-      )
+      const next = await readSnapshot(
+        services.repos,
+        account.id,
+        profile.id,
+        networkScope,
+      ).catch(() => EMPTY_SNAPSHOT)
       notify()
-      if (keyRef.current === expectedKey) {
+      if (
+        keyRef.current === expectedKey &&
+        refreshRequest.current === refreshToken
+      ) {
         request.current += 1
         setSnapshot({ ...next, key: expectedKey, error: message })
       }
@@ -415,6 +533,9 @@ export function useAccountBalance(
       if (request.current === token && keyRef.current === expectedKey) {
         setLoading(false)
       }
+      if (refreshAbort.current === controller) {
+        refreshAbort.current = null
+      }
     }
   }, [account, checkConnection, key, profile, services])
 
@@ -422,16 +543,16 @@ export function useAccountBalance(
     services !== null &&
     account !== null &&
     profile !== null &&
+    profileNetworkId !== null &&
     reconciliationReady &&
     online &&
-    nodeConnection !== 'unreachable' &&
-    nodeConnection !== 'incompatible' &&
-    nodeConnection !== 'quarantined' &&
-    nodeConnection !== 'checking'
+    nodeConnection === 'ready' &&
+    nodeSyncing !== true &&
+    freshness !== 'stale'
 
   const shownCache =
     freshness === 'fresh' || freshness === 'stale'
-      ? current.cache
+      ? matchingCache
       : undefined
   const componentsKnown = shownCache?.componentsKnown ?? null
 
@@ -452,10 +573,7 @@ export function useAccountBalance(
         ? shownCache.unsupportedAmount
         : null,
     componentsKnown,
-    fetchedAt:
-      freshness === 'fresh' || freshness === 'stale'
-        ? (current.cache?.fetchedAt ?? null)
-        : null,
+    fetchedAt: shownCache?.fetchedAt ?? null,
     cachedBalance: shownCache,
     pending: current.pending,
     error: current.error,

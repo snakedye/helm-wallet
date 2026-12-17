@@ -1,11 +1,12 @@
 import 'fake-indexeddb/auto'
 
 import { StrictMode, useState } from 'react'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useApp } from '../../src/app/appContext'
+import type { AppContextValue } from '../../src/app/appContext'
 import { AppProviders } from '../../src/app/providers'
 import { THEME_STORAGE_KEY } from '../../src/app/theme'
 import {
@@ -14,6 +15,13 @@ import {
   openWalletDatabase,
 } from '../../src/lib/storage/db'
 import type { ActivityRecord } from '../../src/lib/storage/db'
+import { createVaultSync } from '../../src/lib/storage/sync'
+import {
+  SELECTED_PROFILE_KEY,
+  deleteCustomProfile,
+  saveCustomProfile,
+} from '../../src/features/settings/profileStore'
+import type { NodeProfile } from '../../src/lib/helm/types'
 import { newAccountRecord } from '../../src/lib/vault/accounts'
 import { VaultService } from '../../src/lib/vault/service'
 
@@ -117,6 +125,459 @@ function ProfileProbe() {
         }}
       >
         Switch
+      </button>
+    </div>
+  )
+}
+
+const REVISED_INFO = {
+  status: 'ok',
+  syncing: false,
+  tip_hash: 'aa'.repeat(32),
+  tip_height: 1,
+  network_name: 'helm-wallet',
+  network_id:
+    '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253',
+  genesis_hash:
+    '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f',
+  initial_supply: '1000000',
+  cumulative_work: '0',
+  tip_solved_difficulty: 0,
+  tip_announced_difficulty: 4,
+  locked_supply: '1000000',
+  outside_pool: '0',
+  historical_available_supply: '0',
+  public_key: 'bb'.repeat(32),
+  peers: [],
+}
+const PILOT_BINDING = {
+  networkId: REVISED_INFO.network_id,
+  genesisHash: REVISED_INFO.genesis_hash,
+}
+
+function PollingProbe() {
+  const app = useApp()
+  const [error, setError] = useState('')
+  const [polled, setPolled] = useState('')
+  return (
+    <div>
+      <span data-testid="poll-status">{app.status}</span>
+      <span data-testid="poll-locked">
+        {String(app.vaultStatus?.locked ?? true)}
+      </span>
+      <span data-testid="poll-profiles">
+        {app.profiles.map((profile) => `${profile.id}:${profile.baseUrl}`).join('|')}
+      </span>
+      <span data-testid="poll-error">{app.activityError ?? 'none'}</span>
+      <span data-testid="poll-error-local">{error}</span>
+      <span data-testid="poll-done">{polled}</span>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            try {
+              await app.services?.vault.unlock('correct horse battery')
+              await app.refreshVaultStatus()
+            } catch (caught) {
+              setError(caught instanceof Error ? caught.message : 'unlock failed')
+            }
+          })()
+        }}
+      >
+        Unlock
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            await app.pollActivityNow()
+            setPolled('done')
+          })()
+        }}
+      >
+        Poll now
+      </button>
+    </div>
+  )
+}
+
+function pollingRecord(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
+  return {
+    id: 'poll-record',
+    planFingerprint: 'aa'.repeat(32),
+    transactionHash: '11'.repeat(32),
+    accountId: 'account-poll',
+    nodeProfileId: 'dedicated',
+    networkId: REVISED_INFO.network_id,
+    recipient: 'cc'.repeat(32),
+    amount: '100',
+    fee: '0',
+    status: 'submitted',
+    confirmations: '0',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+async function seedVaultAndData(options: {
+  records: ActivityRecord[]
+  profiles?: NodeProfile[]
+}): Promise<void> {
+  const db = await openWalletDatabase({ name: DB_NAME })
+  const vault = await VaultService.open({ db })
+  const account = await newAccountRecord('Primary', {
+    id: 'account-poll',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  })
+  await vault.create({
+    password: 'correct horse battery',
+    account,
+  })
+  await vault.close()
+  const repos = createRepositories(db)
+  for (const profile of options.profiles ?? []) {
+    await saveCustomProfile(repos.settings, profile)
+  }
+  for (const record of options.records) {
+    await repos.activity.create(record)
+  }
+  db.close()
+}
+
+function stubStatusFetch(
+  infoByUrl: Record<string, Partial<typeof REVISED_INFO>> = {},
+): ReturnType<typeof vi.fn<typeof fetch>> {
+  const configBody = JSON.stringify({
+    dedicatedNode: {
+      name: 'Dedicated Node',
+      baseUrl: 'http://helm-node:3333',
+      networkLabel: 'helm-testnet',
+    },
+  })
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/config') {
+      return new Response(configBody, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url === '/api/helm/info') {
+      const nodeUrl = new Headers(init?.headers).get('X-Helm-Node-URL') ?? ''
+      const overrides = infoByUrl[nodeUrl] ?? {}
+      return new Response(JSON.stringify({ ...REVISED_INFO, ...overrides }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url.startsWith('/api/helm/transactions/') && url.endsWith('/status')) {
+      const hash = url.split('/')[4] ?? ''
+      return new Response(
+        JSON.stringify({
+          tx_hash: hash,
+          status: 'confirmed',
+          confirmations: 1,
+          block_hash: '44'.repeat(32),
+          height: 1,
+          fee: 0,
+          vsize: 100,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response('not found', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function statusCalls(
+  fetchMock: ReturnType<typeof stubStatusFetch>,
+): Array<{ hash: string; nodeUrl: string | null }> {
+  return fetchMock.mock.calls
+    .filter(
+      ([input]) =>
+        String(input).startsWith('/api/helm/transactions/') &&
+        String(input).endsWith('/status'),
+    )
+    .map(([input, init]) => ({
+      hash: String(input).split('/')[4] ?? '',
+      nodeUrl: new Headers(init?.headers).get('X-Helm-Node-URL'),
+    }))
+}
+
+function stubConfigAndInfo(
+  infoOverrides:
+    | Partial<typeof REVISED_INFO>
+    | ((nodeUrl: string) => Partial<typeof REVISED_INFO>) = {},
+  options: { rejectInfo?: boolean } = {},
+): ReturnType<typeof vi.fn<typeof fetch>> {
+  const configBody = JSON.stringify({
+    dedicatedNode: {
+      name: 'Dedicated Node',
+      baseUrl: 'http://helm-node:3333',
+      networkLabel: 'helm-testnet',
+    },
+  })
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/config') {
+      return new Response(configBody, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url === '/api/helm/info') {
+      if (options.rejectInfo === true) {
+        throw new TypeError('fetch failed')
+      }
+      const nodeUrl = new Headers(init?.headers).get('X-Helm-Node-URL') ?? ''
+      const overrides =
+        typeof infoOverrides === 'function'
+          ? infoOverrides(nodeUrl)
+          : infoOverrides
+      return new Response(JSON.stringify({ ...REVISED_INFO, ...overrides }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response('not found', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function NetworkProbe() {
+  const app = useApp()
+  const [probeResult, setProbeResult] = useState('')
+  const [boundResult, setBoundResult] = useState('')
+  const [networkError, setNetworkError] = useState('')
+  return (
+    <div>
+      <span data-testid="network-status">{app.status}</span>
+      <span data-testid="network-selected-profile">
+        {app.selectedProfileId ?? 'none'}
+      </span>
+      <span data-testid="network-selected-binding">
+        {JSON.stringify(app.selectedProfile?.network ?? null)}
+      </span>
+      <span data-testid="network-selected-url">
+        {app.selectedProfile?.baseUrl ?? 'none'}
+      </span>
+      <span data-testid="network-profiles">
+        {app.profiles.map((profile) => profile.name).join(',')}
+      </span>
+      <span data-testid="network-probe-result">{probeResult}</span>
+      <span data-testid="network-bound-result">{boundResult}</span>
+      <span data-testid="network-error">{networkError}</span>
+      <span data-testid="network-connection">{app.nodeConnection}</span>
+      <button
+        type="button"
+        onClick={() => {
+          const target = app.selectedProfile
+          if (target !== null) {
+            void app.checkConnection(target)
+          }
+        }}
+      >
+        Check selected connection
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void app
+            .probeProfile({ baseUrl: 'http://127.0.0.1:4444/' })
+            .then((probe) =>
+              setProbeResult(
+                `${probe.baseUrl}|${probe.binding.networkId}|${probe.binding.genesisHash}`,
+              ),
+            )
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'probe failed',
+              ),
+            )
+        }}
+      >
+        Probe info
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void app
+            .saveProfile({
+              name: 'Custom node',
+              baseUrl: 'http://127.0.0.1:4444',
+              networkLabel: 'local',
+            })
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'save failed',
+              ),
+            )
+        }}
+      >
+        Add unbound custom
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void app
+            .saveProfile({
+              name: 'Bound node',
+              baseUrl: 'http://127.0.0.1:4444',
+              networkLabel: 'local',
+              network: PILOT_BINDING,
+            })
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'save failed',
+              ),
+            )
+        }}
+      >
+        Save bound custom
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const snapshot = app.selectedProfile
+          if (snapshot === null) {
+            return
+          }
+          void app
+            .saveProfile({
+              id: snapshot.id,
+              name: snapshot.name,
+              baseUrl: 'http://127.0.0.1:5555',
+              networkLabel: snapshot.networkLabel,
+              expectedProfile: snapshot,
+              ...(snapshot.network === undefined
+                ? {}
+                : { network: snapshot.network }),
+            })
+            .then((profile) =>
+              setBoundResult(JSON.stringify(profile.network ?? null)),
+            )
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'edit failed',
+              ),
+            )
+        }}
+      >
+        Edit selected URL
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const snapshot = app.selectedProfile
+          if (snapshot === null) {
+            return
+          }
+          void (async () => {
+            try {
+              await app.saveProfile({
+                id: snapshot.id,
+                name: 'First rename',
+                baseUrl: snapshot.baseUrl,
+                networkLabel: snapshot.networkLabel,
+                expectedProfile: snapshot,
+              })
+              await app.saveProfile({
+                id: snapshot.id,
+                name: 'Stale rename',
+                baseUrl: snapshot.baseUrl,
+                networkLabel: snapshot.networkLabel,
+                expectedProfile: snapshot,
+              })
+            } catch (error) {
+              setNetworkError(
+                error instanceof Error ? error.message : 'stale edit failed',
+              )
+            }
+          })()
+        }}
+      >
+        Test stale edit
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const id = app.selectedProfileId
+          if (id === null) {
+            return
+          }
+          void app
+            .confirmProfileNetwork(id, PILOT_BINDING)
+            .then((profile) =>
+              setBoundResult(JSON.stringify(profile.network ?? null)),
+            )
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'confirm failed',
+              ),
+            )
+        }}
+      >
+        Confirm selected network
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const missing: NodeProfile = {
+            id: 'custom-missing',
+            name: 'Missing node',
+            baseUrl: 'http://127.0.0.1:4444',
+            networkLabel: 'local',
+            dedicated: false,
+          }
+          void app
+            .saveProfile({
+              id: missing.id,
+              name: missing.name,
+              baseUrl: missing.baseUrl,
+              networkLabel: missing.networkLabel,
+              expectedProfile: missing,
+            })
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'save failed',
+              ),
+            )
+        }}
+      >
+        Edit missing profile
+      </button>
+    </div>
+  )
+}
+
+function SelectionProbe({
+  onApp,
+}: {
+  onApp: (app: AppContextValue) => void
+}) {
+  const app = useApp()
+  const [error, setError] = useState('')
+  onApp(app)
+  return (
+    <div>
+      <span data-testid="selection-status">{app.status}</span>
+      <span data-testid="selection-value">
+        {app.selectedProfileId ?? 'none'}
+      </span>
+      <span data-testid="selection-error">{error}</span>
+      <button
+        type="button"
+        onClick={() => {
+          void app.selectProfile('custom-seeded').catch((caught: unknown) => {
+            setError(caught instanceof Error ? caught.message : 'failed')
+          })
+        }}
+      >
+        Select seeded
       </button>
     </div>
   )
@@ -352,6 +813,396 @@ describe('AppProviders', () => {
     )
   })
 
+  it('probes a fresh revised /info response and returns its network binding', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Probe info' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('network-probe-result')).toHaveTextContent(
+        `http://127.0.0.1:4444|${REVISED_INFO.network_id}|${REVISED_INFO.genesis_hash}`,
+      ),
+    )
+    const infoCall = fetchMock.mock.calls.find(
+      ([input]) => String(input) === '/api/helm/info',
+    )
+    expect(infoCall).toBeDefined()
+    expect(new Headers(infoCall?.[1]?.headers).get('X-Helm-Node-URL')).toBe(
+      'http://127.0.0.1:4444',
+    )
+  })
+
+  it('checks the selected profile binding and reports ready or mismatch', async () => {
+    const user = userEvent.setup()
+    let fetchMock = stubConfigAndInfo()
+    const first = render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Check selected connection' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-connection')).toHaveTextContent(
+        'ready',
+      ),
+    )
+    const readyCall = fetchMock.mock.calls.find(
+      ([input]) => String(input) === '/api/helm/info',
+    )
+    expect(
+      new Headers(readyCall?.[1]?.headers).get('X-Helm-Node-URL'),
+    ).toBe('http://helm-node:3333')
+    first.unmount()
+
+    fetchMock = stubConfigAndInfo({ network_id: 'cc'.repeat(32) })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Check selected connection' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-connection')).toHaveTextContent(
+        'mismatch',
+      ),
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(true)
+  })
+
+  it('adds an unbound custom profile and confirms its network with a fresh probe', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'dedicated',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+    expect(screen.getByTestId('network-selected-binding')).toHaveTextContent(
+      'null',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirm selected network' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-bound-result')).toHaveTextContent(
+        REVISED_INFO.network_id,
+      ),
+    )
+    expect(screen.getByTestId('network-error')).toHaveTextContent('')
+    expect(screen.getByTestId('network-selected-binding')).toHaveTextContent(
+      REVISED_INFO.network_id,
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(true)
+  })
+
+  it('rejects an unconfirmed binding when a fresh probe reports a different network', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo({ network_id: 'ff'.repeat(32) })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /different network/i,
+      ),
+    )
+    expect(screen.getByTestId('network-profiles')).not.toHaveTextContent(
+      'Bound node',
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(true)
+  })
+
+  it('allows a same-network URL edit with a fresh probe', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+        'http://127.0.0.1:4444',
+      ),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Edit selected URL' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+        'http://127.0.0.1:5555',
+      ),
+    )
+    expect(screen.getByTestId('network-error')).toHaveTextContent('')
+    const infoUrls = fetchMock.mock.calls
+      .filter(([input]) => String(input) === '/api/helm/info')
+      .map((call) => new Headers(call[1]?.headers).get('X-Helm-Node-URL'))
+    expect(infoUrls).toContain('http://127.0.0.1:5555')
+  })
+
+  it('rejects a different-network URL edit and preserves the saved binding', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo((nodeUrl) =>
+      nodeUrl.endsWith(':5555')
+        ? { network_id: 'ff'.repeat(32) }
+        : {},
+    )
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save bound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+        'http://127.0.0.1:4444',
+      ),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Edit selected URL' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /different network/i,
+      ),
+    )
+    expect(screen.getByTestId('network-selected-url')).toHaveTextContent(
+      'http://127.0.0.1:4444',
+    )
+  })
+
+  it('reports a probe transport failure', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo({}, { rejectInfo: true })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Probe info' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /could not be reached/i,
+      ),
+    )
+    expect(screen.getByTestId('network-probe-result')).toHaveTextContent('')
+  })
+
+  it('rejects stale custom profile snapshots across sequential edits', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Test stale edit' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /changed in another tab/i,
+      ),
+    )
+    expect(screen.getByTestId('network-profiles')).toHaveTextContent(
+      /First rename/u,
+    )
+    expect(screen.getByTestId('network-profiles')).not.toHaveTextContent(
+      /Stale rename/u,
+    )
+  })
+
+  it('aborts an in-flight connection check when selection changes', async () => {
+    const user = userEvent.setup()
+    const configBody = JSON.stringify({
+      dedicatedNode: {
+        name: 'Dedicated Node',
+        baseUrl: 'http://helm-node:3333',
+        networkLabel: 'helm-testnet',
+      },
+    })
+    let infoSignal: AbortSignal | null | undefined
+    let resolveInfo: (response: Response) => void = () => undefined
+    const fetchMock = vi.fn<typeof fetch>((input, init) => {
+      const url = String(input)
+      if (url === '/api/config') {
+        return Promise.resolve(
+          new Response(configBody, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      }
+      if (url === '/api/helm/info') {
+        infoSignal = init?.signal
+        return new Promise<Response>((resolve) => {
+          resolveInfo = resolve
+        })
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Check selected connection' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-connection')).toHaveTextContent(
+        'checking',
+      ),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+    expect(infoSignal?.aborted).toBe(true)
+    resolveInfo(
+      new Response(JSON.stringify(REVISED_INFO), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByTestId('network-connection')).toHaveTextContent('idle')
+  })
+
+  it('reloads custom profiles after a cross-tab sync message', async () => {
+    stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    const otherDb = await openWalletDatabase({ name: DB_NAME })
+    try {
+      const repos = createRepositories(otherDb)
+      await saveCustomProfile(repos.settings, {
+        id: 'custom-external',
+        name: 'External Node',
+        baseUrl: 'http://127.0.0.1:7777',
+        networkLabel: 'ext',
+        dedicated: false,
+      })
+    } finally {
+      otherDb.close()
+    }
+    const externalSync = createVaultSync()
+    externalSync.post({ type: 'sync', at: Date.now() })
+    externalSync.close()
+    await waitFor(() =>
+      expect(screen.getByTestId('network-profiles')).toHaveTextContent(
+        'External Node',
+      ),
+    )
+  })
+
   it('marks the old profile cache stale when a new profile is selected', async () => {
     const user = userEvent.setup()
     render(
@@ -373,5 +1224,389 @@ describe('AppProviders', () => {
     expect(screen.getByTestId('selected-profile-id')).not.toHaveTextContent(
       'dedicated',
     )
+  })
+
+  it('persists the selected profile before publishing cross-tab sync', async () => {
+    const user = userEvent.setup()
+    const db = await openWalletDatabase({ name: DB_NAME })
+    try {
+      await saveCustomProfile(createRepositories(db).settings, {
+        id: 'custom-seeded',
+        name: 'Seeded node',
+        baseUrl: 'http://127.0.0.1:4444',
+        networkLabel: 'local',
+        dedicated: false,
+      })
+    } finally {
+      db.close()
+    }
+    let currentApp: AppContextValue | null = null
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <SelectionProbe onApp={(value) => (currentApp = value)} />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-status')).toHaveTextContent('ready'),
+    )
+    const services = currentApp!.services!
+    const originalPut = services.repos.settings.put.bind(
+      services.repos.settings,
+    )
+    let holdSelectionPut = false
+    let releaseSelectionPut: (() => void) | null = null
+    const putSpy = vi
+      .spyOn(services.repos.settings, 'put')
+      .mockImplementation(async (key, value) => {
+        if (holdSelectionPut && key === SELECTED_PROFILE_KEY) {
+          await new Promise<void>((resolve) => {
+            releaseSelectionPut = resolve
+          })
+        }
+        await originalPut(key, value)
+      })
+    const syncPost = vi.fn()
+    services.sync.post = syncPost
+    holdSelectionPut = true
+
+    await user.click(screen.getByRole('button', { name: 'Select seeded' }))
+    await waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith(SELECTED_PROFILE_KEY, 'custom-seeded'),
+    )
+    expect(syncPost).not.toHaveBeenCalled()
+    expect(screen.getByTestId('selection-value')).toHaveTextContent('dedicated')
+
+    await act(async () => {
+      releaseSelectionPut?.()
+    })
+    await waitFor(() => expect(syncPost).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-value')).toHaveTextContent(
+        'custom-seeded',
+      ),
+    )
+    putSpy.mockRestore()
+  })
+
+  it('does not publish sync or change selection when selection persistence fails', async () => {
+    const user = userEvent.setup()
+    const db = await openWalletDatabase({ name: DB_NAME })
+    try {
+      await saveCustomProfile(createRepositories(db).settings, {
+        id: 'custom-seeded',
+        name: 'Seeded node',
+        baseUrl: 'http://127.0.0.1:4444',
+        networkLabel: 'local',
+        dedicated: false,
+      })
+    } finally {
+      db.close()
+    }
+    let currentApp: AppContextValue | null = null
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <SelectionProbe onApp={(value) => (currentApp = value)} />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-status')).toHaveTextContent('ready'),
+    )
+    const services = currentApp!.services!
+    const originalPut = services.repos.settings.put.bind(
+      services.repos.settings,
+    )
+    const putSpy = vi
+      .spyOn(services.repos.settings, 'put')
+      .mockImplementation(async (key, value) => {
+        if (key === SELECTED_PROFILE_KEY) {
+          throw new Error('selection write failed')
+        }
+        await originalPut(key, value)
+      })
+    const syncPost = vi.fn()
+    services.sync.post = syncPost
+
+    await user.click(screen.getByRole('button', { name: 'Select seeded' }))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-error')).toHaveTextContent(
+        'selection write failed',
+      ),
+    )
+    expect(syncPost).not.toHaveBeenCalled()
+    expect(screen.getByTestId('selection-value')).toHaveTextContent('dedicated')
+    putSpy.mockRestore()
+  })
+
+  it('rejects confirming an already-bound custom profile without probing', async () => {
+    const user = userEvent.setup()
+    const db = await openWalletDatabase({ name: DB_NAME })
+    try {
+      const repos = createRepositories(db)
+      await saveCustomProfile(repos.settings, {
+        id: 'custom-bound',
+        name: 'Bound node',
+        baseUrl: 'http://127.0.0.1:4444',
+        networkLabel: 'local',
+        dedicated: false,
+        network: PILOT_BINDING,
+      })
+      await repos.settings.put(SELECTED_PROFILE_KEY, 'custom-bound')
+    } finally {
+      db.close()
+    }
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'custom-bound',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirm selected network' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /already has a confirmed network binding/i,
+      ),
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(false)
+  })
+
+  it('rejects editing a profile that no longer exists before probing', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Edit missing profile' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /no longer exists/i,
+      ),
+    )
+    expect(screen.getByTestId('network-profiles')).not.toHaveTextContent(
+      'Missing node',
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(false)
+  })
+
+  it('rejects a network confirmation whose fresh probe differs from the reviewed binding', async () => {
+    const user = userEvent.setup()
+    stubConfigAndInfo({ network_id: 'ff'.repeat(32) })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Add unbound custom' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+        /custom-/u,
+      ),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirm selected network' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /different network/i,
+      ),
+    )
+    expect(screen.getByTestId('network-selected-binding')).toHaveTextContent(
+      'null',
+    )
+  })
+
+  it('polls only revised records for matching saved bound profiles using their URLs', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubStatusFetch({
+      'http://127.0.0.1:4444': { network_id: 'cc'.repeat(32) },
+    })
+    const customOther: NodeProfile = {
+      id: 'custom-other',
+      name: 'Other node',
+      baseUrl: 'http://127.0.0.1:4444',
+      networkLabel: 'other',
+      dedicated: false,
+      network: {
+        networkId: 'cc'.repeat(32),
+        genesisHash: REVISED_INFO.genesis_hash,
+      },
+    }
+    await seedVaultAndData({
+      profiles: [customOther],
+      records: [
+        pollingRecord({
+          id: 'dedicated-record',
+          transactionHash: '11'.repeat(32),
+        }),
+        pollingRecord({
+          id: 'custom-record',
+          nodeProfileId: customOther.id,
+          networkId: 'cc'.repeat(32),
+          transactionHash: '22'.repeat(32),
+        }),
+        pollingRecord({
+          id: 'legacy-record',
+          transactionHash: '33'.repeat(32),
+          networkId: undefined,
+        }),
+        pollingRecord({
+          id: 'mismatch-record',
+          nodeProfileId: 'dedicated',
+          networkId: 'cc'.repeat(32),
+          transactionHash: '44'.repeat(32),
+        }),
+        pollingRecord({
+          id: 'deleted-record',
+          nodeProfileId: 'custom-deleted',
+          networkId: REVISED_INFO.network_id,
+          transactionHash: '55'.repeat(32),
+        }),
+      ],
+    })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <PollingProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('poll-profiles')).toHaveTextContent(
+      'custom-other:http://127.0.0.1:4444',
+    )
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-locked')).toHaveTextContent('false'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await waitFor(() => expect(statusCalls(fetchMock)).toHaveLength(2))
+    const calls = statusCalls(fetchMock)
+    expect(calls.map((call) => call.hash).sort()).toEqual([
+      '11'.repeat(32),
+      '22'.repeat(32),
+    ])
+    expect(
+      calls.find((call) => call.hash === '11'.repeat(32))?.nodeUrl,
+    ).toBe('http://helm-node:3333')
+    expect(
+      calls.find((call) => call.hash === '22'.repeat(32))?.nodeUrl,
+    ).toBe('http://127.0.0.1:4444')
+  })
+
+  it('re-evaluates polling after cross-tab profile sync and skips deleted profiles', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubStatusFetch()
+    const custom: NodeProfile = {
+      id: 'custom-bound',
+      name: 'Bound node',
+      baseUrl: 'http://127.0.0.1:4444',
+      networkLabel: 'pilot',
+      dedicated: false,
+      network: { ...PILOT_BINDING },
+    }
+    await seedVaultAndData({
+      profiles: [custom],
+      records: [
+        pollingRecord({
+          id: 'custom-record',
+          nodeProfileId: custom.id,
+          transactionHash: '66'.repeat(32),
+        }),
+      ],
+    })
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <PollingProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-status')).toHaveTextContent('ready'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-locked')).toHaveTextContent('false'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await waitFor(() => expect(statusCalls(fetchMock)).toHaveLength(1))
+
+    const otherDb = await openWalletDatabase({ name: DB_NAME })
+    try {
+      const repos = createRepositories(otherDb)
+      await saveCustomProfile(
+        repos.settings,
+        { ...custom, baseUrl: 'http://127.0.0.1:5555' },
+        custom,
+      )
+    } finally {
+      otherDb.close()
+    }
+    const sync = createVaultSync()
+    sync.post({ type: 'sync', at: Date.now() })
+    sync.close()
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-profiles')).toHaveTextContent(
+        'custom-bound:http://127.0.0.1:5555',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await waitFor(() => expect(statusCalls(fetchMock)).toHaveLength(2))
+    expect(statusCalls(fetchMock).map((call) => call.nodeUrl)).toEqual([
+      'http://127.0.0.1:4444',
+      'http://127.0.0.1:5555',
+    ])
+
+    const deleteDb = await openWalletDatabase({ name: DB_NAME })
+    try {
+      await deleteCustomProfile(
+        createRepositories(deleteDb).settings,
+        'custom-bound',
+      )
+    } finally {
+      deleteDb.close()
+    }
+    const deleteSync = createVaultSync()
+    deleteSync.post({ type: 'sync', at: Date.now() })
+    deleteSync.close()
+    await waitFor(() =>
+      expect(screen.getByTestId('poll-profiles')).not.toHaveTextContent(
+        'custom-bound',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Poll now' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(statusCalls(fetchMock)).toHaveLength(2)
   })
 })

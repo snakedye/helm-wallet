@@ -10,11 +10,12 @@ import {
   toBytes,
   toHex,
   u64be,
-  usizeBe,
 } from './hex'
 import type {
   Hex32,
   Input,
+  OrdinaryOutput,
+  OrdinaryTransaction,
   Output,
   OutputEntry,
   OutputId,
@@ -124,12 +125,19 @@ function witnessBytes(value: string): Uint8Array {
   }
 }
 
-function normalizeOutput(output: Output): NormalizedOutput {
+interface NormalizedOutputFields {
+  amount: bigint
+  data: Hex32
+  commitment: Hex32
+  dataBytes: Uint8Array
+  commitmentBytes: Uint8Array
+}
+
+function normalizeOutputFields(
+  output: Output | OrdinaryOutput,
+): NormalizedOutputFields {
   if (typeof output !== 'object' || output === null) {
     throw new TransactionError('output must be an object', 'INVALID_OUTPUT')
-  }
-  if (output.version !== 1) {
-    throw new TransactionError('output version must be 1', 'INVALID_OUTPUT')
   }
 
   const amount = assertAmount(output.amount, 'output amount')
@@ -142,14 +150,60 @@ function normalizeOutput(output: Output): NormalizedOutput {
   )
 
   return {
+    amount,
+    data: toHex(dataBytes),
+    commitment: toHex(commitmentBytes),
+    dataBytes,
+    commitmentBytes,
+  }
+}
+
+function normalizeOutput(output: Output): NormalizedOutput {
+  if (typeof output !== 'object' || output === null) {
+    throw new TransactionError('output must be an object', 'INVALID_OUTPUT')
+  }
+  if (output.version !== 1) {
+    throw new TransactionError('output version must be 1', 'INVALID_OUTPUT')
+  }
+
+  const fields = normalizeOutputFields(output)
+  return {
     output: {
       version: 1,
-      amount,
-      data: toHex(dataBytes),
-      commitment: toHex(commitmentBytes),
+      amount: fields.amount,
+      data: fields.data,
+      commitment: fields.commitment,
     },
-    parts: [Uint8Array.of(1), u64be(amount), dataBytes, commitmentBytes],
+    parts: [
+      Uint8Array.of(1),
+      u64be(fields.amount),
+      fields.dataBytes,
+      fields.commitmentBytes,
+    ],
   }
+}
+
+function normalizeOrdinaryOutput(output: OrdinaryOutput): Uint8Array[] {
+  if (typeof output !== 'object' || output === null) {
+    throw new TransactionError('output must be an object', 'INVALID_OUTPUT')
+  }
+  if (
+    !Number.isInteger(output.version) ||
+    output.version < 1 ||
+    output.version > 255
+  ) {
+    throw new TransactionError(
+      'output version must be an unsigned nonzero byte',
+      'INVALID_OUTPUT',
+    )
+  }
+  const fields = normalizeOutputFields(output)
+  return [
+    Uint8Array.of(output.version),
+    u64be(fields.amount),
+    fields.dataBytes,
+    fields.commitmentBytes,
+  ]
 }
 
 function normalizeOutpoint(id: OutputId): NormalizedOutpoint {
@@ -210,7 +264,9 @@ export function computeSighash(
   return blake2s(concatBytes(...parts), { dkLen: SIGHASH_BYTES })
 }
 
-export function computeTransactionHash(transaction: Transaction): Uint8Array {
+export function computeTransactionHash(
+  transaction: OrdinaryTransaction,
+): Uint8Array {
   if (typeof transaction !== 'object' || transaction === null) {
     throw new TransactionError('transaction must be an object', 'INVALID_INPUT')
   }
@@ -221,8 +277,8 @@ export function computeTransactionHash(transaction: Transaction): Uint8Array {
     )
   }
 
-  // Rust usize::to_be_bytes is 8 bytes on the supported x86_64 Helm target.
-  const parts: Uint8Array[] = [usizeBe(transaction.inputs.length)]
+  // Protocol counts are fixed-width big-endian u64 values across targets.
+  const parts: Uint8Array[] = [u64be(BigInt(transaction.inputs.length))]
 
   for (const input of transaction.inputs) {
     if (typeof input !== 'object' || input === null) {
@@ -234,10 +290,10 @@ export function computeTransactionHash(transaction: Transaction): Uint8Array {
     parts.push(asBytes(input.public_key, 32, 'input public key', 'INVALID_INPUT'))
   }
 
-  parts.push(usizeBe(transaction.outputs.length))
+  parts.push(u64be(BigInt(transaction.outputs.length)))
 
   for (const output of transaction.outputs) {
-    parts.push(...normalizeOutput(output).parts)
+    parts.push(...normalizeOrdinaryOutput(output))
   }
 
   return blake2s(concatBytes(...parts), { dkLen: 32 })

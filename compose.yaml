@@ -7,9 +7,9 @@ services:
       context: docker/helm-node
       dockerfile: Dockerfile
       args:
-        HELM_COMMIT: 6d695d0eb96af84a1e0346c31205b029287e8c47
+        HELM_COMMIT: 05f13abbc6955182d0cea0127dee2a86e77869b2
     environment:
-      HELM_NETWORK_NAME: ${HELM_NETWORK_NAME:-helm-testnet}
+      HELM_GOSSIP_NAMESPACE: ${HELM_GOSSIP_NAMESPACE:-}
       HELM_API_PORT: "3333"
       # The node API stays on the private Compose network and is reached only
       # through the same-origin wallet gateway.
@@ -19,11 +19,13 @@ services:
       HELM_MIN_RELAY_FEE_RATE: "0"
       HELM_P2P_PORT: "9000"
       HELM_INDEX_DB_PATH: /var/lib/helm/index.db
-      HELM_BLOCK_FILE: /var/lib/helm/blocks.dat
+      HELM_BLOCK_FILE: ${HELM_BLOCK_FILE-/var/lib/helm/blocks.dat}
       # Optional explicit override; empty means generate and persist on first start.
       HELM_SECRET_KEY: ${HELM_SECRET_KEY:-}
+      # Empty by default; there is no legacy bootstrap peer default.
       HELM_BOOTSTRAP_MULTIADDR: ${HELM_BOOTSTRAP_MULTIADDR:-}
-      HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-}
+      HELM_MINING_ENABLED: ${HELM_MINING_ENABLED:-false}
+      HELM_MINING_LAZY: ${HELM_MINING_LAZY:-true}
     # The node API is reachable only on the private Compose network.
     expose:
       - "3333"
@@ -31,18 +33,16 @@ services:
     ports:
       - "${HELM_P2P_PORT:-9000}:9000"
     volumes:
-      - helm-data:/var/lib/helm
+      - helm-v03-data:/var/lib/helm
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     healthcheck:
-      # A quarantined node is process-alive and must not block wallet startup.
+      # Only a successful revised /info response is healthy.
       test:
         - CMD-SHELL
-        - >
-          curl --fail --silent http://127.0.0.1:3333/info >/dev/null ||
-          curl --silent http://127.0.0.1:3333/info | grep -q '"status":"quarantined"'
+        - curl --fail --silent http://127.0.0.1:3333/info >/dev/null
       interval: 10s
       timeout: 5s
       start_period: 20s
@@ -55,11 +55,12 @@ services:
       context: .
       dockerfile: docker/frontend/Dockerfile
       args:
-        HELM_COMMIT: 6d695d0eb96af84a1e0346c31205b029287e8c47
+        HELM_COMMIT: 05f13abbc6955182d0cea0127dee2a86e77869b2
     depends_on:
       helm-node:
-        # Start even when the node is quarantined so the wallet can show the
-        # reindex banner instead of failing startup.
+        # Start even when the node cannot open storage or is otherwise
+        # unhealthy so the wallet can report the unreachable state and show
+        # guidance instead of failing stack startup.
         condition: service_started
     environment:
       HOST: "0.0.0.0"
@@ -67,7 +68,7 @@ services:
       HELM_ALLOWED_HOSTS: ${HELM_ALLOWED_HOSTS:-localhost,127.0.0.1}
       HELM_PUBLIC_ORIGIN: ${HELM_PUBLIC_ORIGIN:-}
       HELM_DEDICATED_NODE_URL: ${HELM_DEDICATED_NODE_URL:-http://helm-node:3333}
-      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-helm-testnet}
+      HELM_GOSSIP_NAMESPACE: ${HELM_GOSSIP_NAMESPACE:-}
     # Loopback only by default. Put HTTPS and access control in front of any
     # non-local exposure instead of changing this binding.
     ports:
@@ -89,4 +90,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  helm-data:
+  helm-v03-data:

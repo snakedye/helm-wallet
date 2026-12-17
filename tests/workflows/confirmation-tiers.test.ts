@@ -11,6 +11,7 @@ import {
 import type { ActivityRecord } from '../../src/lib/storage/db'
 
 const NOW = Date.parse('2026-12-10T12:00:00.000Z')
+const NETWORK_ID = '11'.repeat(32)
 
 function minutesAgo(minutes: number): string {
   return new Date(NOW - minutes * 60_000).toISOString()
@@ -27,6 +28,7 @@ function record(
     transactionHash: '22'.repeat(32),
     accountId: 'account-1',
     nodeProfileId: 'dedicated',
+    networkId: NETWORK_ID,
     recipient: '33'.repeat(32),
     amount: '1000',
     fee: '0',
@@ -76,9 +78,16 @@ describe('confirmation tiering', () => {
     expect(isFastTier(freshButOldUpdate, NOW)).toBe(false)
   })
 
-  it('skips statuses that are not trackable', () => {
+  it('skips statuses that are not trackable and legacy unscoped records', () => {
     expect(confirmationSchedule([record('rejected', 1)], new Map(), NOW)).toHaveLength(0)
     expect(confirmationSchedule([record('submitting', 1)], new Map(), NOW)).toHaveLength(0)
+    expect(
+      confirmationSchedule(
+        [record('submitted', 1, { networkId: undefined })],
+        new Map(),
+        NOW,
+      ),
+    ).toHaveLength(0)
   })
 
   it('marks the age source on every entry', () => {
@@ -123,5 +132,11 @@ describe('per-record due scheduling', () => {
 
   it('returns null when nothing is trackable', () => {
     expect(nextConfirmationDueAt(confirmationSchedule([], new Map(), NOW))).toBe(null)
+  })
+
+  it('ignores legacy records without network scope', () => {
+    const legacy = record('submitted', 0, { id: 'legacy', networkId: undefined })
+    expect(confirmationSchedule([legacy], new Map(), NOW)).toEqual([])
+    expect(nextConfirmationDueAt(confirmationSchedule([legacy], new Map(), NOW))).toBe(null)
   })
 })

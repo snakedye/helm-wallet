@@ -63,4 +63,15 @@ describe('publishing workflow', () => {
     expect(RELEASE).toMatch(/credential/i)
     expect(RELEASE).toMatch(/history rewrite/i)
   })
+
+  it('documents the revised-network fresh-volume cutover and rollback', () => {
+    expect(RELEASE).toContain('helm-v03-data')
+    expect(RELEASE).toContain('HELM_GOSSIP_NAMESPACE')
+    expect(RELEASE).toContain('storage_profile_mismatch')
+    expect(RELEASE).toMatch(/existing `\.env`/i)
+    expect(RELEASE).toMatch(/override Compose defaults/i)
+    expect(RELEASE).toMatch(/IndexedDB v5|v5 database/i)
+    expect(RELEASE).toMatch(/credited work/i)
+    expect(RELEASE).not.toMatch(/delete only .*index\.db|requires? a reindex/i)
+  })
 })

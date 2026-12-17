@@ -1,4 +1,10 @@
-import type { NodeProfile } from './types'
+import { tryWireHex } from './hex'
+import type {
+  BoundNodeProfile,
+  Hex32,
+  NetworkBinding,
+  NodeProfile,
+} from './types'
 
 /** Every failure raised while normalizing a profile or planning a payment. */
 export type PaymentErrorCode =
@@ -43,6 +49,42 @@ function requiredString(value: unknown, label: string): string {
   return value
 }
 
+function normalizeNetworkHex(value: unknown, label: string): Hex32 {
+  const normalized = tryWireHex(value, 32, `node profile ${label}`)
+  if (normalized === undefined) {
+    if (typeof value !== 'string') {
+      throw profileError(`node profile ${label} must be 32 bytes of hexadecimal`)
+    }
+    throw profileError(
+      `node profile ${label} must be exactly 64 lowercase hexadecimal characters`,
+    )
+  }
+  return normalized
+}
+
+function normalizeNetworkBinding(value: unknown): NetworkBinding | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  if (!isRecord(value)) {
+    throw profileError('node profile network binding must be an object')
+  }
+  const keys = Object.keys(value).sort()
+  if (
+    keys.length !== 2 ||
+    keys[0] !== 'genesisHash' ||
+    keys[1] !== 'networkId'
+  ) {
+    throw profileError(
+      'node profile network binding must contain only networkId and genesisHash',
+    )
+  }
+  return {
+    networkId: normalizeNetworkHex(value.networkId, 'networkId'),
+    genesisHash: normalizeNetworkHex(value.genesisHash, 'genesisHash'),
+  }
+}
+
 /**
  * Returns a fresh profile with the display fields normalized for planning and
  * fingerprinting. The generated id and the dedicated flag are preserved.
@@ -70,14 +112,80 @@ export function normalizeNodeProfile(profile: NodeProfile): NodeProfile {
     throw profileError('node profile base URL must not be empty after trimming')
   }
 
+  const network = normalizeNetworkBinding(profile.network)
   return {
     id,
     name,
     baseUrl,
     networkLabel,
     dedicated: profile.dedicated,
+    ...(network === undefined ? {} : { network }),
   }
 }
 
 /** Convenience alias for callers that already know the value is a node profile. */
 export const normalizeProfile = normalizeNodeProfile
+
+/** Returns a canonical 64-character network ID, or undefined when malformed. */
+export function canonicalNetworkId(value: unknown): Hex32 | undefined {
+  return tryWireHex(value, 32, 'network ID')
+}
+
+export function networkBindingsEqual(
+  left: NetworkBinding | undefined,
+  right: NetworkBinding | undefined,
+): boolean {
+  if (left === undefined || right === undefined) {
+    return left === undefined && right === undefined
+  }
+  return (
+    left.networkId === right.networkId &&
+    left.genesisHash === right.genesisHash
+  )
+}
+
+export function nodeProfilesEqual(left: NodeProfile, right: NodeProfile): boolean {
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.baseUrl === right.baseUrl &&
+    left.networkLabel === right.networkLabel &&
+    left.dedicated === right.dedicated &&
+    networkBindingsEqual(left.network, right.network)
+  )
+}
+
+/**
+ * Resolves a saved bound profile for a record's originating network. Missing,
+ * unbound, malformed, or rebound profiles never match.
+ */
+export function resolveBoundProfileForNetwork(
+  profileId: string | null | undefined,
+  networkId: unknown,
+  profiles: readonly NodeProfile[],
+): BoundNodeProfile | undefined {
+  if (profileId === null || profileId === undefined) {
+    return undefined
+  }
+  const canonical = canonicalNetworkId(networkId)
+  if (canonical === undefined) {
+    return undefined
+  }
+  const candidate = profiles.find((profile) => profile.id === profileId)
+  if (candidate === undefined) {
+    return undefined
+  }
+  let normalized: NodeProfile
+  try {
+    normalized = normalizeNodeProfile(candidate)
+  } catch {
+    return undefined
+  }
+  if (normalized.network === undefined) {
+    return undefined
+  }
+  if (normalized.network.networkId !== canonical) {
+    return undefined
+  }
+  return { ...normalized, network: normalized.network }
+}

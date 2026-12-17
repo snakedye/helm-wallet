@@ -23,17 +23,19 @@ import {
 import {
   parseFeeEstimate,
   parseNodeErrorEnvelope,
-  parseNodeInfo,
+  parseRevisedNodeInfo,
   parseTransactionHashBytes,
+  parseTransactionSettlement,
   parseTransactionStatus,
 } from './schemas'
-import type { NodeErrorEnvelope, NodeInfo } from './schemas'
+import type { NodeErrorEnvelope, RevisedNodeInfo } from './schemas'
 import type {
   BroadcastOutcome,
   FeeEstimate,
   Hex32,
   MempoolEntry,
   Transaction,
+  TransactionSettlement,
   TransactionStatus,
   UtxoPage,
 } from './types'
@@ -263,10 +265,7 @@ function errorFromDetail(
   if (status === 429) {
     return new HelmRateLimitedError(message, retryAfterSeconds ?? 60, options)
   }
-  if (
-    status === 503 &&
-    options.apiCode !== 'node_requires_reindex'
-  ) {
+  if (status === 503) {
     return new HelmNodeUnavailableError(message, options)
   }
   return new HelmHttpError(status, message, options)
@@ -351,34 +350,21 @@ export class HelmClient {
   }
 
   /**
-   * Reads `/info`, which carries the node's status, sync state, and tip. A
-   * quarantined node answers `503` with the same structured body, so that case
-   * resolves to a `NodeInfo` rather than a generic HTTP error.
+   * Reads revised `/info`, which carries the node's reported profile, network
+   * identity, work, supply, sync state, and tip. Only the exact revised shape
+   * is accepted; legacy bodies and structured non-2xx responses fail typed.
    */
-  async getInfo(options: HelmRequestOptions = {}): Promise<NodeInfo> {
+  async getInfo(options: HelmRequestOptions = {}): Promise<RevisedNodeInfo> {
     const response = await this.request(INFO_PATH, 'GET', options)
-    if (response.ok) {
-      return decodeResponse(response, parseNodeInfo, 'NodeInfo', options.signal)
+    if (!response.ok) {
+      throw await httpError(response)
     }
-
-    if (response.status === 503) {
-      const text = await readText(response, options.signal)
-      let info: NodeInfo | undefined
-      try {
-        info = parseNodeInfo(text)
-      } catch {
-        info = undefined
-      }
-      if (info !== undefined && info.status === 'quarantined') {
-        return info
-      }
-      throw errorFromDetail(
-        response.status,
-        await nodeErrorFromText(text),
-        retryAfterFrom(response),
-      )
-    }
-    throw await httpError(response)
+    return decodeResponse(
+      response,
+      parseRevisedNodeInfo,
+      'NodeInfo',
+      options.signal,
+    )
   }
 
   async getAddressUtxos(
@@ -425,6 +411,33 @@ export class HelmClient {
     )
   }
 
+  async getTransactionSettlement(
+    hash: Hex32,
+    options: HelmRequestOptions = {},
+  ): Promise<TransactionSettlement> {
+    const normalizedHash = normalizeWireHash(hash, 'transaction hash')
+    const response = await this.request(
+      `${TRANSACTIONS_PATH}/${normalizedHash}/settlement`,
+      'GET',
+      options,
+    )
+    if (!response.ok) {
+      throw await httpError(response)
+    }
+    const settlement = await decodeResponse(
+      response,
+      parseTransactionSettlement,
+      'transaction settlement',
+      options.signal,
+    )
+    if (settlement.tx_hash !== normalizedHash) {
+      throw new HelmIncompatibleResponseError(
+        'transaction settlement response does not match the requested transaction hash',
+      )
+    }
+    return settlement
+  }
+
   async getFeeEstimate(
     txVsize?: bigint,
     options: HelmRequestOptions = {},
@@ -453,8 +466,8 @@ export class HelmClient {
   /**
    * Submits exactly one signed transaction and classifies the pinned node's
    * broadcast responses. Only a matching 201 or a matching pending duplicate
-   * is success. Conflict, invalid, bad request, and reindex are definitive
-   * rejections; every other failure is ambiguous and must be persisted as
+   * is success. Conflict, invalid, and bad request are definitive rejections;
+   * every other failure is ambiguous and must be persisted as
    * submission_unknown.
    */
   async broadcastTransaction(
@@ -567,14 +580,6 @@ export class HelmClient {
         `The node rejected the request as invalid.${
           detail.text ? ` (${detail.text})` : ''
         }`,
-        detail,
-      )
-    }
-
-    if (status === 503 && code === 'node_requires_reindex') {
-      throw broadcastRejection(
-        503,
-        'The node requires a reindex. The payment was not sent.',
         detail,
       )
     }

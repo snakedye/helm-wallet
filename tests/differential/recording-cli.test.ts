@@ -1,8 +1,17 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+import { stringify as stringifyLosslessJson } from 'lossless-json'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-import { accountFromSecretKey } from '../../src/lib/helm/address'
-import { strip0x, toHex, usizeBe } from '../../src/lib/helm/hex'
-import { planPayment } from '../../src/lib/helm/payment'
+import { accountFromSecretKey, deriveAddressData } from '../../src/lib/helm/address'
+import { MAX_U64, strip0x, toHex, u64be } from '../../src/lib/helm/hex'
+import {
+  decodeOrdinaryTransaction,
+  parseJson,
+  stringifyTransaction,
+} from '../../src/lib/helm/json'
+import { PaymentError, planPayment } from '../../src/lib/helm/payment'
 import {
   computeSighash,
   computeTransactionHash,
@@ -12,6 +21,8 @@ import {
 } from '../../src/lib/helm/transaction'
 import type {
   NodeProfile,
+  OrdinaryOutput,
+  OrdinaryTransaction,
   Output,
   OutputEntry,
   OutputId,
@@ -25,11 +36,13 @@ import {
   deterministicSecret,
 } from './fixtures'
 import {
+  HASH_COUNT_WIDTH_BYTES,
   HELM_COMMIT,
   prepareDifferential,
   runCli,
   runFixture,
   type DifferentialBuild,
+  type RustFixtureOutputWire,
   type RustFixtureResult,
 } from './helm-source'
 import { startRecordingStub } from './stub'
@@ -40,6 +53,10 @@ const NODE_PROFILE: NodeProfile = {
   baseUrl: 'http://127.0.0.1:9',
   networkLabel: 'differential',
   dedicated: true,
+  network: {
+    networkId: '1dc7e959721e15baab59554736bcb39341512a958c1256af31647210ee0c0296',
+    genesisHash: 'a8d58ddd62444c14a036b3a1d33d97b4f7e82f6abb808835905ccbf51aa36afc',
+  },
 }
 
 interface CliSendReport {
@@ -49,27 +66,9 @@ interface CliSendReport {
   amount: bigint
   recipient: string
   change: bigint
+  fee: bigint
   transactionHash: string
   status: string
-}
-
-interface WireInput {
-  output_id: { tx_hash: string; index: number }
-  public_key: string
-  witness: string
-  signature: string
-}
-
-interface WireOutput {
-  version: number
-  amount: number
-  data: string
-  commitment: string
-}
-
-interface WireTransaction {
-  inputs: WireInput[]
-  outputs: WireOutput[]
 }
 
 const EXACT_MATCH_FIXTURES = await buildExactMatchFixtures(36)
@@ -120,39 +119,45 @@ function parseCliReport(stdout: string): CliSendReport {
     amount: units('Amount'),
     recipient: text('Recipient'),
     change: units('Change'),
+    fee: units('Fee'),
     transactionHash: text('Transaction Hash'),
     status: text('Status'),
   }
 }
 
 function parseWireTransaction(raw: string): Transaction {
-  const wire = JSON.parse(raw) as WireTransaction
-
+  const transaction = decodeOrdinaryTransaction(parseJson(raw))
+  if (transaction.outputs.some((output) => output.version !== 1)) {
+    throw new Error('CLI transaction contains a non-V1 output')
+  }
   return {
-    inputs: wire.inputs.map((input) => ({
-      output_id: {
-        tx_hash: normalizeHex(input.output_id.tx_hash),
-        index: input.output_id.index,
-      },
-      public_key: normalizeHex(input.public_key),
-      witness: input.witness,
-      signature: normalizeHex(input.signature),
+    inputs: transaction.inputs,
+    outputs: transaction.outputs.map((output) => ({
+      version: 1,
+      amount: output.amount,
+      data: output.data,
+      commitment: output.commitment,
     })),
-    outputs: wire.outputs.map((output) => {
-      if (output.version !== 1) {
-        throw new Error(`unexpected output version ${output.version}`)
-      }
-      return {
-        version: 1,
-        amount: BigInt(output.amount),
-        data: normalizeHex(output.data),
-        commitment: normalizeHex(output.commitment),
-      }
-    }),
   }
 }
 
-function parseRustTransaction(result: RustFixtureResult): Transaction {
+function parseRustOutput(output: RustFixtureOutputWire): OrdinaryOutput {
+  if (
+    !Number.isInteger(output.version) ||
+    output.version < 1 ||
+    output.version > 255
+  ) {
+    throw new Error(`unexpected output version ${output.version}`)
+  }
+  return {
+    version: output.version,
+    amount: output.amount,
+    data: normalizeHex(output.data),
+    commitment: normalizeHex(output.commitment),
+  }
+}
+
+function parseRustTransaction(result: RustFixtureResult): OrdinaryTransaction {
   return {
     inputs: result.transaction.inputs.map((input) => ({
       output_id: {
@@ -163,17 +168,7 @@ function parseRustTransaction(result: RustFixtureResult): Transaction {
       witness: input.witness,
       signature: normalizeHex(input.signature),
     })),
-    outputs: result.transaction.outputs.map((output) => {
-      if (output.version !== 1) {
-        throw new Error(`unexpected output version ${output.version}`)
-      }
-      return {
-        version: 1,
-        amount: BigInt(output.amount),
-        data: normalizeHex(output.data),
-        commitment: normalizeHex(output.commitment),
-      }
-    }),
+    outputs: result.transaction.outputs.map(parseRustOutput),
   }
 }
 
@@ -186,10 +181,14 @@ function expectRustParity(
   const transaction = parseRustTransaction(result)
   const sighash = toHex(computeSighash(outpoints, outputs))
 
-  expect(result.usize_bytes).toBe(8)
+  expect(result.hash_count_width_bytes).toBe(HASH_COUNT_WIDTH_BYTES)
+  expect(result.hash_count_width_bytes).toBe(8)
   expect(normalizeHex(result.sighash)).toBe(sighash)
   expect(normalizeHex(result.hash)).toBe(signed.hash)
   expect(transaction).toEqual(signed.payload)
+  expect(stringifyTransaction(signed.payload)).toBe(
+    stringifyLosslessJson(result.transaction),
+  )
   expect(result.signatures.map(normalizeHex)).toEqual(
     signed.payload.inputs.map((input) => input.signature),
   )
@@ -211,9 +210,17 @@ beforeAll(async () => {
 }, 900_000)
 
 describe('pinned recording helm-cli exact-match parity', () => {
-  it('records the pinned source revision and fixture coverage', () => {
+  it('records the pinned source revision, cache provenance, and fixture coverage', () => {
     expect(build.revision).toBe(HELM_COMMIT)
     expect(build.sourceMode).toMatch(/^(github-clone|env:HELM_SOURCE_DIR)$/)
+    for (const name of ['build-info.json', `build-info-${HELM_COMMIT}.json`]) {
+      const info = JSON.parse(
+        readFileSync(resolve(build.cacheRoot, name), 'utf8'),
+      ) as Record<string, unknown>
+      expect(info.revision).toBe(HELM_COMMIT)
+      expect(info.checkout).toBe(build.checkout)
+      expect(info.hashCountWidthBytes).toBe(HASH_COUNT_WIDTH_BYTES)
+    }
     expect(EXACT_MATCH_FIXTURES.length).toBeGreaterThanOrEqual(32)
     expect(new Set(EXACT_MATCH_FIXTURES.map((fixture) => fixture.secretKeyHex)).size).toBe(
       EXACT_MATCH_FIXTURES.length,
@@ -287,10 +294,13 @@ describe('pinned recording helm-cli exact-match parity', () => {
         expect(normalizeHex(report.recipient)).toBe(fixture.recipient)
         expect(report.change).toBe(fixture.total - fixture.amount)
         expect(report.status).toContain('Success')
-        expect(normalizeHex(report.transactionHash)).toBe('00'.repeat(32))
+        expect(normalizeHex(report.transactionHash)).toBe(signed.hash)
 
         const captured = parseWireTransaction(stub.transactionRequests[0].body)
         expect(captured).toEqual(signed.payload)
+        expect(stub.transactionRequests[0].body).toBe(
+          stringifyTransaction(signed.payload),
+        )
 
         for (const [index, input] of captured.inputs.entries()) {
           expect(input.output_id).toEqual(fixture.utxos[index].id)
@@ -458,7 +468,7 @@ describe('pinned helm-core policy differentials', () => {
       await accountFromSecretKey(deterministicSecret('policy:arbitrary:recipient'))
     ).address
     const outpoints: OutputId[] = [
-      { tx_hash: deterministicHash('policy:arbitrary:outpoint:0'), index: 200 },
+      { tx_hash: deterministicHash('policy:arbitrary:outpoint:0'), index: 255 },
       { tx_hash: deterministicHash('policy:arbitrary:outpoint:1'), index: 0 },
     ]
     const outputs: Output[] = [
@@ -484,23 +494,319 @@ describe('pinned helm-core policy differentials', () => {
     expect(signed.payload.inputs[0].signature).toBe(signed.payload.inputs[1].signature)
   })
 
-  it('uses 8-byte usize count vectors for one, two, and three inputs', async () => {
-    expect(process.arch).toBe('x64')
-    expect(usizeBe(1)).toHaveLength(8)
-    expect(toHex(usizeBe(1))).toBe('0000000000000001')
-    expect(toHex(usizeBe(256))).toBe('0000000000000100')
+  it('matches helm-core V1 address derivation and data-tagged recipient parity at index 255', async () => {
+    const secret = deterministicSecret('policy:data-tagged')
+    const account = await accountFromSecretKey(secret)
+    const recipientAccount = await accountFromSecretKey(
+      deterministicSecret('policy:data-tagged:recipient'),
+    )
+    const data = deterministicHash('policy:data-tagged:data')
+    const recipientAddress = deriveAddressData(
+      recipientAccount.publicKeyHex,
+      data,
+    )
+    const amount = 123_456_789n
 
-    for (const inputCount of [1, 2, 3]) {
-      const secret = deterministicSecret(`usize:${inputCount}`)
+    const derived = await runFixture({
+      outpoints: [],
+      outputs: [],
+      secrets: [secretHex(secret)],
+      v1Outputs: [
+        {
+          publicKey: recipientAccount.publicKeyHex,
+          amount,
+          data,
+        },
+      ],
+    })
+    expect(derived.hash_count_width_bytes).toBe(HASH_COUNT_WIDTH_BYTES)
+    expect(derived.v1_outputs).toHaveLength(1)
+    expect(parseRustOutput(derived.v1_outputs[0])).toEqual({
+      version: 1,
+      amount,
+      data,
+      commitment: recipientAddress,
+    })
+
+    const utxo: OutputEntry = {
+      id: {
+        tx_hash: deterministicHash('policy:data-tagged:utxo'),
+        index: 255,
+      },
+      output: {
+        version: 1,
+        amount: 200_000_000n,
+        data: ZERO32,
+        commitment: account.address,
+      },
+    }
+    const plan = planPayment({
+      accountId: 'policy-data-tagged',
+      nodeProfile: NODE_PROFILE,
+      senderAddress: account.address,
+      recipient: recipientAddress,
+      recipientData: data,
+      amount,
+      utxos: [utxo],
+    })
+    expect(plan.outputs).toEqual([
+      { version: 1, amount, data, commitment: recipientAddress },
+      {
+        version: 1,
+        amount: 200_000_000n - amount,
+        data: ZERO32,
+        commitment: account.address,
+      },
+    ])
+
+    const signed = await signPayment(plan, account.secretKey)
+    const rust = await runFixture({
+      outpoints: [utxo.id],
+      outputs: plan.outputs,
+      secrets: [secretHex(secret)],
+    })
+    expectRustParity(signed, rust, [utxo.id], plan.outputs)
+    const parsed = parseRustTransaction(rust)
+    expect(parsed.inputs[0].output_id.index).toBe(255)
+    expect(parsed.outputs[0].data).toBe(data)
+    expect(parsed.outputs[0].commitment).toBe(recipientAddress)
+  })
+
+  it('matches helm-core with unsigned 64-bit amounts across the full range', async () => {
+    const secret = deterministicSecret('policy:large-u64')
+    const account = await accountFromSecretKey(secret)
+    const recipient = (
+      await accountFromSecretKey(deterministicSecret('policy:large-u64:recipient'))
+    ).address
+    const outpoint: OutputId = {
+      tx_hash: deterministicHash('policy:large-u64:outpoint'),
+      index: 255,
+    }
+
+    const exactMaxOutputs = [createOutput(MAX_U64, recipient)]
+    const exactMaxSigned = await signTransaction({
+      outpoints: [outpoint],
+      outputs: exactMaxOutputs,
+      secretKey: account.secretKey,
+    })
+    const exactMaxRust = await runFixture({
+      outpoints: [outpoint],
+      outputs: exactMaxOutputs,
+      secrets: [secretHex(secret)],
+    })
+    expectRustParity(
+      exactMaxSigned,
+      exactMaxRust,
+      [outpoint],
+      exactMaxOutputs,
+    )
+    expect(exactMaxRust.transaction.outputs[0].amount).toBe(MAX_U64)
+
+    const amount = MAX_U64 - 10_000n
+    const fee = 37n
+    const change = 10_000n - fee
+    const utxo: OutputEntry = {
+      id: { tx_hash: deterministicHash('policy:large-u64:utxo'), index: 255 },
+      output: {
+        version: 1,
+        amount: MAX_U64,
+        data: ZERO32,
+        commitment: account.address,
+      },
+    }
+    const plan = planPayment({
+      accountId: 'policy-large-u64',
+      nodeProfile: NODE_PROFILE,
+      senderAddress: account.address,
+      recipient,
+      amount,
+      fee,
+      utxos: [utxo],
+    })
+    expect(plan.outputs[0].amount).toBe(amount)
+    expect(plan.outputs[1].amount).toBe(change)
+
+    const signed = await signPayment(plan, account.secretKey)
+    const rust = await runFixture({
+      outpoints: [utxo.id],
+      outputs: plan.outputs,
+      secrets: [secretHex(secret)],
+    })
+    expectRustParity(signed, rust, [utxo.id], plan.outputs)
+    expect(rust.transaction.outputs[0].amount).toBe(amount)
+    expect(rust.transaction.outputs[1].amount).toBe(change)
+    expect(rust.transaction.outputs[0].amount).toBeGreaterThan(
+      BigInt(Number.MAX_SAFE_INTEGER),
+    )
+
+    const stub = await startRecordingStub([utxo])
+    try {
+      const cli = await runCli({
+        peer: stub.url,
+        secretKeyHex: secretHex(secret),
+        recipient,
+        amount,
+        fee,
+      })
+      expect(cli.status, cli.stderr).toBe(0)
+      expect(stub.transactionRequests).toHaveLength(1)
+      const report = parseCliReport(cli.stdout)
+      expect(report.spendableBalance).toBe(MAX_U64)
+      expect(report.amount).toBe(amount)
+      expect(report.fee).toBe(fee)
+      expect(report.change).toBe(change)
+      expect(normalizeHex(report.hash)).toBe(signed.hash)
+      const body = stub.transactionRequests[0].body
+      expect(parseWireTransaction(body)).toEqual(signed.payload)
+      expect(body).toBe(stringifyTransaction(signed.payload))
+    } finally {
+      await stub.close()
+    }
+  })
+
+  it('matches the helm-core read-only transaction hash for a V3 output', async () => {
+    const secret = deterministicSecret('policy:v3-readonly')
+    const account = await accountFromSecretKey(secret)
+    const outpoint: OutputId = {
+      tx_hash: deterministicHash('policy:v3-readonly:outpoint'),
+      index: 255,
+    }
+    const output: OrdinaryOutput = {
+      version: 3,
+      amount: MAX_U64,
+      data: deterministicHash('policy:v3-readonly:data'),
+      commitment: deterministicHash('policy:v3-readonly:commitment'),
+    }
+
+    const rust = await runFixture({
+      outpoints: [outpoint],
+      outputs: [output],
+      secrets: [secretHex(secret)],
+    })
+    expect(rust.hash_count_width_bytes).toBe(HASH_COUNT_WIDTH_BYTES)
+    expect(parseRustTransaction(rust).outputs).toEqual([output])
+    expect(rust.transaction.outputs[0].version).toBe(3)
+
+    const transaction: OrdinaryTransaction = {
+      inputs: [
+        {
+          output_id: outpoint,
+          public_key: account.publicKeyHex,
+          witness: '',
+          signature: rust.signatures[0]!,
+        },
+      ],
+      outputs: [output],
+    }
+    expect(toHex(computeTransactionHash(transaction))).toBe(
+      normalizeHex(rust.hash),
+    )
+  })
+
+  it('keeps the wallet at 255 inputs while the CLI takes 256', async () => {
+    const secret = deterministicSecret('policy:255-input-cap')
+    const account = await accountFromSecretKey(secret)
+    const recipient = (
+      await accountFromSecretKey(deterministicSecret('policy:255-input-cap:recipient'))
+    ).address
+    const utxos: OutputEntry[] = Array.from({ length: 256 }, (_, index) => ({
+      id: {
+        tx_hash: deterministicHash(`policy:255-input-cap:utxo:${index}`),
+        index: index % 256,
+      },
+      output: {
+        version: 1,
+        amount: index < 255 ? 10n : 1_000n,
+        data: ZERO32,
+        commitment: account.address,
+      },
+    }))
+    const amount = 2_541n
+
+    const plan = planPayment({
+      accountId: 'policy-255-input-cap',
+      nodeProfile: NODE_PROFILE,
+      senderAddress: account.address,
+      recipient,
+      amount,
+      utxos,
+    })
+    expect(plan.selectedUtxos).toHaveLength(255)
+    expect(plan.selectedUtxos).toEqual(utxos.slice(0, 255))
+    expect(plan.outputs).toEqual([
+      { version: 1, amount, data: ZERO32, commitment: recipient },
+      { version: 1, amount: 9n, data: ZERO32, commitment: account.address },
+    ])
+
+    const signed = await signPayment(plan, account.secretKey)
+    const rust = await runFixture({
+      outpoints: plan.selectedUtxos.map((entry) => entry.id),
+      outputs: plan.outputs,
+      secrets: [secretHex(secret)],
+    })
+    expectRustParity(
+      signed,
+      rust,
+      plan.selectedUtxos.map((entry) => entry.id),
+      plan.outputs,
+    )
+
+    const stub = await startRecordingStub(utxos)
+    try {
+      const cli = await runCli({
+        peer: stub.url,
+        secretKeyHex: secretHex(secret),
+        recipient,
+        amount,
+      })
+      expect(cli.status, cli.stderr).toBe(0)
+      const report = parseCliReport(cli.stdout)
+      expect(report.spendableBalance).toBe(3_550n)
+      expect(report.change).toBe(1_009n)
+      const captured = parseWireTransaction(stub.transactionRequests[0].body)
+      expect(captured.inputs.map((input) => input.output_id)).toEqual(
+        utxos.map((entry) => entry.id),
+      )
+      const cliRust = await runFixture({
+        outpoints: utxos.map((entry) => entry.id),
+        outputs: captured.outputs,
+        secrets: [secretHex(secret)],
+      })
+      expect(captured).toEqual(parseRustTransaction(cliRust))
+      expect(normalizeHex(report.hash)).toBe(normalizeHex(cliRust.hash))
+    } finally {
+      await stub.close()
+    }
+
+    expect(() =>
+      planPayment({
+        accountId: 'policy-256-inputs',
+        nodeProfile: NODE_PROFILE,
+        senderAddress: account.address,
+        recipient,
+        amount: 3_000n,
+        utxos,
+      }),
+    ).toThrow(PaymentError)
+  })
+
+  it('uses fixed-width 8-byte u64 count vectors for 0, 1, 2, and 255 inputs and outputs', async () => {
+    expect(u64be(0n)).toHaveLength(8)
+    expect(u64be(1n)).toHaveLength(8)
+    expect(toHex(u64be(1n))).toBe('0000000000000001')
+    expect(toHex(u64be(256n))).toBe('0000000000000100')
+
+    for (const inputCount of [0, 1, 2, 255]) {
+      const secret = deterministicSecret(`u64-input:${inputCount}`)
       const account = await accountFromSecretKey(secret)
       const recipient = (
-        await accountFromSecretKey(deterministicSecret(`usize:${inputCount}:recipient`))
+        await accountFromSecretKey(deterministicSecret(`u64-input:${inputCount}:recipient`))
       ).address
       const outpoints: OutputId[] = Array.from({ length: inputCount }, (_, index) => ({
-        tx_hash: deterministicHash(`usize:${inputCount}:outpoint:${index}`),
-        index,
+        tx_hash: deterministicHash(`u64-input:${inputCount}:outpoint:${index}`),
+        index: index % 256,
       }))
-      const outputs = [createOutput(BigInt(100 * inputCount), recipient)]
+      const outputs = [createOutput(BigInt(100 * Math.max(inputCount, 1)), recipient)]
       const signed = await signTransaction({
         outpoints,
         outputs,
@@ -512,9 +818,52 @@ describe('pinned helm-core policy differentials', () => {
         secrets: [secretHex(secret)],
       })
 
-      expect(rust.usize_bytes).toBe(8)
+      expect(rust.hash_count_width_bytes).toBe(8)
       expectRustParity(signed, rust, outpoints, outputs)
       expect(toHex(computeTransactionHash(signed.payload))).toBe(signed.hash)
     }
+
+    for (const outputCount of [0, 1, 2, 255]) {
+      const secret = deterministicSecret(`u64-output:${outputCount}`)
+      const account = await accountFromSecretKey(secret)
+      const recipient = (
+        await accountFromSecretKey(deterministicSecret(`u64-output:${outputCount}:recipient`))
+      ).address
+      const outpoint: OutputId = {
+        tx_hash: deterministicHash(`u64-output:${outputCount}:outpoint`),
+        index: 255,
+      }
+      const outputs = Array.from({ length: outputCount }, (_, index) =>
+        createOutput(BigInt(index + 1) * 100n, index === 0 ? recipient : account.address),
+      )
+      const signed = await signTransaction({
+        outpoints: [outpoint],
+        outputs,
+        secretKey: account.secretKey,
+      })
+      const rust = await runFixture({
+        outpoints: [outpoint],
+        outputs,
+        secrets: [secretHex(secret)],
+      })
+
+      expect(rust.hash_count_width_bytes).toBe(8)
+      expectRustParity(signed, rust, [outpoint], outputs)
+      expect(toHex(computeTransactionHash(signed.payload))).toBe(signed.hash)
+    }
+
+    const secret = deterministicSecret('u64-input:256')
+    const account = await accountFromSecretKey(secret)
+    const tooManyOutpoints: OutputId[] = Array.from({ length: 256 }, (_, index) => ({
+      tx_hash: deterministicHash(`u64-input:256:outpoint:${index}`),
+      index: 0,
+    }))
+    await expect(
+      signTransaction({
+        outpoints: tooManyOutpoints,
+        outputs: [createOutput(100n, account.address)],
+        secretKey: account.secretKey,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   })
 })
