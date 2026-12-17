@@ -85,7 +85,7 @@ The dedicated profile comes from `GET /api/config` and carries the compiled-in H
 - Credentials, query strings, fragments, encoded separators, and dot segments are rejected.
 - Before a custom profile is used for financial reads, the wallet probes `/info` and shows the reported gossip namespace, network ID, and Genesis hash for confirmation. A custom profile may be saved unbound when the probe fails or confirmation is deferred, but it stays blocked until **Confirm network** succeeds.
 - Editing a bound profile URL requires a fresh probe on the same network. A different network requires a new profile; a shared Genesis with a different network ID is still a mismatch.
-- The network label is a user-assigned display label. Revised `/info` reports the node's network identity, and the wallet compares it with the profile binding to catch accidental switches, but a dishonest node can lie about its reported identity. A successful check proves neither honest balances nor synchronization.
+- The dedicated network label uses the configured gossip namespace or defaults to `Helm 0.3`. Custom network labels are user-assigned. Revised `/info` reports the node's network identity, and the wallet compares it with the profile binding to catch accidental switches, but a dishonest node can lie about its reported identity. A successful check proves neither honest balances nor synchronization.
 - Plain HTTP shows a warning; use HTTPS for any node that is not local.
 
 ## Upgrading to the revised Helm network
@@ -117,7 +117,7 @@ The gateway can reach private addresses for local and container nodes. Keep the 
 | `WALLET_PORT` | Loopback host port for the wallet |
 | `HELM_P2P_PORT` | Published Helm peer-to-peer port |
 | `HELM_BLOCK_FILE` | Full block store path. Keep the default for full storage or set it empty on fresh storage for a pruned node. |
-| `HELM_GOSSIP_NAMESPACE` | Optional peer gossip namespace. Network identity comes from the node build. |
+| `HELM_GOSSIP_NAMESPACE` | Optional peer gossip namespace and dedicated wallet network label. An empty value displays `Helm 0.3` in the wallet. Network identity comes from the node build. |
 | `HELM_BOOTSTRAP_MULTIADDR` | Optional peer bootstrap address; empty by default with no legacy peer default |
 | `HELM_MINING_ENABLED` | Enable mining. Defaults to `false`. |
 | `HELM_MINING_LAZY` | Mine only with a nonempty mempool when mining is enabled. Defaults to `true`. |
@@ -125,7 +125,6 @@ The gateway can reach private addresses for local and container nodes. Keep the 
 | `HELM_ALLOWED_HOSTS` | Bare Host names accepted by the gateway |
 | `HELM_PUBLIC_ORIGIN` | Exact external HTTPS origin behind a reverse proxy |
 | `HELM_DEDICATED_NODE_URL` | Internal node URL preconfigured in the wallet |
-| `HELM_DEDICATED_NETWORK_LABEL` | User-visible label for that node (default `Helm 0.3`) |
 
 A generated node key is stored in `helm-v03-data` with mode `0600`. `docker compose down -v` deletes the current node key and ledger.
 

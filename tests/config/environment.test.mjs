@@ -79,7 +79,6 @@ describe('local environment safety', () => {
 describe('revised environment example', () => {
   it('ships Helm 0.3 defaults with no bootstrap peer and mining disabled', () => {
     expect(EXAMPLE).toMatch(/^HELM_GOSSIP_NAMESPACE=\s*$/mu)
-    expect(EXAMPLE).toContain('HELM_DEDICATED_NETWORK_LABEL=Helm 0.3')
     expect(EXAMPLE).toMatch(/^HELM_BOOTSTRAP_MULTIADDR=\s*$/mu)
     expect(EXAMPLE).toMatch(/^HELM_MINING_ENABLED=false$/mu)
     expect(EXAMPLE).not.toContain('helm-testnet')

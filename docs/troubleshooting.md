@@ -40,7 +40,7 @@ The node answered but did not return the exact revised `/info` fields, or return
 
 A revised node requires fresh or matching revised storage. Legacy v1 storage, storage for another network profile, or an unsupported schema fails startup with `storage_profile_mismatch`. An unclean index may undergo redb recovery before the identity check. The wallet cannot repair node storage and shows the node as unreachable. There is no legacy quarantine or reindex flow; do not delete `index.db` to attempt a reindex.
 
-1. Stop the old stack and back up the encrypted wallet vault. Review any existing `.env` values because they override Compose defaults, including the gossip namespace, bootstrap peer, dedicated label, and mining setting.
+1. Stop the old stack and back up the encrypted wallet vault. Review any existing `.env` values because they override Compose defaults, including the gossip namespace, bootstrap peer, and mining setting.
 2. Use a fresh volume when moving from an earlier chain.
 3. Start the revised stack with the fresh `helm-v03-data` volume mounted at `/var/lib/helm`.
 4. Check the node logs for `storage_profile_mismatch` and confirm a successful `/info` response.

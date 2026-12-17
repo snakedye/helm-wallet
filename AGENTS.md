@@ -69,7 +69,7 @@ The UI uses `HelmClient`, the vault service, and workflow modules with runtime n
 - Use typed errors and type guards from the owning module. Do not branch on error message strings.
 - Current-UTXO search is the only supported balance source. Helm has no complete history API, so activity must not claim complete chain history.
 - Wallet reads and spending are V1-only. Decode structurally valid nonzero output versions for listings and mempool reads, exclude V0, and classify every non-V1 version as unsupported; never select non-V1 outputs or infer ownership from public-key matches alone.
-- Helm 0.3 `/info` reports the gossip namespace, network ID, and Genesis hash. Node profiles bind the expected network ID and Genesis; a dishonest node can lie about its reported identity, and node display labels are user-assigned.
+- Helm 0.3 `/info` reports the gossip namespace, network ID, and Genesis hash. Node profiles bind the expected network ID and Genesis; a dishonest node can lie about its reported identity, and profile labels are display metadata.
 - Legacy unscoped financial records remain local history only. Never infer network scope from a reused profile ID or use legacy records for live balances, pending receipt matching, or polling.
 - Credited work belongs to on-demand transaction detail settlement lookups tied to the originating bound profile. Show confirmations and exact credited work together only for canonical settlement responses; do not poll settlement in the background.
 

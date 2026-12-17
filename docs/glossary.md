@@ -13,9 +13,9 @@
 - **Wallet gateway** — the same-origin `/api/helm` server that forwards a fixed
   route table to the selected node.
 - **Node profile** — a user-named node URL, optional display label, and expected
-  network binding (network ID and Genesis hash) once confirmed. The display label
-  is user-assigned; unbound custom profiles stay blocked from financial reads
-  until their network is confirmed.
+  network binding (network ID and Genesis hash) once confirmed. Custom labels
+  are user-assigned. The dedicated label comes from deployment settings.
+  Unbound custom profiles stay blocked until their network is confirmed.
 - **Vault** — the password-encrypted local store of keys and metadata.
 - **Address commitment / data** — an address is a 32-byte commitment; data is an
   optional 32-byte tag. Ownership requires both to match.

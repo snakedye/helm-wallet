@@ -148,7 +148,7 @@ Open **Settings → Node profiles**.
 - On a mismatch, the view shows the expected and reported identity so you can reconnect to the intended network or add a separate profile. Technical details show the reported gossip namespace, full network ID and Genesis hash, cumulative work, solved and announced difficulty, tip height, and peers.
 - Switching profiles marks cached data stale, scopes new reads to the profile binding, and clears any prepared payment.
 
-The network label is a user-assigned display label. Revised `/info` reports a network identity assertion that the wallet compares with the profile binding, so accidental switches are visible, but a dishonest node can lie about its reported identity. A successful `/info` check does not prove synchronization or honest balances, and the check and following requests are separate.
+The dedicated network label is set by the deployment. Custom node profiles use your own display labels. Revised `/info` reports a network identity assertion that the wallet compares with the profile binding, so accidental switches are visible, but a dishonest node can lie about its reported identity. A successful `/info` check does not prove synchronization or honest balances, and the check and following requests are separate.
 
 ## 10. Backup and restore
 

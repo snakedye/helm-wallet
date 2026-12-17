@@ -68,7 +68,7 @@ services:
       HELM_ALLOWED_HOSTS: ${HELM_ALLOWED_HOSTS:-localhost,127.0.0.1}
       HELM_PUBLIC_ORIGIN: ${HELM_PUBLIC_ORIGIN:-}
       HELM_DEDICATED_NODE_URL: ${HELM_DEDICATED_NODE_URL:-http://helm-node:3333}
-      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-Helm 0.3}
+      HELM_GOSSIP_NAMESPACE: ${HELM_GOSSIP_NAMESPACE:-}
     # Loopback only by default. Put HTTPS and access control in front of any
     # non-local exposure instead of changing this binding.
     ports:

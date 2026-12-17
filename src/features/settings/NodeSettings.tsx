@@ -296,7 +296,8 @@ export function NodeSettings() {
                             {profile.baseUrl}
                           </span>
                           <span className="mt-1 block text-sm text-muted">
-                            Network label: {profile.networkLabel} (user-assigned)
+                            Network label: {profile.networkLabel}
+                            {builtIn ? null : ' (user-assigned)'}
                           </span>
                         </span>
                       </label>

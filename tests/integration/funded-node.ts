@@ -202,7 +202,6 @@ export class ComposeStack {
         'HELM_BOOTSTRAP_MULTIADDR=',
         'HELM_MINING_ENABLED=true',
         'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
-        `HELM_DEDICATED_NETWORK_LABEL=${networkName}`,
         'HELM_ALLOWED_HOSTS=localhost,127.0.0.1',
         `WALLET_PORT=${walletPort}`,
         `HELM_P2P_PORT=${p2pPort}`,

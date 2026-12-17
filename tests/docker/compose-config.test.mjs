@@ -148,7 +148,7 @@ describe('compose default deployment', () => {
     assert.equal(env.HOST, '0.0.0.0')
     assert.equal(env.PORT, '8080')
     assert.equal(env.HELM_DEDICATED_NODE_URL, 'http://helm-node:3333')
-    assert.equal(env.HELM_DEDICATED_NETWORK_LABEL, 'Helm 0.3')
+    assert.equal(env.HELM_GOSSIP_NAMESPACE, '')
     assert.ok(env.HELM_ALLOWED_HOSTS.includes('localhost'))
     assert.ok(env.HELM_ALLOWED_HOSTS.includes('127.0.0.1'))
     assert.ok('HELM_PUBLIC_ORIGIN' in env)
@@ -183,7 +183,7 @@ describe('compose development override', () => {
     assert.equal(node.environment.HELM_GOSSIP_NAMESPACE, '')
     assert.equal(node.environment.HELM_MINING_ENABLED, 'false')
     assert.equal(node.environment.HELM_BOOTSTRAP_MULTIADDR, '')
-    assert.equal(wallet.environment.HELM_DEDICATED_NETWORK_LABEL, 'Helm 0.3')
+    assert.equal(wallet.environment.HELM_GOSSIP_NAMESPACE, '')
   })
 
   it('keeps the node API private and wallet on loopback', () => {
@@ -226,7 +226,6 @@ describe('compose publication overrides', () => {
         'HELM_MINING_ENABLED=true',
         'HELM_MINING_LAZY=false',
         'HELM_BLOCK_FILE=',
-        'HELM_DEDICATED_NETWORK_LABEL=Reviewed pilot',
         '',
       ].join('\n'),
     )
@@ -241,7 +240,7 @@ describe('compose publication overrides', () => {
     assert.equal(node.environment.HELM_MINING_ENABLED, 'true')
     assert.equal(node.environment.HELM_MINING_LAZY, 'false')
     assert.equal(node.environment.HELM_BLOCK_FILE, '')
-    assert.equal(wallet.environment.HELM_DEDICATED_NETWORK_LABEL, 'Reviewed pilot')
+    assert.equal(wallet.environment.HELM_GOSSIP_NAMESPACE, 'review-net')
   })
 })
 
@@ -256,7 +255,6 @@ describe('checked-in environment example', () => {
       'HELM_ALLOWED_HOSTS=',
       'HELM_PUBLIC_ORIGIN=',
       'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
-      'HELM_DEDICATED_NETWORK_LABEL=Helm 0.3',
       'HELM_GOSSIP_NAMESPACE=',
       'HELM_P2P_PORT=9000',
     ]) {

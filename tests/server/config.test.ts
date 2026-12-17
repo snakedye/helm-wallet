@@ -100,7 +100,7 @@ describe('runtime configuration', () => {
     expect(
       loadRuntimeConfig({
         HELM_DEDICATED_NODE_URL: '   ',
-        HELM_DEDICATED_NETWORK_LABEL: 'helm-testnet',
+        HELM_GOSSIP_NAMESPACE: 'helm-testnet',
       }),
     ).toEqual({ dedicatedNode: null })
   })
@@ -109,7 +109,7 @@ describe('runtime configuration', () => {
     expect(
       loadRuntimeConfig({
         HELM_DEDICATED_NODE_URL: 'http://helm-node:3333/',
-        HELM_DEDICATED_NETWORK_LABEL: ' helm-testnet ',
+        HELM_GOSSIP_NAMESPACE: ' helm-testnet ',
       }),
     ).toEqual({
       dedicatedNode: {
@@ -120,20 +120,26 @@ describe('runtime configuration', () => {
     })
   })
 
-  it('rejects a dedicated profile without a network label', () => {
-    expect(() =>
+  it.each([undefined, '', '   '])('uses the default label for namespace %j', (namespace) => {
+    expect(
       loadRuntimeConfig({
         HELM_DEDICATED_NODE_URL: 'http://helm-node:3333',
-        HELM_DEDICATED_NETWORK_LABEL: '',
+        HELM_GOSSIP_NAMESPACE: namespace,
       }),
-    ).toThrow(/network label/i)
+    ).toEqual({
+      dedicatedNode: {
+        name: 'Dedicated Node',
+        baseUrl: 'http://helm-node:3333',
+        networkLabel: 'Helm 0.3',
+      },
+    })
   })
 
   it('rejects an invalid dedicated node URL', () => {
     expect(() =>
       loadRuntimeConfig({
         HELM_DEDICATED_NODE_URL: 'http://user:secret@helm-node:3333',
-        HELM_DEDICATED_NETWORK_LABEL: 'helm-testnet',
+        HELM_GOSSIP_NAMESPACE: 'helm-testnet',
       }),
     ).toThrow(/node URL/i)
   })
@@ -181,7 +187,7 @@ describe('server runtime endpoints', () => {
     const server = await start({
       env: {
         HELM_DEDICATED_NODE_URL: 'http://helm-node:3333',
-        HELM_DEDICATED_NETWORK_LABEL: 'helm-testnet',
+        HELM_GOSSIP_NAMESPACE: 'helm-testnet',
         WALLET_SECRET: 'must-not-be-returned',
       },
     })

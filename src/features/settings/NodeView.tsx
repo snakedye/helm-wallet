@@ -70,7 +70,9 @@ export function NodeView() {
                 </dd>
               </div>
               <div className="min-w-0">
-                <dt className="text-muted">Network label (yours)</dt>
+                <dt className="text-muted">
+                  {selectedProfile?.dedicated ? 'Network label' : 'Network label (yours)'}
+                </dt>
                 <dd className="mt-0.5 break-words">
                   {selectedProfile?.networkLabel ?? 'Not set'}
                 </dd>

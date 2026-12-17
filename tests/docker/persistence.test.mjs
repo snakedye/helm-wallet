@@ -322,7 +322,6 @@ test(
         'HELM_BOOTSTRAP_MULTIADDR=',
         'HELM_MINING_ENABLED=true',
         'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
-        `HELM_DEDICATED_NETWORK_LABEL=${networkName}`,
         'HELM_ALLOWED_HOSTS=localhost,127.0.0.1',
         // Deliberately omit HELM_SECRET_KEY so the entrypoint generates it into
         // the named volume; recreation must therefore preserve the same key.

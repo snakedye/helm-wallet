@@ -45,7 +45,7 @@ accidental network switches. That report is still a node assertion: Helm exposes
 no cryptographic network identity proof, and a dishonest node can present the
 expected identity. Therefore:
 
-- display labels are user-assigned, and profile bindings cover only the network
+- display labels are configured for presentation, and profile bindings compare the network
   identity the operator chose to trust;
 - `/info` proves only what the responding node reports; it does not prove chain
   identity, synchronization, or honest data;
