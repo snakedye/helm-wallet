@@ -6,7 +6,6 @@ import type {
   BoundNodeProfile,
   NodeProfile,
 } from '../../lib/helm/types'
-
 import type {
   ActivityRecord,
   ActivityStatus,

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 
 import { StrictMode, useState } from 'react'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -519,6 +519,33 @@ function NetworkProbe() {
       >
         Confirm selected network
       </button>
+      <button
+        type="button"
+        onClick={() => {
+          const missing: NodeProfile = {
+            id: 'custom-missing',
+            name: 'Missing node',
+            baseUrl: 'http://127.0.0.1:4444',
+            networkLabel: 'local',
+            dedicated: false,
+          }
+          void app
+            .saveProfile({
+              id: missing.id,
+              name: missing.name,
+              baseUrl: missing.baseUrl,
+              networkLabel: missing.networkLabel,
+              expectedProfile: missing,
+            })
+            .catch((error: unknown) =>
+              setNetworkError(
+                error instanceof Error ? error.message : 'save failed',
+              ),
+            )
+        }}
+      >
+        Edit missing profile
+      </button>
     </div>
   )
 }
@@ -529,6 +556,7 @@ function SelectionProbe({
   onApp: (app: AppContextValue) => void
 }) {
   const app = useApp()
+  const [error, setError] = useState('')
   onApp(app)
   return (
     <div>
@@ -536,10 +564,13 @@ function SelectionProbe({
       <span data-testid="selection-value">
         {app.selectedProfileId ?? 'none'}
       </span>
+      <span data-testid="selection-error">{error}</span>
       <button
         type="button"
         onClick={() => {
-          void app.selectProfile('custom-seeded')
+          void app.selectProfile('custom-seeded').catch((caught: unknown) => {
+            setError(caught instanceof Error ? caught.message : 'failed')
+          })
         }}
       >
         Select seeded
@@ -1215,20 +1246,169 @@ describe('AppProviders', () => {
       expect(screen.getByTestId('selection-status')).toHaveTextContent('ready'),
     )
     const services = currentApp!.services!
-    let observedAtSync: unknown = 'unread'
-    services.sync.post = () => {
-      void services.repos.settings.get(SELECTED_PROFILE_KEY).then((value) => {
-        observedAtSync = value
+    const originalPut = services.repos.settings.put.bind(
+      services.repos.settings,
+    )
+    let holdSelectionPut = false
+    let releaseSelectionPut: (() => void) | null = null
+    const putSpy = vi
+      .spyOn(services.repos.settings, 'put')
+      .mockImplementation(async (key, value) => {
+        if (holdSelectionPut && key === SELECTED_PROFILE_KEY) {
+          await new Promise<void>((resolve) => {
+            releaseSelectionPut = resolve
+          })
+        }
+        await originalPut(key, value)
       })
-    }
+    const syncPost = vi.fn()
+    services.sync.post = syncPost
+    holdSelectionPut = true
 
     await user.click(screen.getByRole('button', { name: 'Select seeded' }))
+    await waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith(SELECTED_PROFILE_KEY, 'custom-seeded'),
+    )
+    expect(syncPost).not.toHaveBeenCalled()
+    expect(screen.getByTestId('selection-value')).toHaveTextContent('dedicated')
+
+    await act(async () => {
+      releaseSelectionPut?.()
+    })
+    await waitFor(() => expect(syncPost).toHaveBeenCalledTimes(1))
     await waitFor(() =>
       expect(screen.getByTestId('selection-value')).toHaveTextContent(
         'custom-seeded',
       ),
     )
-    await waitFor(() => expect(observedAtSync).toBe('custom-seeded'))
+    putSpy.mockRestore()
+  })
+
+  it('does not publish sync or change selection when selection persistence fails', async () => {
+    const user = userEvent.setup()
+    const db = await openWalletDatabase({ name: DB_NAME })
+    try {
+      await saveCustomProfile(createRepositories(db).settings, {
+        id: 'custom-seeded',
+        name: 'Seeded node',
+        baseUrl: 'http://127.0.0.1:4444',
+        networkLabel: 'local',
+        dedicated: false,
+      })
+    } finally {
+      db.close()
+    }
+    let currentApp: AppContextValue | null = null
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <SelectionProbe onApp={(value) => (currentApp = value)} />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-status')).toHaveTextContent('ready'),
+    )
+    const services = currentApp!.services!
+    const originalPut = services.repos.settings.put.bind(
+      services.repos.settings,
+    )
+    const putSpy = vi
+      .spyOn(services.repos.settings, 'put')
+      .mockImplementation(async (key, value) => {
+        if (key === SELECTED_PROFILE_KEY) {
+          throw new Error('selection write failed')
+        }
+        await originalPut(key, value)
+      })
+    const syncPost = vi.fn()
+    services.sync.post = syncPost
+
+    await user.click(screen.getByRole('button', { name: 'Select seeded' }))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-error')).toHaveTextContent(
+        'selection write failed',
+      ),
+    )
+    expect(syncPost).not.toHaveBeenCalled()
+    expect(screen.getByTestId('selection-value')).toHaveTextContent('dedicated')
+    putSpy.mockRestore()
+  })
+
+  it('rejects confirming an already-bound custom profile without probing', async () => {
+    const user = userEvent.setup()
+    const db = await openWalletDatabase({ name: DB_NAME })
+    try {
+      const repos = createRepositories(db)
+      await saveCustomProfile(repos.settings, {
+        id: 'custom-bound',
+        name: 'Bound node',
+        baseUrl: 'http://127.0.0.1:4444',
+        networkLabel: 'local',
+        dedicated: false,
+        network: PILOT_BINDING,
+      })
+      await repos.settings.put(SELECTED_PROFILE_KEY, 'custom-bound')
+    } finally {
+      db.close()
+    }
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('network-selected-profile')).toHaveTextContent(
+      'custom-bound',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Confirm selected network' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /already has a confirmed network binding/i,
+      ),
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(false)
+  })
+
+  it('rejects editing a profile that no longer exists before probing', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubConfigAndInfo()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <NetworkProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('network-status')).toHaveTextContent('ready'),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Edit missing profile' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('network-error')).toHaveTextContent(
+        /no longer exists/i,
+      ),
+    )
+    expect(screen.getByTestId('network-profiles')).not.toHaveTextContent(
+      'Missing node',
+    )
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === '/api/helm/info',
+      ),
+    ).toBe(false)
   })
 
   it('rejects a network confirmation whose fresh probe differs from the reviewed binding', async () => {

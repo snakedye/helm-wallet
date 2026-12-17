@@ -290,7 +290,7 @@ describe('accounts and settings accessibility', () => {
 
     await user.click(screen.getByRole('button', { name: 'Confirm and bind' }))
     await waitFor(() =>
-      expect(confirmProfileNetwork).toHaveBeenCalledWith('custom-1'),
+      expect(confirmProfileNetwork).toHaveBeenCalledWith('custom-1', PILOT),
     )
   })
 

@@ -199,6 +199,7 @@ function DraftHarness({ app }: { app: AppContextValue }) {
             ? 'stale'
             : 'idle'}
       </p>
+      <p data-testid="draft-error">{draft.error ?? ''}</p>
     </div>
   )
 }
@@ -1039,6 +1040,26 @@ describe('send form', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('To')).toHaveValue(`${data}${commitment}`),
     )
+  })
+
+  it('refuses programmatic preparation when a blocked reason is present', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const app = makeSendApp({ reconciliationReady: false })
+    render(
+      <AppContextHarness value={app}>
+        <DraftHarness app={app} />
+      </AppContextHarness>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Harness review' }))
+
+    expect(await screen.findByTestId('draft-error')).toHaveTextContent(
+      'Checking for interrupted payments before sending is available.',
+    )
+    expect(screen.getByTestId('draft-state')).toHaveTextContent('idle')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('invalidates a stored review when the amount changes', async () => {

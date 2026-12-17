@@ -162,6 +162,17 @@ function canonicalTransactionHash(value: unknown): Hex32 | undefined {
   return tryWireHex(value, 32, 'transaction hash')
 }
 
+function parseConfirmations(value: string): bigint | undefined {
+  if (!/^(0|[1-9][0-9]*)$/u.test(value)) {
+    return undefined
+  }
+  try {
+    return BigInt(value)
+  } catch {
+    return undefined
+  }
+}
+
 function profileScope(profile: BoundNodeProfile | undefined): string {
   return profile === undefined
     ? ''
@@ -180,6 +191,7 @@ function settlementTarget(
 function settlementContextFor(
   item: WalletActivityItem | null,
   profiles: readonly NodeProfile[],
+  reorgObserved = false,
 ): SettlementContext {
   if (item === null || item.kind === 'mempool') {
     return { revised: false, scope: '', guardKey: '', target: null }
@@ -199,7 +211,7 @@ function settlementContextFor(
     return {
       revised: true,
       scope,
-      guardKey: `${scope}|${record.status}`,
+      guardKey: `${scope}|${record.status}|${reorgObserved ? 'reorg' : 'stable'}`,
       target: settlementTarget(profile, txHash),
     }
   }
@@ -240,7 +252,49 @@ export function TransactionDetailDialog({
   onCloseRef.current = onClose
   const open = item !== null
   const openKey = item === null ? null : `${item.kind}|${item.id}`
-  const settlementContext = settlementContextFor(item, app.profiles)
+  const confirmationHistoryRef = useRef<{
+    key: string | null
+    count: bigint | null
+    reorg: boolean
+  }>({ key: null, count: null, reorg: false })
+  const sentRecordForGuard =
+    item !== null && item.kind === 'sent' ? item.record : null
+  const sentConfirmations =
+    sentRecordForGuard === null
+      ? null
+      : (parseConfirmations(sentRecordForGuard.confirmations) ?? null)
+  if (openKey === null) {
+    confirmationHistoryRef.current = { key: null, count: null, reorg: false }
+  } else {
+    const previous = confirmationHistoryRef.current
+    const sameItem = previous.key === openKey
+    let reorg = sameItem ? previous.reorg : false
+    if (
+      sameItem &&
+      sentConfirmations !== null &&
+      previous.count !== null &&
+      sentConfirmations < previous.count
+    ) {
+      reorg = true
+    }
+    if (
+      sentRecordForGuard !== null &&
+      app.reorgWarningIds.includes(sentRecordForGuard.id)
+    ) {
+      reorg = true
+    }
+    confirmationHistoryRef.current = {
+      key: openKey,
+      count: sentConfirmations,
+      reorg,
+    }
+  }
+  const reorgObserved = confirmationHistoryRef.current.reorg
+  const settlementContext = settlementContextFor(
+    item,
+    app.profiles,
+    reorgObserved,
+  )
   const settlementTargetRef = useRef<SettlementTarget | null>(null)
   const settlementScopeRef = useRef('')
   const settlementGuardRef = useRef('')
@@ -496,7 +550,8 @@ export function TransactionDetailDialog({
       ? null
       : (app.profiles.find((entry) => entry.id === profileId) ?? null)
   const reorgWarning =
-    sentRecord !== null && app.reorgWarningIds.includes(sentRecord.id)
+    sentRecord !== null &&
+    (app.reorgWarningIds.includes(sentRecord.id) || reorgObserved)
   const amount =
     mempool?.amount ?? sentRecord?.amount ?? received?.amount ?? '0'
   const address =

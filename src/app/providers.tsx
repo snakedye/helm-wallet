@@ -677,11 +677,7 @@ export function AppProviders({
     if (current === null) {
       return
     }
-    try {
-      await saveSelectedProfileId(current.repos.settings, id)
-    } catch {
-      // The selection effect retries on the next profile state update.
-    }
+    await saveSelectedProfileId(current.repos.settings, id)
   }, [])
 
   const selectProfile = useCallback(
@@ -693,12 +689,12 @@ export function AppProviders({
         throw new Error('That node profile does not exist.')
       }
       const previous = selectedProfile?.id ?? null
+      await persistSelectedProfile(id)
+      await Promise.all([markProfileStale(previous), markProfileStale(id)])
       if (id !== previous) {
         cancelConnectionCheck()
         setConnection(idleConnection(id))
       }
-      await Promise.all([markProfileStale(previous), markProfileStale(id)])
-      await persistSelectedProfile(id)
       setSelectedProfileIdState(id)
       setProfileVersion((version) => version + 1)
       servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
@@ -857,6 +853,9 @@ export function AppProviders({
               profile,
               snapshot,
             )
+      if (shouldSelect && selectedProfileId !== id) {
+        await persistSelectedProfile(id)
+      }
       cancelConnectionCheck(id)
       if (input.id === undefined && previous !== null) {
         cancelConnectionCheck(previous)
@@ -868,9 +867,6 @@ export function AppProviders({
       }
       setCustomProfiles(next)
       if (shouldSelect) {
-        if (selectedProfileId !== id) {
-          await persistSelectedProfile(id)
-        }
         setSelectedProfileIdState(id)
       }
       setConnection((previousConnection) =>
@@ -895,7 +891,7 @@ export function AppProviders({
   )
 
   const confirmProfileNetwork = useCallback(
-    async (id: string, expectedNetwork?: NetworkBinding): Promise<NodeProfile> => {
+    async (id: string, expectedNetwork: NetworkBinding): Promise<NodeProfile> => {
       if (id === dedicatedProfile?.id) {
         throw new Error(
           'The dedicated profile uses the built-in pilot network binding.',
@@ -909,10 +905,7 @@ export function AppProviders({
         throw new Error('This profile already has a confirmed network binding.')
       }
       const probe = await probeProfile({ baseUrl: snapshot.baseUrl })
-      if (
-        expectedNetwork !== undefined &&
-        !networkBindingsEqual(expectedNetwork, probe.binding)
-      ) {
+      if (!networkBindingsEqual(expectedNetwork, probe.binding)) {
         throw new ProfileStoreError(
           'The node now reports a different network than the one you reviewed. Check the node and try again.',
           'NETWORK_CHANGED',
@@ -960,6 +953,9 @@ export function AppProviders({
           : await deleteCustomProfile(current.repos.settings, id)
       const fallback = dedicatedProfile?.id ?? next[0]?.id ?? null
       const wasSelected = selectedProfileId === id
+      if (wasSelected) {
+        await persistSelectedProfile(fallback)
+      }
       cancelConnectionCheck(id)
       if (wasSelected) {
         await Promise.all([markProfileStale(id), markProfileStale(fallback)])
@@ -968,7 +964,6 @@ export function AppProviders({
       }
       setCustomProfiles(next)
       if (wasSelected) {
-        await persistSelectedProfile(fallback)
         setSelectedProfileIdState(null)
       }
       setConnection((previousConnection) =>

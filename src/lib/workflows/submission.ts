@@ -929,7 +929,7 @@ export class SubmissionWorkflow {
 
 /**
  * Builds a one-shot signer from a raw account secret. The byte array is zeroed
- * after the AW-004 signer finishes, and the second call is refused so a single
+ * after signing finishes, and the second call is refused so a single
  * prepared payment cannot accidentally sign twice.
  */
 export function createSecretKeySigner(secretKeyHex: string): PaymentSigner {

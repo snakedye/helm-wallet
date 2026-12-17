@@ -474,9 +474,9 @@ describe('node settings view', () => {
       screen.getByRole('button', { name: 'Confirm network' }),
     ).toBeEnabled()
     expect(app.confirmProfileNetwork).toHaveBeenCalledWith(
-        'custom-1',
-        PILOT_BINDING,
-      )
+      'custom-1',
+      PILOT_BINDING,
+    )
   })
 
   it('rejects an invalid URL before probing or saving', async () => {

@@ -1132,6 +1132,85 @@ describe('transaction detail settlement', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('clears displayed canonical settlement when confirmations decrease while confirmed', async () => {
+    const record = revisedRecord({ status: 'confirmed', confirmations: '4' })
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    const app = makeAppContext({
+      profiles: [NODE_PROFILE],
+      selectedProfileId: NODE_PROFILE.id,
+      selectedProfile: NODE_PROFILE,
+    }).app
+    const onClose = vi.fn()
+    const view = render(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
+
+    view.rerender(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog
+          item={revisedItem(
+            revisedRecord({
+              status: 'confirmed',
+              confirmations: '2',
+              updatedAt: '2026-12-02T12:00:00.000Z',
+            }),
+          )}
+          onClose={onClose}
+        />
+      </AppContextHarness>,
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(/confirmation count went down/i),
+    ).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears displayed canonical settlement when a reorg warning appears', async () => {
+    const record = revisedRecord({ status: 'confirmed', confirmations: '4' })
+    const fetchMock = settlementFetch(REVISED_TX, () =>
+      settlementResponse(REVISED_TX),
+    )
+    const app = makeAppContext({
+      profiles: [NODE_PROFILE],
+      selectedProfileId: NODE_PROFILE.id,
+      selectedProfile: NODE_PROFILE,
+    }).app
+    const onClose = vi.fn()
+    const view = render(
+      <AppContextHarness value={app}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+    expect(await screen.findByText(CREDITED_WORK)).toBeInTheDocument()
+
+    view.rerender(
+      <AppContextHarness value={{ ...app, reorgWarningIds: [record.id] }}>
+        <TransactionDetailDialog item={revisedItem(record)} onClose={onClose} />
+      </AppContextHarness>,
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).queryByText(CREDITED_WORK)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Unavailable')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(/confirmation count went down/i),
+    ).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps displayed canonical settlement when an unrelated profile version changes', async () => {
     const record = revisedRecord({ status: 'confirmed', confirmations: '2' })
     const fetchMock = settlementFetch(REVISED_TX, () =>

@@ -83,7 +83,7 @@ export interface AppContextValue {
   saveProfile: (input: NodeProfileInput) => Promise<NodeProfile>
   confirmProfileNetwork: (
     id: string,
-    expectedNetwork?: NetworkBinding,
+    expectedNetwork: NetworkBinding,
   ) => Promise<NodeProfile>
   deleteProfile: (id: string) => Promise<void>
   profileVersion: number
