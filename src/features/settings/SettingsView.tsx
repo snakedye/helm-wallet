@@ -6,7 +6,8 @@ import { DangerZoneSettings, RecoverySettings } from '../vault/VaultSettings'
 
 const ROW =
   'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-5'
-const OPTION_BUTTONS = 'flex flex-wrap gap-1'
+const OPTION_BUTTONS =
+  'grid min-w-0 w-full grid-flow-col auto-cols-fr gap-1 rounded-[12px] bg-surface-muted p-1 sm:max-w-[17rem]'
 
 function AppearanceSettings() {
   const { theme, setTheme } = useApp()
@@ -17,7 +18,7 @@ function AppearanceSettings() {
         {(['system', 'light', 'dark'] as const).map((option) => (
           <Button
             key={option}
-            size="sm"
+            size="compact"
             variant={theme === option ? 'secondary' : 'ghost'}
             aria-pressed={theme === option}
             onClick={() => setTheme(option)}
@@ -44,7 +45,7 @@ function UnitSettings() {
         {(['helm', 'micro'] as const).map((value) => (
           <Button
             key={value}
-            size="sm"
+            size="compact"
             variant={unit === value ? 'secondary' : 'ghost'}
             aria-pressed={unit === value}
             onClick={() => setUnit(value)}
@@ -97,7 +98,7 @@ function AdvancedSettings() {
 export function SettingsView() {
   return (
     <div className="grid gap-4">
-      <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Settings</h2>
+      <h2 className="page-title">Settings</h2>
       <Card padding="none" className="divide-y divide-line">
         <RecoverySettings />
         <UnitSettings />

@@ -90,7 +90,7 @@ describe('vault gate', () => {
     expect(
       screen.getByRole('heading', { name: 'Unlock your wallet' }),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Reset local wallet' }))
+    await user.click(screen.getByRole('button', { name: 'Forgot password?' }))
     expect(screen.getByRole('dialog')).toHaveAccessibleName(
       'Reset local wallet',
     )

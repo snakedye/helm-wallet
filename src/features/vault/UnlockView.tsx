@@ -5,9 +5,11 @@ import { Button } from '../../app/ui'
 import { ErrorNotice, Form, RevealField } from './fields'
 import { STORAGE_NOT_READY, useVaultAction } from './useVaultAction'
 export function UnlockView({
+  lockMessage,
   onUnlocked,
   onForgotPassword,
 }: {
+  lockMessage?: string | undefined
   onUnlocked: () => void
   onForgotPassword: () => void
 }) {
@@ -28,23 +30,13 @@ export function UnlockView({
   }
   return (
     <Form onSubmit={handleSubmit}>
-      <div className="flex items-center gap-3">
-        <span className="grid size-10 place-items-center rounded-[11px] border border-line bg-surface-muted text-accent">
-          <Icon name="lock" size={19} />
-        </span>
-        <div>
-          <h2 className="text-xl font-semibold tracking-[-0.02em]">
-            Unlock your wallet
-          </h2>
-          <p className="mt-0.5 text-sm text-muted">
-            Enter the password that encrypts this browser&apos;s vault.
-          </p>
-        </div>
+      <div>
+        <h2 className="flex items-center gap-2 text-2xl font-semibold tracking-[-0.025em]">
+          <Icon name="lock" size={21} className="shrink-0 text-accent" />
+          Unlock your wallet
+        </h2>
+        {lockMessage && <p className="mt-2 text-sm text-muted">{lockMessage}</p>}
       </div>
-      <p className="text-sm text-muted">
-        The password is never sent to a node. It is used locally to decrypt your
-        keys for this session only.
-      </p>
       <RevealField
         id={`${baseId}-password`}
         label="Vault password"
@@ -58,9 +50,8 @@ export function UnlockView({
         autoFocus
       />
       <ErrorNotice error={error} />
-      <div className="flex flex-wrap gap-2">
+      <div className="grid gap-1">
         <Button type="submit" disabled={busy || password.length === 0}>
-          <Icon name="lock" size={15} />
           {busy ? 'Unlocking…' : 'Unlock'}
         </Button>
         <Button type="button" variant="ghost" onClick={onForgotPassword}>

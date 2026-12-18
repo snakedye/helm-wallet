@@ -56,7 +56,7 @@ test('accounts and settings expose deliberate management and recovery-first orde
   await page.getByRole('link', { name: 'Add account' }).click()
   await expect(heading(page, 'Accounts', 1)).toBeVisible()
   const management = page
-    .getByRole('button', { name: /Account management for / })
+    .getByRole('button', { name: /Manage account / })
     .first()
   await management.focus()
   await page.keyboard.press('Enter')

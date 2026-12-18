@@ -238,7 +238,7 @@ export async function backupDeleteAndRestore(
 export async function resetLockedVault(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Lock' }).click()
   await expect(heading(page, 'Unlock your wallet')).toBeVisible()
-  await page.getByRole('button', { name: 'Reset local wallet' }).click()
+  await page.getByRole('button', { name: 'Forgot password?' }).click()
   const dialog = page.getByRole('dialog', { name: 'Reset local wallet' })
   await dialog.getByLabel('Type RESET to confirm').fill('RESET')
   await dialog.getByRole('button', { name: 'Reset local wallet' }).click()

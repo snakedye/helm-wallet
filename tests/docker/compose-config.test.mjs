@@ -296,66 +296,6 @@ describe('compose development override', () => {
     ],
   ])
 })
-describe('compose local discovery override', () => {
-  const { node, wallet } = stack([
-    'compose.yaml',
-    'compose.local-discovery.yaml',
-  ])
-  define([
-    [
-      'uses host networking with mDNS enabled and no bootstrap peer',
-      () => {
-        assert.deepEqual(
-          [node.network_mode, wallet.network_mode],
-          ['host', 'host'],
-        )
-        expectEnv(node, {
-          HELM_MDNS: 'true',
-          HELM_PEER_DISCOVERY: 'mdns',
-          HELM_P2P_PORT: '9000',
-          HELM_BOOTSTRAP_MULTIADDR: '',
-        })
-      },
-    ],
-    [
-      'keeps the node API and wallet on loopback without port publication',
-      () => {
-        expectEnv(wallet, {
-          HOST: '127.0.0.1',
-          PORT: '8080',
-          HELM_DEDICATED_NODE_URL: 'http://127.0.0.1:3333',
-        })
-        assert.deepEqual(
-          [
-            node.environment.HELM_API_BIND,
-            (node.ports ?? []).length,
-            (wallet.ports ?? []).length,
-          ],
-          ['127.0.0.1', 0, 0],
-        )
-      },
-    ],
-    [
-      'honors wallet and P2P ports under host networking',
-      () => {
-        const config = composeConfig({
-          envFile: makeEnvFile('WALLET_PORT=8181\nHELM_P2P_PORT=9123\n'),
-          files: ['compose.yaml', 'compose.local-discovery.yaml'],
-        })
-        const overriddenWallet = service(config, 'wallet')
-        assert.equal(
-          service(config, 'helm-node').environment.HELM_P2P_PORT,
-          '9123',
-        )
-        assert.equal(overriddenWallet.environment.PORT, '8181')
-        assert.match(
-          JSON.stringify(overriddenWallet.healthcheck?.test),
-          /127\.0\.0\.1:8181\/healthz/u,
-        )
-      },
-    ],
-  ])
-})
 describe('compose publication overrides', () => {
   define([
     [

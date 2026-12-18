@@ -144,7 +144,7 @@ describe('vault lifecycle through the app', () => {
     await unlock('Home')
     await user.click(screen.getByRole('button', { name: /Lock/ }))
     await screen.findByRole('heading', { name: 'Unlock your wallet' })
-    await user.click(screen.getByRole('button', { name: 'Reset local wallet' }))
+    await user.click(screen.getByRole('button', { name: 'Forgot password?' }))
     const resetDialog = await screen.findByRole('dialog', {
       name: 'Reset local wallet',
     })

@@ -282,7 +282,7 @@ function TabLink({
   return (
     <li
       className={
-        mobile ? '' : divider ? 'ml-2 flex items-center gap-2' : 'shrink-0'
+        mobile ? '' : divider ? 'flex items-center gap-1' : 'shrink-0'
       }
     >
       {divider && !mobile ? (
@@ -293,22 +293,21 @@ function TabLink({
         aria-current={active ? 'page' : undefined}
         className={cx(
           mobile
-            ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[12px] font-medium'
-            : 'relative inline-flex min-h-11 items-center gap-2 px-3 text-[15px] font-medium transition-colors',
+            ? 'relative flex min-h-14 flex-col items-center justify-center gap-1 text-[12px] font-medium transition-colors'
+            : 'relative inline-flex min-h-12 items-center justify-center px-2 text-sm font-medium transition-colors',
           active ? 'text-accent' : 'text-muted hover:text-ink',
         )}
       >
         {mobile ? <Icon name={NAV_ICON[id]} size={19} /> : null}
         {meta.label}
-        {mobile ? null : (
-          <span
-            aria-hidden="true"
-            className={cx(
-              'absolute inset-x-2 -bottom-[11px] h-0.5 rounded-full bg-accent transition-opacity',
-              active ? 'opacity-100' : 'opacity-0',
-            )}
-          />
-        )}
+        <span
+          aria-hidden="true"
+          className={cx(
+            'absolute h-0.5 rounded-full bg-accent transition-opacity',
+            mobile ? 'inset-x-1/4 top-0' : 'inset-x-1 bottom-0',
+            active ? 'opacity-100' : 'opacity-0',
+          )}
+        />
       </a>
     </li>
   )
@@ -345,7 +344,7 @@ function Tabs({
         className={cx(
           mobile
             ? cx('mx-auto grid max-w-[620px] px-1', columns)
-            : 'flex items-center gap-1',
+            : 'flex items-center justify-between gap-1 border-b border-line',
         )}
       >
         {tabs.map((id) => (
@@ -448,26 +447,21 @@ function ShellBody({ app }: { app: AppContextValue }) {
           tabIndex={-1}
           className={cx(
             'mx-auto w-full flex-1 px-4 py-10 sm:px-6 lg:py-14',
-            hasVault ? 'max-w-md' : 'max-w-5xl',
+            hasVault ? 'max-w-md' : 'max-w-xl',
           )}
         >
           <VaultGate hasVault={hasVault} lockReason={app.lockReason} />
         </main>
       ) : (
         <>
-          <div
-            className={cx(
-              'mx-auto w-full px-4 pt-4 sm:px-6',
-              wide ? 'max-w-[1100px]' : 'max-w-[540px]',
-            )}
-          >
+          <div className="mx-auto hidden w-full max-w-[540px] px-4 pt-2 sm:px-6 md:block short:block">
             <Tabs view={effectiveView} advanced={advanced} />
           </div>
           <main
             id="main-content"
             tabIndex={-1}
             className={cx(
-              'mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12 short:pb-12',
+              'mx-auto w-full flex-1 px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-12 short:pb-12',
               wide
                 ? 'max-w-[1100px]'
                 : medium

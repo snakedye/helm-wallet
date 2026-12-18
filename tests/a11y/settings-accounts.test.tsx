@@ -102,14 +102,14 @@ describe('accounts and settings accessibility', () => {
     expect(screen.getByRole('radio', { name: /Primary/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Rename' })).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Account management for Primary' }),
+      screen.getByRole('button', { name: 'Manage account Primary' }),
     ).toHaveAttribute('aria-expanded', 'false')
   })
   it('returns focus to the account management trigger after closing the key dialog', async () => {
     const user = userEvent.setup()
     renderAccounts(makeVaultMock({ revealSecret: vi.fn(async () => SECRET) }))
     const trigger = screen.getByRole('button', {
-      name: 'Account management for Primary',
+      name: 'Manage account Primary',
     })
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Show private key' }))
@@ -124,7 +124,7 @@ describe('accounts and settings accessibility', () => {
     const user = userEvent.setup()
     renderAccounts()
     const trigger = screen.getByRole('button', {
-      name: 'Account management for Primary',
+      name: 'Manage account Primary',
     })
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Remove account' }))

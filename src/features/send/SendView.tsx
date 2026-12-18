@@ -30,7 +30,7 @@ import {
 } from './useRecipients'
 
 const FIELD_CLASS =
-  'min-h-12 w-full rounded-[10px] border border-control-line bg-surface px-3 text-[16px] text-ink placeholder:text-muted/60 transition-[border-color,box-shadow] duration-150 hover:border-ink/50 focus:border-focus sm:text-[15px]'
+  'min-h-12 w-full rounded-[10px] border border-control-line bg-surface px-3 text-[16px] text-ink placeholder:text-muted transition-[border-color,box-shadow] duration-150 hover:border-ink/50 focus:border-focus sm:text-[15px]'
 const ACTION_CLASS =
   'inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-muted hover:text-ink'
 const PRIMARY_CLASS =
@@ -111,7 +111,7 @@ const SetupPage = ({
   children: ReactNode
 }) => (
   <div className="py-6">
-    <h2 className="text-[24px] font-semibold tracking-[-0.02em]">{title}</h2>
+    <h2 className="page-title">{title}</h2>
     {children}
   </div>
 )
@@ -378,11 +378,11 @@ export function SendView() {
 
   return (
     <div className={focusAfterReset > 0 ? 'view-in-back' : undefined}>
-      <h2 className="text-[24px] leading-8 font-semibold tracking-[-0.02em]">
+      <h2 className="page-title">
         Send ɛ
       </h2>
       <form
-        className="mt-3 grid gap-3 sm:mt-4 sm:gap-5"
+        className="mt-4 grid gap-3 sm:gap-5"
         noValidate
         onSubmit={(event) => {
           event.preventDefault()

@@ -21,7 +21,7 @@ The vault starts locked in every new browser session. Unlock with the vault pass
 
 The wallet locks after fifteen minutes without user activity. Pointer and keyboard activity in any wallet tab reset the clock; polling and timers do not. Locking in one tab locks the shared vault in other tabs. Selecting **Lock** locks immediately.
 
-If the password is forgotten, **Reset local wallet** removes local ciphertext and cache without revealing secrets. A backup is required to recover the accounts afterwards.
+On the lock screen, **Forgot password?** opens **Reset local wallet**. Confirming the reset removes local ciphertext and cache without revealing secrets. A backup is required to recover the accounts afterwards.
 
 ## 3. Accounts
 

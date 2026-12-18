@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Icon } from '../../app/icons'
-import { Badge, Button, Card, INPUT_CLASS, InlineNotice } from '../../app/ui'
+import { Button, Card, INPUT_CLASS, InlineNotice } from '../../app/ui'
 import { formatPaymentAddress } from '../../lib/helm/address'
 import {
   clearAccountSecret,
@@ -144,28 +144,22 @@ export function AccountsView() {
   const revealAccount =
     accounts.find((account) => account.id === revealId) ?? null
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-4">
+      <div>
+        <h2
+          ref={sectionHeadingRef}
+          tabIndex={-1}
+          className="page-title outline-none"
+        >
+          Independent accounts
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          Choose the account for payments and deposits.
+        </p>
+      </div>
       <Card padding="none">
-        <div className="flex flex-wrap items-start justify-between gap-3 p-5">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
-                <Icon name="wallet" size={17} />
-              </span>
-              <h2
-                ref={sectionHeadingRef}
-                tabIndex={-1}
-                className="text-lg font-semibold tracking-[-0.01em] outline-none"
-              >
-                Independent accounts
-              </h2>
-            </div>
-            <p className="mt-2 max-w-2xl text-sm text-muted">
-              Every account has its own locally generated key. Selecting an
-              account changes the receive address and payment source.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+        <div className="p-4 sm:p-5">
+          <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
             {(
               [
                 ['create', 'plus', 'Create account'],
@@ -175,7 +169,7 @@ export function AccountsView() {
               <Button
                 key={value}
                 type="button"
-                size="sm"
+                size="compact"
                 variant={mode === value ? 'primary' : 'secondary'}
                 aria-pressed={mode === value}
                 onClick={() => toggleMode(value)}
@@ -240,13 +234,8 @@ export function AccountsView() {
                       />
                       <AddressMark address={account.address} size={40} />
                       <span className="min-w-0">
-                        <span className="flex flex-wrap items-center gap-2 font-medium">
+                        <span className="block break-all font-medium">
                           {account.name}
-                          {selected ? (
-                            <Badge tone="accent" dot>
-                              Selected
-                            </Badge>
-                          ) : null}
                         </span>
                         <span className="mt-1 block font-mono text-xs break-all text-muted">
                           {accountAddresses(account).map((address, index) => (
@@ -263,7 +252,7 @@ export function AccountsView() {
                         </span>
                       </span>
                     </label>
-                    <div className="flex flex-wrap gap-2 sm:ml-auto sm:justify-end">
+                    <div className="grid grid-cols-2 gap-2 sm:ml-auto sm:flex sm:justify-end">
                       <Button
                         type="button"
                         size="sm"
@@ -289,7 +278,7 @@ export function AccountsView() {
                         }}
                         aria-expanded={managementOpen}
                         aria-controls={managementPanelId}
-                        aria-label={`Account management for ${account.name}`}
+                        aria-label={`Manage account ${account.name}`}
                         onClick={() => {
                           setManagementId(managementOpen ? null : account.id)
                           setDeleteId(null)
@@ -297,7 +286,7 @@ export function AccountsView() {
                         }}
                       >
                         <Icon name="settings" size={14} />
-                        Account management
+                        Manage
                       </Button>
                     </div>
                   </div>

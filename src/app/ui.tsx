@@ -5,9 +5,9 @@ import { Icon } from './icons'
 import type { IconName } from './icons'
 
 export const INPUT_CLASS =
-  'mt-1 min-h-11 w-full rounded-[10px] border border-control-line bg-surface px-3 py-2 text-base text-ink transition-[border-color,box-shadow] duration-150 placeholder:text-muted/70 hover:border-ink/50 focus:border-focus'
+  'mt-1 min-h-11 w-full rounded-[10px] border border-control-line bg-surface px-3 py-2 text-base text-ink transition-[border-color,box-shadow] duration-150 placeholder:text-muted hover:border-ink/50 focus:border-focus'
 const BUTTON_BASE =
-  'group inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-sm font-semibold tracking-[-0.01em] transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0'
+  'group inline-flex items-center justify-center rounded-[10px] font-semibold tracking-[-0.01em] transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0'
 
 const BUTTON_VARIANTS: Record<string, string> = {
   primary:
@@ -20,17 +20,22 @@ const BUTTON_VARIANTS: Record<string, string> = {
   inverse:
     'bg-on-deep text-panel-deep shadow-[inset_0_1px_0_rgb(255_255_255/0.35)] hover:bg-on-deep/90',
 }
-const BUTTON_SIZES: Record<string, string> = {
-  sm: 'min-h-11 px-3 py-1.5 text-sm',
-  md: 'min-h-11 px-4 py-2 text-sm',
-  lg: 'min-h-12 px-5 py-3 text-base',
+const BUTTON_SIZES = {
+  compact: 'min-h-11 gap-1 px-1 py-1.5 text-sm text-balance',
+  sm: 'min-h-11 gap-2 px-3 py-1.5 text-sm',
+  md: 'min-h-11 gap-2 px-4 py-2 text-sm',
+  lg: 'min-h-12 gap-2 px-5 py-3 text-base',
 }
-const buttonClass = (variant: string, size: string, className?: string) =>
+const buttonClass = (
+  variant: string,
+  size: keyof typeof BUTTON_SIZES,
+  className?: string,
+) =>
   cx(BUTTON_BASE, BUTTON_VARIANTS[variant], BUTTON_SIZES[size], className)
 
 export interface ButtonProps extends ComponentPropsWithRef<'button'> {
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'inverse'
-  size?: 'sm' | 'md' | 'lg'
+  size?: keyof typeof BUTTON_SIZES
 }
 
 export function Button({
@@ -51,7 +56,7 @@ export function Button({
 
 export interface ButtonLinkProps extends ComponentPropsWithRef<'a'> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'inverse'
-  size?: 'sm' | 'md' | 'lg'
+  size?: keyof typeof BUTTON_SIZES
 }
 
 export function ButtonLink({

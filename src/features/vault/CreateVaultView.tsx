@@ -53,11 +53,7 @@ export function CreateVaultView({
   }
   return (
     <Form onSubmit={handleSubmit}>
-      <h2 className="text-xl font-semibold">Create a new wallet</h2>
-      <p className="text-sm text-muted">
-        A new independent account is generated in this browser. The password
-        encrypts it locally and cannot be recovered.
-      </p>
+      <h2 className="sr-only">Create a new wallet</h2>
       <InputField
         id={`${baseId}-name`}
         label="First account name"
@@ -91,10 +87,6 @@ export function CreateVaultView({
       <Button type="submit" disabled={busy}>
         {busy ? 'Creating encrypted vault…' : 'Create wallet'}
       </Button>
-      <p className="text-sm text-muted">
-        The vault is encrypted with PBKDF2-SHA-256 and AES-256-GCM. The node
-        never receives the password or private key.
-      </p>
     </Form>
   )
 }

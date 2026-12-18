@@ -41,15 +41,15 @@ export function NodeView() {
     run: runRefresh,
     busy: nodeConnection === 'checking',
   })
-  const mono = 'font-mono text-[13px] break-all'
+  const mono = 'tabular-nums font-mono text-[13px] break-all'
   const numeric = (value: bigint | number | undefined) =>
     nodeInfo === null || value === undefined ? 'Not loaded' : value.toString()
   return (
-    <div className="grid gap-6">
-      <h2 className="text-[26px] font-semibold tracking-[-0.025em]">
+    <div className="grid gap-4">
+      <h2 className="page-title">
         Node connection
       </h2>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <NodeSettings />
         <aside className="grid min-w-0 gap-4">
           <Card role="region" aria-labelledby="node-technical-details-heading">

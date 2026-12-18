@@ -25,7 +25,8 @@ import { useWalletActivity } from './useWalletActivity'
 import type { WalletActivityItem } from './useWalletActivity'
 /** Rows rendered before "Show more": a 500-row list cost a 319 ms long task. */
 const ACTIVITY_PAGE_SIZE = 50
-const ROW_LINK = 'flex w-full items-start gap-3 text-left'
+const ROW_LINK =
+  'flex min-h-11 w-full items-center gap-3 py-3 text-left transition-colors hover:bg-surface-muted/40'
 const ROW_LINE = 'flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'
 const ROW_TITLE =
   'flex min-w-0 flex-1 basis-[8rem] items-center gap-1.5 text-[14px] font-medium'
@@ -208,7 +209,7 @@ function ActivityRow({
     )
   }
   return (
-    <li className="border-b border-line py-4">
+    <li className="border-b border-line [&>*:last-child:not(a)]:pb-3">
       <ActivityRowLink
         address={address}
         title={title}
@@ -330,10 +331,8 @@ export function ActivityView() {
   const items = walletActivity.items
   return (
     <div>
-      <div className="relative flex items-center">
-        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
-          Activity
-        </h2>
+      <div className="relative -mt-1.5 -mb-0.5 flex items-center">
+        <h2 className="page-title">Activity</h2>
         <HelpTip label="About wallet activity">
           Activity shows payments sent from this browser, incoming funds this
           wallet has seen, and pending payments reported by the node. Received

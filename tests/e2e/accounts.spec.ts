@@ -41,7 +41,7 @@ test('adds, selects, renames, and deletes a second account', async ({
   await page
     .locator('li')
     .filter({ hasText: 'Renamed' })
-    .getByRole('button', { name: /Account management for / })
+    .getByRole('button', { name: /Manage account / })
     .click()
   await page.getByRole('button', { name: 'Remove account' }).click()
   await page.getByRole('button', { name: 'Remove account permanently' }).click()

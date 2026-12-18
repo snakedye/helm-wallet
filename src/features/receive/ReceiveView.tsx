@@ -26,7 +26,7 @@ export function ReceiveView() {
   if (selectedAccount === null) {
     return (
       <div className="py-6">
-        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+        <h2 className="page-title">
           Add an account to receive ɛ
         </h2>
         <p className="mt-2 text-[14px] leading-6 text-muted">
@@ -80,17 +80,12 @@ export function ReceiveView() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[480px]">
-      <div className="flex flex-col items-center text-center">
-        <AddressMark address={selectedAddress.address} size={56} tone="ink" />
-        <h2 className="mt-3 text-[22px] font-semibold tracking-[-0.02em]">
-          Receive ɛ
-        </h2>
-        <p className="mt-1 max-w-sm text-[13px] leading-5 text-muted">
-          Share this address to receive ɛ.
-        </p>
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="page-title">Receive ɛ</h2>
+        <AddressMark address={selectedAddress.address} size={32} tone="ink" />
       </div>
-      <div className="mt-6 grid place-items-center rounded-[14px] border border-line bg-white p-3">
+      <div className="mt-4 grid place-items-center rounded-[14px] border border-line bg-white p-3">
         <QrCode
           value={paymentAddress}
           label={`QR code for account address ${paymentAddress}`}
@@ -101,7 +96,7 @@ export function ReceiveView() {
         aria-haspopup="dialog"
         aria-expanded={addressDialogOpen}
         onClick={() => setAddressDialogOpen(true)}
-        className="mt-4 w-full rounded-[12px] border border-line bg-surface-muted/50 p-3.5 text-left transition-colors hover:border-control-line/70 hover:bg-surface-muted/70"
+        className="mt-3 w-full rounded-[12px] border border-line bg-surface p-3.5 text-left transition-colors hover:border-control-line/70 hover:bg-surface-muted/70"
       >
         <span className="sr-only">Change receive address. </span>
         <span className="flex items-center justify-between gap-3">
@@ -191,7 +186,7 @@ export function ReceiveView() {
           {error}
         </InlineNotice>
       )}
-      <p className="mt-5 flex gap-2 px-1 text-[12px] leading-5 text-muted">
+      <p className="mt-4 flex gap-2 text-[13px] leading-5 text-muted">
         <Icon name="shield" size={14} className="mt-0.5" />
         <span>Verify the address with the sender before they pay.</span>
       </p>

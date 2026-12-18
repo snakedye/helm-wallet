@@ -371,7 +371,7 @@ export function HomeView() {
   if (selectedAccount === null) {
     return (
       <div className="py-8">
-        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+        <h2 className="page-title">
           Your wallet is ready
         </h2>
         <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
@@ -483,7 +483,7 @@ export function HomeView() {
             onClick={() => {
               void copyOwnAddress()
             }}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-2 text-[12px] text-muted transition-colors hover:text-ink"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-2 text-[12px] text-muted transition-colors hover:bg-surface-muted hover:text-ink"
             aria-label={`Copy address ${shortAddress(selectedAccount.address)}`}
           >
             {shortAddress(selectedAccount.address)}
@@ -598,10 +598,10 @@ export function HomeView() {
         </div>
       </section>
       <section aria-labelledby="home-activity-heading">
-        <div className="flex items-end justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <h2
             id="home-activity-heading"
-            className="text-[15px] font-medium text-ink"
+            className="text-base font-semibold text-ink"
           >
             Recent activity
           </h2>

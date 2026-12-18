@@ -91,7 +91,7 @@ describe('accounts view', () => {
     const user = userEvent.setup()
     scenario.renderAccounts()
     const trigger = screen.getByRole('button', {
-      name: 'Account management for Primary',
+      name: 'Manage account Primary',
     })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
     expect(trigger).toHaveAttribute('aria-controls')
@@ -122,7 +122,7 @@ describe('accounts view', () => {
     const user = userEvent.setup()
     const { app, vault } = scenario.renderAccounts()
     const trigger = screen.getByRole('button', {
-      name: 'Account management for Primary',
+      name: 'Manage account Primary',
     })
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Remove account' }))
@@ -143,7 +143,7 @@ describe('accounts view', () => {
     expect(app.refreshAccounts).toHaveBeenCalled()
     await waitFor(() =>
       expect(
-        screen.getByRole('button', { name: 'Account management for Savings' }),
+        screen.getByRole('button', { name: 'Manage account Savings' }),
       ).toHaveFocus(),
     )
   })
@@ -153,7 +153,7 @@ describe('accounts view', () => {
     const vault = scenario.vaultAddingAddress()
     const { app } = scenario.renderAccounts({}, vault)
     await user.click(
-      screen.getByRole('button', { name: 'Account management for Primary' }),
+      screen.getByRole('button', { name: 'Manage account Primary' }),
     )
     await user.click(screen.getByRole('button', { name: 'New address' }))
     await waitFor(() =>
@@ -182,7 +182,7 @@ describe('accounts view', () => {
     const vault = scenario.vaultWithReveal()
     scenario.renderAccounts({}, vault)
     const trigger = screen.getByRole('button', {
-      name: 'Account management for Primary',
+      name: 'Manage account Primary',
     })
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: 'Show private key' }))

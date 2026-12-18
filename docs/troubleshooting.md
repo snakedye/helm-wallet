@@ -141,17 +141,15 @@ The Clipboard API may be unavailable outside a secure context. Select the addres
 
 ## The Docker node does not discover a local node
 
-The default Compose node uses a private bridge network, so mDNS multicast cannot reach another node on your device. Start the stack with the local discovery override instead:
+The default Compose node uses a private bridge network, so mDNS multicast cannot reach another node on your device. The development override (`compose.dev.yaml`) uses host networking with mDNS local discovery enabled, so use it when you need local discovery:
 
 ```bash
-docker compose -f compose.yaml -f compose.local-discovery.yaml up --build
+docker compose -f compose.yaml -f compose.dev.yaml up --build
 ```
-
-The development override (`compose.dev.yaml`) already uses host networking with mDNS local discovery enabled.
 
 - Confirm both nodes use Helm 0.3 with compatible network identity and mDNS enabled (`HELM_MDNS=true`, `HELM_PEER_DISCOVERY=mdns` or `auto`).
 - Set a distinct `HELM_P2P_PORT` if another local node already uses `9000`.
-- The override keeps the node API bound to `127.0.0.1:3333` and the wallet bound to `127.0.0.1:${WALLET_PORT:-8080}` on the host.
+- The development override keeps the node API bound to `127.0.0.1:3333` and the wallet bound to `127.0.0.1:${WALLET_PORT:-8080}` on the host.
 
 ## Port 8080 is already in use
 
