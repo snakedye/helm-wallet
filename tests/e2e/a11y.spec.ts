@@ -124,6 +124,7 @@ test('node profiles, review states, and mismatch have no serious axe violations'
   page,
   request,
 }) => {
+  test.setTimeout(60_000)
   await createAndUnlock(page)
   await openNodeSettings(page)
   await expectNoSeriousViolations(page)

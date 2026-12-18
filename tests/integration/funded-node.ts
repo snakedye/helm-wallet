@@ -259,7 +259,10 @@ export class ComposeStack {
   }
 
   containerId(service: 'helm-node' | 'wallet'): string {
-    const ids = this.lines(['ps', '--quiet', service])
+    const ids = this.runCompose(['ps', '--quiet', service])
+      .stdout.split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
     if (ids.length !== 1)
       throw new Error(
         `Expected exactly one ${service} container, found ${ids.length}`,
