@@ -163,7 +163,7 @@ Private keys and signing stay in the browser. The vault uses PBKDF2-SHA-256 with
 
 The `/info` response reports a gossip namespace, network ID, Genesis hash, supply, and work. The wallet compares that reported identity with the selected profile binding.
 
-Treat that response as a node assertion. A malicious node can lie about its reported identity, balances, confirmations, settlement work, UTXO spend state, health, fees, and mempool contents. It can also observe the addresses you query and the transactions you submit. The identity check and the later node operation are separate requests. A matching response therefore proves neither chain identity nor honest data.
+Treat that response as a node assertion. A dishonest node can lie about its reported identity, balances, confirmations, settlement work, UTXO spend state, health, fees, and mempool contents. It can also observe the addresses you query and the transactions you submit. The identity check and the later node operation are separate requests. A matching response therefore proves neither chain identity nor honest data.
 
 ### Balances and activity limits
 
