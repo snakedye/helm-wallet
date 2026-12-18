@@ -24,38 +24,6 @@ git tag -a v0.1.0 -m "Helm Wallet 0.1.0"
 git push origin v0.1.0
 ```
 
-The optional GHCR workflow publishes versioned frontend and node images. Pinning by digest is safer than pinning by tag.
-
-## Publishing images
-
-The `Publish images` workflow runs on `v*` tags or explicit manual dispatch. It publishes `linux/amd64` images with version and commit tags, provenance, and SBOM data. It does not publish on branches, pull requests, or every commit, and it does not add a `latest` tag.
-
-To publish manually, run the workflow with a version such as `v0.1.0`. To publish a tagged release:
-
-```bash
-git tag -a v0.1.0 -m "Helm Wallet 0.1.0"
-git push origin v0.1.0
-```
-
-The workflow requires `contents: read` and `packages: write` and logs in with `GITHUB_TOKEN`. Review the published digests before pinning a deployment.
-
-## Images
-
-- Frontend/gateway: `ghcr.io/<owner>/helm-wallet-frontend`
-- Dedicated revised node: `ghcr.io/<owner>/helm-wallet-node`
-
-Each image receives a version tag and a commit tag. Multi-architecture publishing is not assumed; use the platform the node image actually builds for.
-
-For a reproducible deployment, replace `build:` in a Compose override with the published image digest:
-
-```yaml
-services:
-  wallet:
-    image: ghcr.io/<owner>/helm-wallet-frontend@sha256:<digest>
-  helm-node:
-    image: ghcr.io/<owner>/helm-wallet-node@sha256:<digest>
-```
-
 ## Upgrade
 
 This release upgrades the bundled node to Helm 0.3. It uses a new network ID, Genesis, and node volume.
@@ -101,7 +69,6 @@ No history rewrite is part of normal release work. If a rewrite is ever desired,
 
 ## Post-release verification
 
-- The published image digests match the build provenance.
 - The wallet is reachable only through the intended host and HTTPS configuration.
 - `HELM_ALLOWED_HOSTS` and `HELM_PUBLIC_ORIGIN` match the public origin.
 - The node API is not published on the host; only the loopback wallet port and declared P2P port are published.
