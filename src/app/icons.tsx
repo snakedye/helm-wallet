@@ -1,5 +1,4 @@
-import type { SVGProps } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, SVGProps } from 'react'
 
 import { cx } from './cx'
 
@@ -39,9 +38,7 @@ export type IconName =
   | 'x'
 
 const PATHS: Record<IconName, ReactNode> = {
-  activity: (
-    <path d="M2.5 12h3.2l1.7-5 2.7 10 2.1-7 1.5 2h4.8" />
-  ),
+  activity: <path d="M2.5 12h3.2l1.7-5 2.7 10 2.1-7 1.5 2h4.8" />,
   alert: (
     <>
       <path d="M12 4.2 21 20H3L12 4.2Z" />
@@ -268,18 +265,7 @@ export function Icon({ name, size = 20, className, ...props }: IconProps) {
   )
 }
 
-interface MarkGeometry {
-  box: number
-  scale: number
-  ring: number
-  stroke: number
-  spoke: number
-  knob: number
-  knobRadius: number
-  hub: number
-}
-
-const MASTER_MARK: MarkGeometry = {
+const MASTER_MARK = {
   box: 124,
   scale: 1.15,
   ring: 25,
@@ -289,8 +275,7 @@ const MASTER_MARK: MarkGeometry = {
   knobRadius: 6.5,
   hub: 9,
 }
-
-const CUT_MARK: MarkGeometry = {
+const CUT_MARK = {
   box: 112,
   scale: 1,
   ring: 27,
@@ -300,20 +285,13 @@ const CUT_MARK: MarkGeometry = {
   knobRadius: 8.5,
   hub: 13,
 }
-
 const CUT_MARK_MAX_SIZE = 32
-
-/** The eight spokes, in 45° steps. */
 const MARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315]
 
 /**
- * The Helm Wallet mark: an eight-spoke ship's wheel, drawn in one colour so
- * the surface shows through it. At 32px and below it switches to a heavier
- * cut, because the master's strokes fall under a pixel there and the spokes,
- * ring and knobs collapse into an asterisk.
- *
- * The geometry mirrors public/logo.svg and public/favicon.svg. Nothing
- * generates one from the other, so the numbers have to change together.
+ * The Helm Wallet mark: an eight-spoke ship's wheel. At 32px and below it uses
+ * a heavier cut so strokes do not collapse. Geometry mirrors public/logo.svg
+ * and public/favicon.svg.
  */
 export function HelmMark({
   size = 20,

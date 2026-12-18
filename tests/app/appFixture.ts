@@ -5,6 +5,13 @@ import type { WalletRepositories } from '../../src/lib/storage/db'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 
+const noop = async () => undefined
+const asyncMock = () => vi.fn(noop)
+const errorMock = (message: string) =>
+  vi.fn(async () => {
+    throw new Error(message)
+  })
+
 export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
   const lock = vi.fn()
   const app: AppContextValue = {
@@ -13,7 +20,7 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
     runtimeConfig: { dedicatedNode: null },
     runtimeConfigError: null,
     runtimeConfigLoading: false,
-    reloadRuntimeConfig: vi.fn(async () => undefined),
+    reloadRuntimeConfig: asyncMock(),
     services: {
       db: {} as IDBDatabase,
       repos: {} as WalletRepositories,
@@ -23,20 +30,18 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
     },
     vaultStatus: { exists: true, locked: false, accountCount: 1 },
     lockReason: null,
-    refreshVaultStatus: vi.fn(async () => undefined),
+    refreshVaultStatus: asyncMock(),
     accounts: [],
     selectedAccountId: null,
     selectedAccount: null,
     selectAccount: vi.fn(),
-    refreshAccounts: vi.fn(async () => undefined),
+    refreshAccounts: asyncMock(),
     profiles: [],
     dedicatedProfile: null,
     selectedProfileId: null,
     selectedProfile: null,
-    selectProfile: vi.fn(async () => undefined),
-    probeProfile: vi.fn(async () => {
-      throw new Error('probeProfile is not configured in this fixture')
-    }),
+    selectProfile: asyncMock(),
+    probeProfile: errorMock('probeProfile is not configured in this fixture'),
     saveProfile: vi.fn(async () => ({
       id: 'custom-test',
       name: 'Test',
@@ -44,16 +49,16 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
       networkLabel: 'test',
       dedicated: false,
     })),
-    confirmProfileNetwork: vi.fn(async () => {
-      throw new Error('confirmProfileNetwork is not configured in this fixture')
-    }),
-    deleteProfile: vi.fn(async () => undefined),
+    confirmProfileNetwork: errorMock(
+      'confirmProfileNetwork is not configured in this fixture',
+    ),
+    deleteProfile: asyncMock(),
     profileVersion: 0,
     nodeConnection: 'idle',
     nodeSyncing: false,
     nodeInfo: null,
     nodeError: null,
-    checkConnection: vi.fn(async () => undefined),
+    checkConnection: asyncMock(),
     theme: 'system',
     setTheme: vi.fn(),
     unit: 'helm',
@@ -65,14 +70,14 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
     recipientsVersion: 0,
     reconciliationReady: true,
     reconciliationError: null,
-    retryReconciliation: vi.fn(async () => undefined),
+    retryReconciliation: asyncMock(),
     activityVersion: 0,
     activityError: null,
     recoveredActivityCount: 0,
     reorgWarningIds: [],
     notifyActivityChanged: vi.fn(),
     wakeActivityPoller: vi.fn(),
-    pollActivityNow: vi.fn(async () => undefined),
+    pollActivityNow: asyncMock(),
     ...overrides,
   }
   return { app, lock }

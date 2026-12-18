@@ -13,10 +13,7 @@ import {
 } from './config.ts'
 import type { RuntimeConfig } from './config.ts'
 import { GatewayError, errorPayload } from './errors.ts'
-import {
-  handleGatewayRequest,
-  isGatewayPath,
-} from './gateway.ts'
+import { handleGatewayRequest, isGatewayPath } from './gateway.ts'
 import type { GatewayDependencies } from './gateway.ts'
 import {
   cacheControlFor,
@@ -71,20 +68,10 @@ interface ServerContext {
   env: NodeJS.ProcessEnv
   gateway: GatewayDependencies
 }
-
 function requestPathname(rawUrl: string): string {
-  let pathname = rawUrl
-  const fragmentIndex = pathname.indexOf('#')
-  if (fragmentIndex !== -1) {
-    pathname = pathname.slice(0, fragmentIndex)
-  }
-  const queryIndex = pathname.indexOf('?')
-  if (queryIndex !== -1) {
-    pathname = pathname.slice(0, queryIndex)
-  }
+  const pathname = rawUrl.split('#', 1)[0]!.split('?', 1)[0]!
   return pathname === '' ? '/' : pathname
 }
-
 function sendJson(
   res: ServerResponse,
   status: number,
@@ -99,7 +86,6 @@ function sendJson(
   res.setHeader('content-length', String(body.byteLength))
   res.end(includeBody ? body : undefined)
 }
-
 function sendApiError(
   res: ServerResponse,
   code: string,
@@ -108,7 +94,6 @@ function sendApiError(
 ): void {
   sendJson(res, status, { error: { code, message } })
 }
-
 function sendMethodNotAllowed(
   res: ServerResponse,
   allowed: readonly string[],
@@ -121,7 +106,6 @@ function sendMethodNotAllowed(
     'This method is not allowed on this route.',
   )
 }
-
 function sendTextNotFound(res: ServerResponse): void {
   const body = Buffer.from('Not found', 'utf8')
   res.statusCode = 404
@@ -130,20 +114,15 @@ function sendTextNotFound(res: ServerResponse): void {
   res.setHeader('content-length', String(body.byteLength))
   res.end(body)
 }
-
 function mimeTypeFor(filePath: string): string {
-  const dot = filePath.lastIndexOf('.')
-  if (dot === -1) {
-    return 'application/octet-stream'
-  }
-  return MIME_TYPES[filePath.slice(dot).toLowerCase()] ?? 'application/octet-stream'
+  return (
+    MIME_TYPES[filePath.slice(filePath.lastIndexOf('.')).toLowerCase()] ??
+    'application/octet-stream'
+  )
 }
-
 function hasFileExtension(pathname: string): boolean {
-  const lastSegment = pathname.split('/').pop() ?? ''
-  return lastSegment.includes('.')
+  return (pathname.split('/').pop() ?? '').includes('.')
 }
-
 async function statOrNull(filePath: string): Promise<Stats | null> {
   try {
     return await stat(filePath)
@@ -151,7 +130,6 @@ async function statOrNull(filePath: string): Promise<Stats | null> {
     return null
   }
 }
-
 async function handleStatic(
   req: IncomingMessage,
   res: ServerResponse,
@@ -162,120 +140,90 @@ async function handleStatic(
     sendMethodNotAllowed(res, ['GET', 'HEAD'])
     return
   }
+  const notFound = (): void => sendTextNotFound(res)
 
   let decoded: string
   try {
     decoded = decodeURIComponent(pathname)
   } catch {
-    sendTextNotFound(res)
-    return
+    return notFound()
   }
-
-  if (decoded.includes('\0') || decoded.includes('\\')) {
-    sendTextNotFound(res)
-    return
-  }
+  if (decoded.includes('\0') || decoded.includes('\\')) return notFound()
 
   const relative = decoded.replace(/^\/+/u, '')
-  if (
-    relative.split('/').some(
+  const invalidSegment = relative
+    .split('/')
+    .some(
       (segment) =>
-        segment === '..' || (segment.startsWith('.') && segment !== '.well-known'),
+        segment === '..' ||
+        (segment.startsWith('.') && segment !== '.well-known'),
     )
-  ) {
-    sendTextNotFound(res)
-    return
-  }
+  if (invalidSegment) return notFound()
 
   const root = resolve(distDir)
   const candidate = resolve(root, relative)
-  if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) {
-    sendTextNotFound(res)
-    return
-  }
+  if (candidate !== root && !candidate.startsWith(`${root}${sep}`))
+    return notFound()
 
   let filePath = candidate
   const candidateStat = await statOrNull(candidate)
-  if (candidateStat?.isDirectory() === true) {
+  if (candidateStat?.isDirectory() === true)
     filePath = resolve(candidate, 'index.html')
-  }
-
   let fileStat = await statOrNull(filePath)
   if (fileStat?.isFile() !== true) {
-    if (hasFileExtension(decoded)) {
-      sendTextNotFound(res)
-      return
-    }
+    if (hasFileExtension(decoded)) return notFound()
     filePath = resolve(root, 'index.html')
     fileStat = await statOrNull(filePath)
-    if (fileStat?.isFile() !== true) {
-      sendTextNotFound(res)
-      return
-    }
+    if (fileStat?.isFile() !== true) return notFound()
   }
 
   let realFile: string
+  let body: Buffer
   try {
     const realRoot = await realpath(root)
     realFile = await realpath(filePath)
     if (realFile !== realRoot && !realFile.startsWith(`${realRoot}${sep}`)) {
-      sendTextNotFound(res)
-      return
+      return notFound()
     }
-  } catch {
-    sendTextNotFound(res)
-    return
-  }
-
-  let body: Buffer
-  try {
     body = await readFile(realFile)
   } catch {
-    sendTextNotFound(res)
-    return
+    return notFound()
   }
 
-  // Serve the precompressed sibling when the client negotiates for it. A
-  // missing artifact silently falls back to the raw bytes rather than failing.
+  // Prefer a precompressed sibling; a missing artifact falls back to raw bytes.
   const encoding = selectEncoding(req.headers['accept-encoding'])
   let contentEncoding: CompressionEncoding | null = null
   if (encoding !== null) {
     try {
-      const compressed = await readFile(precompressedName(realFile, encoding))
-      body = compressed
+      body = await readFile(precompressedName(realFile, encoding))
       contentEncoding = encoding
     } catch {
       contentEncoding = null
     }
   }
 
+  const headers: Record<string, string> = {
+    'content-type': mimeTypeFor(filePath),
+    'content-length': String(body.byteLength),
+    'cache-control': cacheControlFor(decoded),
+    // The variant depends on the request header, so caches must key on it.
+    vary: 'accept-encoding',
+    ...(contentEncoding === null
+      ? {}
+      : { 'content-encoding': contentEncoding }),
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
+    'permissions-policy':
+      'camera=(self), microphone=(), geolocation=(), payment=()',
+    'content-security-policy':
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  }
   res.statusCode = 200
-  res.setHeader('content-type', mimeTypeFor(filePath))
-  res.setHeader('content-length', String(body.byteLength))
-  res.setHeader('cache-control', cacheControlFor(decoded))
-  // The variant depends on the request header, so caches must key on it.
-  res.setHeader('vary', 'accept-encoding')
-  if (contentEncoding !== null) {
-    res.setHeader('content-encoding', contentEncoding)
-  }
-  res.setHeader('x-content-type-options', 'nosniff')
-  res.setHeader('x-frame-options', 'DENY')
-  res.setHeader('referrer-policy', 'no-referrer')
-  res.setHeader(
-    'permissions-policy',
-    'camera=(self), microphone=(), geolocation=(), payment=()',
-  )
-  res.setHeader(
-    'content-security-policy',
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-  )
-  if (req.method === 'HEAD') {
-    res.end()
-    return
-  }
-  res.end(body)
+  for (const [name, value] of Object.entries(headers))
+    res.setHeader(name, value)
+  res.end(req.method === 'HEAD' ? undefined : body)
 }
-
 function handleRuntimeConfig(
   req: IncomingMessage,
   res: ServerResponse,
@@ -285,7 +233,6 @@ function handleRuntimeConfig(
     sendMethodNotAllowed(res, ['GET', 'HEAD'])
     return
   }
-
   let config: RuntimeConfig
   try {
     config = loadRuntimeConfig(env)
@@ -298,21 +245,15 @@ function handleRuntimeConfig(
     )
     return
   }
-
   sendJson(res, 200, config, req.method !== 'HEAD')
 }
-
-function handleHealth(
-  req: IncomingMessage,
-  res: ServerResponse,
-): void {
+function handleHealth(req: IncomingMessage, res: ServerResponse): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendMethodNotAllowed(res, ['GET', 'HEAD'])
     return
   }
   sendJson(res, 200, { status: 'ok' }, req.method !== 'HEAD')
 }
-
 async function routeRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -323,40 +264,22 @@ async function routeRequest(
     sendApiError(res, 'INVALID_REQUEST', 400, 'The request target is invalid.')
     return
   }
-
   const pathname = requestPathname(rawUrl)
-
   if (isGatewayPath(pathname)) {
     await handleGatewayRequest(req, res, context.gateway)
-    return
-  }
-
-  if (pathname === '/api/config') {
+  } else if (pathname === '/api/config') {
     handleRuntimeConfig(req, res, context.env)
-    return
-  }
-
-  if (pathname === '/healthz') {
+  } else if (pathname === '/healthz') {
     handleHealth(req, res)
-    return
-  }
-
-  if (pathname === '/api' || pathname.startsWith('/api/')) {
+  } else if (pathname === '/api' || pathname.startsWith('/api/')) {
     sendApiError(res, 'NOT_FOUND', 404, 'Unknown API route.')
-    return
+  } else {
+    await handleStatic(req, res, pathname, context.distDir)
   }
-
-  await handleStatic(req, res, pathname, context.distDir)
 }
-
 function displayHost(host: string): string {
-  if (host === '0.0.0.0' || host === '::' || host === '[::]') {
-    return '127.0.0.1'
-  }
-  if (host.includes(':') && !host.startsWith('[')) {
-    return `[${host}]`
-  }
-  return host
+  if (host === '0.0.0.0' || host === '::' || host === '[::]') return '127.0.0.1'
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
 }
 
 /**
@@ -382,7 +305,9 @@ export async function startServer(
       options.publicOrigin === undefined
         ? security.publicOrigin
         : options.publicOrigin,
-    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.timeoutMs }),
     ...(options.maxRequestBodyBytes === undefined
       ? {}
       : { maxRequestBodyBytes: options.maxRequestBodyBytes }),
@@ -392,14 +317,12 @@ export async function startServer(
   }
 
   const context: ServerContext = { distDir, env, gateway }
-
   const server = createServer((req, res) => {
     void routeRequest(req, res, context).catch((error: unknown) => {
       if (res.headersSent) {
         res.destroy()
         return
       }
-
       const gatewayError =
         error instanceof GatewayError
           ? error
@@ -431,27 +354,21 @@ export async function startServer(
 
   const address = server.address()
   if (address === null || typeof address === 'string') {
-    await new Promise<void>((resolveClose) => server.close(() => resolveClose()))
+    await new Promise<void>((resolveClose) =>
+      server.close(() => resolveClose()),
+    )
     throw new Error('The server did not bind to a TCP address.')
   }
 
   let closing: Promise<void> | null = null
   const close = (): Promise<void> => {
-    if (closing !== null) {
-      return closing
-    }
+    if (closing !== null) return closing
     closing = (async () => {
-      if (!server.listening) {
-        return
-      }
+      if (!server.listening) return
       const finished = new Promise<void>((resolveClose, rejectClose) => {
-        server.close((error) => {
-          if (error === undefined) {
-            resolveClose()
-          } else {
-            rejectClose(error)
-          }
-        })
+        server.close((error) =>
+          error === undefined ? resolveClose() : rejectClose(error),
+        )
       })
       server.closeAllConnections()
       await finished
@@ -466,7 +383,6 @@ export async function startServer(
     close,
   }
 }
-
 export function formatStartupMessage(
   url: string,
   version?: string,
@@ -475,9 +391,7 @@ export function formatStartupMessage(
   const trimmedVersion = version?.trim()
   const trimmedRevision = revision?.trim()
   const identity = trimmedVersion
-    ? `Helm v${trimmedVersion}${
-        trimmedRevision ? ` (${trimmedRevision.slice(0, 7)}…)` : ''
-      }`
+    ? `Helm v${trimmedVersion}${trimmedRevision ? ` (${trimmedRevision.slice(0, 7)}…)` : ''}`
     : trimmedRevision
       ? `Helm ${trimmedRevision.slice(0, 7)}…`
       : ''

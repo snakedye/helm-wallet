@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Icon } from '../../app/icons'
@@ -11,12 +10,14 @@ import {
   importAccountRecord,
   newAccountRecord,
 } from '../../lib/vault/accounts'
+import type { VaultService } from '../../lib/vault/service'
 import { accountAddresses } from '../../lib/storage/db'
 import { vaultErrorMessage } from '../vault/vaultErrorMessage'
 import { AccountForm } from './AccountForm'
 import type { AccountFormInput } from './AccountForm'
 import { RevealSecretDialog } from './RevealSecretDialog'
-
+const STORAGE_NOT_READY = 'The encrypted wallet storage is not ready yet.'
+const PANEL_CLASS = 'rounded-[12px] border border-line bg-surface-muted/40 p-4'
 export function AccountsView() {
   const {
     accounts,
@@ -25,7 +26,6 @@ export function AccountsView() {
     refreshAccounts,
     services,
   } = useApp()
-
   const [mode, setMode] = useState<'create' | 'import' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [renameId, setRenameId] = useState<string | null>(null)
@@ -35,49 +35,59 @@ export function AccountsView() {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [revealId, setRevealId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
-
   const managementRefs = useRef(new Map<string, HTMLButtonElement>())
   const renameInputRef = useRef<HTMLInputElement>(null)
   const sectionHeadingRef = useRef<HTMLHeadingElement>(null)
   const focusTimerRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (focusTimerRef.current !== null) {
+  useEffect(
+    () => () => {
+      if (focusTimerRef.current !== null)
         window.clearTimeout(focusTimerRef.current)
-      }
-    }
-  }, [])
-
+    },
+    [],
+  )
   useEffect(() => {
-    if (renameId !== null) {
-      renameInputRef.current?.focus()
-    }
+    if (renameId !== null) renameInputRef.current?.focus()
   }, [renameId])
-
   /**
    * Dialog and confirmation cleanup runs during the same commit that removes
    * them. Deferring one tick lets focus land on the disclosure trigger rather
    * than the inert element that opened the dialog.
    */
   function focusLater(target: () => HTMLElement | null | undefined) {
-    if (focusTimerRef.current !== null) {
+    if (focusTimerRef.current !== null)
       window.clearTimeout(focusTimerRef.current)
-    }
     focusTimerRef.current = window.setTimeout(() => {
       focusTimerRef.current = null
       target()?.focus()
     }, 0)
   }
-
   function focusManagement(id: string) {
     focusLater(() => managementRefs.current.get(id))
   }
-
-  async function handleAdd(input: AccountFormInput): Promise<void> {
-    if (services === null || mode === null) {
-      throw new Error('The encrypted wallet storage is not ready yet.')
+  async function run(
+    id: string,
+    action: (vault: VaultService) => Promise<unknown>,
+    onSuccess?: () => void,
+  ): Promise<void> {
+    if (services === null) {
+      setActionError(STORAGE_NOT_READY)
+      return
     }
+    setBusyId(id)
+    setActionError(null)
+    try {
+      await action(services.vault)
+      await refreshAccounts()
+      onSuccess?.()
+    } catch (caught) {
+      setActionError(vaultErrorMessage(caught))
+    } finally {
+      setBusyId(null)
+    }
+  }
+  async function handleAdd(input: AccountFormInput): Promise<void> {
+    if (services === null || mode === null) throw new Error(STORAGE_NOT_READY)
     const record =
       mode === 'create'
         ? await newAccountRecord(input.name)
@@ -92,29 +102,10 @@ export function AccountsView() {
       clearAccountSecret(record)
     }
   }
-
-  async function handleAddAddress(id: string) {
-    if (services === null) {
-      setActionError('The encrypted wallet storage is not ready yet.')
-      return
-    }
-    setBusyId(id)
-    setActionError(null)
-    try {
-      await services.vault.addAccountAddress(id)
-      await refreshAccounts()
-      focusManagement(id)
-    } catch (caught) {
-      setActionError(vaultErrorMessage(caught))
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function handleRename(event: FormEvent<HTMLFormElement>, id: string) {
+  function handleRename(event: FormEvent<HTMLFormElement>, id: string) {
     event.preventDefault()
     if (services === null) {
-      setActionError('The encrypted wallet storage is not ready yet.')
+      setActionError(STORAGE_NOT_READY)
       return
     }
     const name = renameValue.trim()
@@ -123,53 +114,35 @@ export function AccountsView() {
       renameInputRef.current?.focus()
       return
     }
-    setBusyId(id)
-    setActionError(null)
     setRenameError(null)
-    try {
-      await services.vault.renameAccount(id, name)
-      await refreshAccounts()
-      setRenameId(null)
-      focusManagement(id)
-    } catch (caught) {
-      setActionError(vaultErrorMessage(caught))
-    } finally {
-      setBusyId(null)
-    }
+    void run(
+      id,
+      (vault) => vault.renameAccount(id, name),
+      () => {
+        setRenameId(null)
+        focusManagement(id)
+      },
+    )
   }
-
-  async function handleDelete(id: string) {
-    if (services === null) {
-      setActionError('The encrypted wallet storage is not ready yet.')
-      return
-    }
+  function handleDelete(id: string) {
     const nextAccount = accounts.find((account) => account.id !== id)
-    setBusyId(id)
+    void run(
+      id,
+      (vault) => vault.deleteAccount(id),
+      () => {
+        setDeleteId(null)
+        if (nextAccount === undefined)
+          focusLater(() => sectionHeadingRef.current)
+        else focusManagement(nextAccount.id)
+      },
+    )
+  }
+  function toggleMode(next: 'create' | 'import') {
+    setMode(mode === next ? null : next)
     setActionError(null)
-    try {
-      await services.vault.deleteAccount(id)
-      await refreshAccounts()
-      setDeleteId(null)
-      if (nextAccount === undefined) {
-        focusLater(() => sectionHeadingRef.current)
-      } else {
-        focusManagement(nextAccount.id)
-      }
-    } catch (caught) {
-      setActionError(vaultErrorMessage(caught))
-    } finally {
-      setBusyId(null)
-    }
   }
-
-  function closeReveal(id: string) {
-    setRevealId(null)
-    focusManagement(id)
-  }
-
   const revealAccount =
     accounts.find((account) => account.id === revealId) ?? null
-
   return (
     <div className="grid gap-5">
       <Card padding="none">
@@ -193,44 +166,34 @@ export function AccountsView() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={mode === 'create' ? 'primary' : 'secondary'}
-              aria-pressed={mode === 'create'}
-              onClick={() => {
-                setMode(mode === 'create' ? null : 'create')
-                setActionError(null)
-              }}
-            >
-              <Icon name="plus" size={15} />
-              Create account
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={mode === 'import' ? 'primary' : 'secondary'}
-              aria-pressed={mode === 'import'}
-              onClick={() => {
-                setMode(mode === 'import' ? null : 'import')
-                setActionError(null)
-              }}
-            >
-              <Icon name="download" size={15} />
-              Import secret
-            </Button>
+            {(
+              [
+                ['create', 'plus', 'Create account'],
+                ['import', 'download', 'Import secret'],
+              ] as const
+            ).map(([value, icon, label]) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={mode === value ? 'primary' : 'secondary'}
+                aria-pressed={mode === value}
+                onClick={() => toggleMode(value)}
+              >
+                <Icon name={icon} size={15} />
+                {label}
+              </Button>
+            ))}
           </div>
         </div>
-
         {actionError === null ? null : (
           <div className="px-5 pb-5">
             <InlineNotice tone="danger">{actionError}</InlineNotice>
           </div>
         )}
-
         {mode === null ? null : (
           <div className="px-5 pb-5">
-            <div className="rounded-[12px] border border-line bg-surface-muted/40 p-4">
+            <div className={PANEL_CLASS}>
               <h3 className="text-sm font-semibold">
                 {mode === 'create'
                   ? 'Create a new account'
@@ -250,7 +213,6 @@ export function AccountsView() {
             </div>
           </div>
         )}
-
         {accounts.length === 0 ? (
           <div className="border-t border-line p-5">
             <InlineNotice tone="info">
@@ -262,9 +224,9 @@ export function AccountsView() {
             {accounts.map((account) => {
               const selected = account.id === selectedAccountId
               const managementOpen = managementId === account.id
+              const busy = busyId === account.id
               const managementPanelId = `account-management-${account.id}`
               const renameErrorId = `rename-error-${account.id}`
-              const addresses = accountAddresses(account)
               return (
                 <li key={account.id} className="p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
@@ -287,7 +249,7 @@ export function AccountsView() {
                           ) : null}
                         </span>
                         <span className="mt-1 block font-mono text-xs break-all text-muted">
-                          {addresses.map((address, index) => (
+                          {accountAddresses(account).map((address, index) => (
                             <span key={address.id} className="block">
                               <span className="text-muted">
                                 {index === 0
@@ -301,7 +263,6 @@ export function AccountsView() {
                         </span>
                       </span>
                     </label>
-
                     <div className="flex flex-wrap gap-2 sm:ml-auto sm:justify-end">
                       <Button
                         type="button"
@@ -322,11 +283,9 @@ export function AccountsView() {
                         size="sm"
                         variant="secondary"
                         ref={(node) => {
-                          if (node === null) {
+                          if (node === null)
                             managementRefs.current.delete(account.id)
-                          } else {
-                            managementRefs.current.set(account.id, node)
-                          }
+                          else managementRefs.current.set(account.id, node)
                         }}
                         aria-expanded={managementOpen}
                         aria-controls={managementPanelId}
@@ -342,11 +301,10 @@ export function AccountsView() {
                       </Button>
                     </div>
                   </div>
-
                   <div
                     id={managementPanelId}
                     hidden={!managementOpen}
-                    className="mt-4 rounded-[12px] border border-line bg-surface-muted/40 p-4"
+                    className={`mt-4 ${PANEL_CLASS}`}
                   >
                     <p className="text-sm text-muted">
                       Manage the private key, derived addresses, and removal for
@@ -359,13 +317,17 @@ export function AccountsView() {
                         type="button"
                         size="sm"
                         variant="secondary"
-                        disabled={busyId === account.id}
+                        disabled={busy}
                         onClick={() => {
-                          void handleAddAddress(account.id)
+                          void run(
+                            account.id,
+                            (vault) => vault.addAccountAddress(account.id),
+                            () => focusManagement(account.id),
+                          )
                         }}
                       >
                         <Icon name="plus" size={14} />
-                        {busyId === account.id ? 'Adding…' : 'New address'}
+                        {busy ? 'Adding…' : 'New address'}
                       </Button>
                       <Button
                         type="button"
@@ -392,7 +354,6 @@ export function AccountsView() {
                         Remove account
                       </Button>
                     </div>
-
                     {deleteId === account.id ? (
                       <InlineNotice tone="warning" className="mt-3" live>
                         <p>
@@ -404,20 +365,16 @@ export function AccountsView() {
                             type="button"
                             size="sm"
                             variant="danger"
-                            disabled={busyId === account.id}
-                            onClick={() => {
-                              void handleDelete(account.id)
-                            }}
+                            disabled={busy}
+                            onClick={() => handleDelete(account.id)}
                           >
-                            {busyId === account.id
-                              ? 'Removing…'
-                              : 'Remove account permanently'}
+                            {busy ? 'Removing…' : 'Remove account permanently'}
                           </Button>
                           <Button
                             type="button"
                             size="sm"
                             variant="secondary"
-                            disabled={busyId === account.id}
+                            disabled={busy}
                             onClick={() => {
                               setDeleteId(null)
                               focusManagement(account.id)
@@ -429,12 +386,9 @@ export function AccountsView() {
                       </InlineNotice>
                     ) : null}
                   </div>
-
                   {renameId === account.id ? (
                     <form
-                      onSubmit={(event) => {
-                        void handleRename(event, account.id)
-                      }}
+                      onSubmit={(event) => handleRename(event, account.id)}
                       className="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4"
                     >
                       <div className="min-w-0 flex-1">
@@ -468,12 +422,8 @@ export function AccountsView() {
                           </p>
                         )}
                       </div>
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={busyId === account.id}
-                      >
-                        {busyId === account.id ? 'Saving…' : 'Save name'}
+                      <Button type="submit" size="sm" disabled={busy}>
+                        {busy ? 'Saving…' : 'Save name'}
                       </Button>
                       <Button
                         type="button"
@@ -495,13 +445,13 @@ export function AccountsView() {
           </ul>
         )}
       </Card>
-
       <RevealSecretDialog
         account={revealAccount}
         open={revealId !== null}
         onClose={() => {
           if (revealId !== null) {
-            closeReveal(revealId)
+            setRevealId(null)
+            focusManagement(revealId)
           }
         }}
       />

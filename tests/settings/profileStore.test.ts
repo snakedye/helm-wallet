@@ -21,18 +21,16 @@ import {
 function fakeSettings(): SettingsRepository {
   const values = new Map<string, unknown>()
   return {
-    async get(key) {
-      return values.get(key)
-    },
-    async put(key, value) {
+    get: async (key) => values.get(key),
+    put: async (key, value) => {
       values.set(key, value)
     },
-    async update(key, change) {
+    update: async (key, change) => {
       const next = change(values.get(key))
       values.set(key, next)
       return next
     },
-    async clear() {
+    clear: async () => {
       values.clear()
     },
   }
@@ -42,10 +40,7 @@ const PILOT_NETWORK =
   '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253'
 const PILOT_GENESIS =
   '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f'
-const PILOT_BINDING = {
-  networkId: PILOT_NETWORK,
-  genesisHash: PILOT_GENESIS,
-}
+const PILOT_BINDING = { networkId: PILOT_NETWORK, genesisHash: PILOT_GENESIS }
 
 const CUSTOM: NodeProfile = {
   id: 'custom-1',
@@ -83,9 +78,7 @@ describe('node profile storage', () => {
         genesis_hash: PILOT_GENESIS,
       }),
     ).toEqual(PILOT_BINDING)
-    expect(networkBindingsEqual(PILOT_BINDING, { ...PILOT_BINDING })).toBe(
-      true,
-    )
+    expect(networkBindingsEqual(PILOT_BINDING, { ...PILOT_BINDING })).toBe(true)
     expect(
       networkBindingsEqual(PILOT_BINDING, {
         ...PILOT_BINDING,
@@ -102,14 +95,11 @@ describe('node profile storage', () => {
       saveCustomProfiles(settings, [CUSTOM, bound]),
     ).resolves.toBeUndefined()
     expect(await loadCustomProfiles(settings)).toEqual([CUSTOM, bound])
-
     await expect(
       saveCustomProfiles(settings, [{ ...CUSTOM, dedicated: true }]),
     ).rejects.toThrow(/built in/i)
     await expect(
-      saveCustomProfiles(settings, [
-        { ...CUSTOM, baseUrl: '' },
-      ]),
+      saveCustomProfiles(settings, [{ ...CUSTOM, baseUrl: '' }]),
     ).rejects.toBeTruthy()
   })
 
@@ -127,7 +117,6 @@ describe('node profile storage', () => {
       { ...CUSTOM },
       'not a profile',
     ])
-
     expect(await loadCustomProfiles(settings)).toEqual([CUSTOM])
     await settings.put(NODE_PROFILES_KEY, { not: 'an array' })
     expect(await loadCustomProfiles(settings)).toEqual([])
@@ -143,7 +132,6 @@ describe('node profile storage', () => {
       baseUrl: 'http://127.0.0.1:4444',
     }
     await saveCustomProfile(settings, other)
-
     const renamed = await saveCustomProfile(
       settings,
       { ...CUSTOM, name: 'Renamed Node' },
@@ -153,13 +141,8 @@ describe('node profile storage', () => {
       'Renamed Node',
       'Other Node',
     ])
-
     await expect(
-      saveCustomProfile(
-        settings,
-        { ...CUSTOM, name: 'Stale Rename' },
-        CUSTOM,
-      ),
+      saveCustomProfile(settings, { ...CUSTOM, name: 'Stale Rename' }, CUSTOM),
     ).rejects.toMatchObject({ code: 'CONFLICT' })
     await expect(
       saveCustomProfile(settings, { ...other }),
@@ -176,11 +159,11 @@ describe('node profile storage', () => {
   it('allows unbound and same-network edits, but rejects network changes', async () => {
     const settings = fakeSettings()
     await saveCustomProfile(settings, CUSTOM)
-    await saveCustomProfile(settings, {
-      ...CUSTOM,
-      network: PILOT_BINDING,
-    }, CUSTOM)
-
+    await saveCustomProfile(
+      settings,
+      { ...CUSTOM, network: PILOT_BINDING },
+      CUSTOM,
+    )
     const bound = { ...CUSTOM, network: PILOT_BINDING }
     const moved = await saveCustomProfile(
       settings,
@@ -191,7 +174,6 @@ describe('node profile storage', () => {
       baseUrl: 'http://127.0.0.1:5555',
       network: PILOT_BINDING,
     })
-
     await expect(
       saveCustomProfile(
         settings,
@@ -217,7 +199,6 @@ describe('node profile storage', () => {
       CUSTOM,
       { ...CUSTOM, id: 'custom-2', name: 'Second' },
     ])
-
     const remaining = await deleteCustomProfile(settings, CUSTOM.id)
     expect(remaining.map((profile) => profile.id)).toEqual(['custom-2'])
     expect(await loadCustomProfiles(settings)).toEqual(remaining)

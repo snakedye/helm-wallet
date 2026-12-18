@@ -10,38 +10,13 @@ import {
   writeThemePreference,
 } from '../../src/app/theme'
 
-function fakeStorage(initial: Record<string, string> = {}) {
+const fakeStorage = (initial: Record<string, string> = {}) => {
   const values = new Map(Object.entries(initial))
   return {
+    values,
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => {
       values.set(key, value)
-    },
-    values,
-  }
-}
-
-function fakeRoot() {
-  const classes = new Set<string>()
-  return {
-    classes,
-    classList: {
-      toggle(name: string, force?: boolean) {
-        if (force === true) {
-          classes.add(name)
-          return true
-        }
-        if (force === false) {
-          classes.delete(name)
-          return false
-        }
-        if (classes.has(name)) {
-          classes.delete(name)
-          return false
-        }
-        classes.add(name)
-        return true
-      },
     },
   }
 }
@@ -53,16 +28,15 @@ describe('theme preference', () => {
     expect(resolveTheme('system', true)).toBe('dark')
     expect(resolveTheme('system', false)).toBe('light')
   })
-
   it('reads only known stored values and defaults to system', () => {
-    const storage = fakeStorage({ [THEME_STORAGE_KEY]: 'dark' })
-    expect(readThemePreference(storage)).toBe('dark')
-    expect(readThemePreference(fakeStorage({ [THEME_STORAGE_KEY]: 'sepia' }))).toBe(
-      'system',
-    )
+    expect(
+      readThemePreference(fakeStorage({ [THEME_STORAGE_KEY]: 'dark' })),
+    ).toBe('dark')
+    expect(
+      readThemePreference(fakeStorage({ [THEME_STORAGE_KEY]: 'sepia' })),
+    ).toBe('system')
     expect(readThemePreference(fakeStorage())).toBe('system')
   })
-
   it('survives storage failures', () => {
     const throwing = {
       getItem: () => {
@@ -77,22 +51,18 @@ describe('theme preference', () => {
     expect(isThemePreference('dark')).toBe(true)
     expect(isThemePreference('sepia')).toBe(false)
   })
-
   it('writes and applies the resolved theme', () => {
     const storage = fakeStorage()
     writeThemePreference('light', storage)
     expect(storage.values.get(THEME_STORAGE_KEY)).toBe('light')
-
-    const root = fakeRoot()
+    const root = document.createElement('div')
     applyTheme('dark', root)
-    expect(root.classes.has('dark')).toBe(true)
+    expect(root.classList.contains('dark')).toBe(true)
     applyTheme('light', root)
-    expect(root.classes.has('dark')).toBe(false)
+    expect(root.classList.contains('dark')).toBe(false)
   })
-
   it('reads the system preference through matchMedia', () => {
-    const matchMedia = vi.fn(() => ({ matches: true }))
-    vi.stubGlobal('window', { matchMedia })
+    vi.stubGlobal('window', { matchMedia: vi.fn(() => ({ matches: true })) })
     expect(systemPrefersDark()).toBe(true)
     vi.unstubAllGlobals()
   })

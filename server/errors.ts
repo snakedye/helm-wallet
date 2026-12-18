@@ -51,27 +51,25 @@ export class ConfigurationError extends Error {
   }
 }
 
+const isInvisibleCharacter = (code: number): boolean =>
+  code < 0x20 ||
+  (code >= 0x7f && code <= 0x9f) ||
+  code === 0x061c ||
+  code === 0x200b ||
+  code === 0x200e ||
+  code === 0x200f ||
+  (code >= 0x202a && code <= 0x202e) ||
+  (code >= 0x2066 && code <= 0x2069) ||
+  code === 0xfeff
+
 /**
  * Removes control characters, collapses whitespace, and bounds the result so
  * neither log output nor the browser can be flooded with attacker text.
  */
 export function sanitizeErrorText(value: string): string {
-  let visible = ''
-  for (const character of value) {
-    const code = character.codePointAt(0) ?? 0
-    const invisible =
-      code < 0x20 ||
-      (code >= 0x7f && code <= 0x9f) ||
-      code === 0x061c ||
-      code === 0x200b ||
-      code === 0x200e ||
-      code === 0x200f ||
-      (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069) ||
-      code === 0xfeff
-    visible += invisible ? ' ' : character
-  }
-
+  const visible = Array.from(value, (character) =>
+    isInvisibleCharacter(character.codePointAt(0) ?? 0) ? ' ' : character,
+  ).join('')
   const normalized = visible.replace(/\s+/g, ' ').trim()
   if (Buffer.byteLength(normalized, 'utf8') <= MAX_ERROR_TEXT_BYTES) {
     return normalized
@@ -82,7 +80,6 @@ export function sanitizeErrorText(value: string): string {
     .replace(/\uFFFD+$/u, '')
     .trim()
 }
-
 export function errorPayload(error: GatewayError): GatewayErrorPayload {
   return {
     error: {

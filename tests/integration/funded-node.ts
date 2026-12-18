@@ -4,7 +4,6 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-
 import { accountFromSecretKey } from '../../src/lib/helm/address'
 import { HelmClient } from '../../src/lib/helm/client'
 import { toHex } from '../../src/lib/helm/hex'
@@ -16,7 +15,10 @@ import type {
   SignedTransaction,
 } from '../../src/lib/helm/types'
 
-export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+export const REPO_ROOT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../..',
+)
 export const HELM_03_INITIAL_SUPPLY = 18_446_744_073_709_551_615n
 export const HELM_03_BOOTSTRAP_DIFFICULTY = 4
 export const HELM_03_BOOTSTRAP_REWARD = 1_747_237n
@@ -33,37 +35,52 @@ interface CommandResult {
   stdout: string
   stderr: string
 }
-
 interface CommandOptions {
   allowFailure?: boolean
   timeout?: number
 }
-
 export interface RecordedGatewayResponse {
   method: string
   path: string
   status: number
 }
-
 export interface GatewayClient {
   client: HelmClient
   responses: RecordedGatewayResponse[]
 }
-
+export interface ComposeStackOptions {
+  projectName: string
+  networkName: string
+  tempDirectory: string
+  envFile: string
+  walletPort: number
+  p2pPort: number
+}
+export interface DockerInspectResult {
+  Id: string
+  Name: string
+  HostConfig?: { NetworkMode?: string }
+  Mounts: Array<{ Type: string; Name?: string; Destination: string }>
+  NetworkSettings: {
+    Ports: Record<string, Array<{ HostIp: string; HostPort: string }> | null>
+  }
+}
+export interface AddressOutputsOptions {
+  signal?: AbortSignal
+  data?: Hex32
+}
+export interface ZeroSelfSendResult {
+  hash: Hex32
+  data: Hex32
+  signed: SignedTransaction
+}
 function sanitizedEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
-    if (
-      key.startsWith('HELM_') ||
-      key === 'WALLET_PORT' ||
-      key.startsWith('COMPOSE_')
-    ) {
-      delete env[key]
-    }
+    if (/^(HELM_|COMPOSE_)|^WALLET_PORT$/u.test(key)) delete env[key]
   }
   return env
 }
-
 const testEnv = sanitizedEnv()
 
 function run(
@@ -78,11 +95,7 @@ function run(
     maxBuffer: 32 * 1024 * 1024,
     timeout: options.timeout ?? 120_000,
   })
-
-  if (result.error !== undefined) {
-    throw result.error
-  }
-
+  if (result.error !== undefined) throw result.error
   const status = result.status ?? 1
   const stdout = result.stdout ?? ''
   const stderr = result.stderr ?? ''
@@ -93,12 +106,7 @@ function run(
   }
   return { status, stdout, stderr }
 }
-
-/**
- * Reserves a currently free TCP port. The listener is closed before Compose
- * starts, so the port is only a collision-avoidance hint; the Compose project
- * name and fixed container ports do the rest.
- */
+/** Reserves a currently free TCP port as a collision-avoidance hint; the listener closes before Compose starts. */
 export function reservePort(host = '127.0.0.1'): Promise<number> {
   return new Promise((resolvePort, reject) => {
     const server = createServer()
@@ -112,23 +120,14 @@ export function reservePort(host = '127.0.0.1'): Promise<number> {
         return
       }
       const port = address.port
-      server.close((error) => {
-        if (error) {
-          reject(error)
-        } else {
-          resolvePort(port)
-        }
-      })
+      server.close((error) => (error ? reject(error) : resolvePort(port)))
     })
   })
 }
 
 export function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolveDelay) => {
-    setTimeout(resolveDelay, milliseconds)
-  })
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds))
 }
-
 export async function waitFor<T>(
   label: string,
   timeoutMs: number,
@@ -140,59 +139,39 @@ export async function waitFor<T>(
   while (Date.now() < deadline) {
     try {
       const value = await poll()
-      if (value !== undefined) {
-        return value
-      }
+      if (value !== undefined) return value
     } catch (error) {
       lastError = error
     }
     await delay(intervalMs)
   }
-  const detail =
-    lastError instanceof Error ? `: ${lastError.message}` : ''
-  throw new Error(`Timed out after ${timeoutMs} ms waiting for ${label}${detail}`)
+  const detail = lastError instanceof Error ? `: ${lastError.message}` : ''
+  throw new Error(
+    `Timed out after ${timeoutMs} ms waiting for ${label}${detail}`,
+  )
 }
-
-export interface ComposeStackOptions {
-  projectName: string
-  networkName: string
-  tempDirectory: string
-  envFile: string
-  walletPort: number
-  p2pPort: number
-}
-
 export class ComposeStack {
-  readonly projectName: string
-  readonly networkName: string
-  readonly tempDirectory: string
-  readonly envFile: string
-  readonly walletPort: number
-  readonly p2pPort: number
+  readonly projectName!: string
+  readonly networkName!: string
+  readonly tempDirectory!: string
+  readonly envFile!: string
+  readonly walletPort!: number
+  readonly p2pPort!: number
   readonly walletOrigin: string
   private disposed = false
-
   private constructor(options: ComposeStackOptions) {
-    this.projectName = options.projectName
-    this.networkName = options.networkName
-    this.tempDirectory = options.tempDirectory
-    this.envFile = options.envFile
-    this.walletPort = options.walletPort
-    this.p2pPort = options.p2pPort
+    Object.assign(this, options)
     this.walletOrigin = `http://127.0.0.1:${options.walletPort}`
   }
 
   static async create(): Promise<ComposeStack> {
     const walletPort = await reservePort('127.0.0.1')
     const p2pPort = await reservePort('0.0.0.0')
-    const suffix = `${Date.now().toString(36)}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
     const projectName = `helm-aw012-${suffix}`
     const tempDirectory = mkdtempSync(resolve(tmpdir(), 'helm-aw012-'))
     const envFile = resolve(tempDirectory, 'stack.env')
     const networkName = `${projectName}-testnet`
-
     writeFileSync(
       envFile,
       [
@@ -209,7 +188,6 @@ export class ComposeStack {
       ].join('\n'),
       { mode: 0o600 },
     )
-
     return new ComposeStack({
       projectName,
       networkName,
@@ -236,7 +214,10 @@ export class ComposeStack {
     ]
   }
 
-  runDocker(args: readonly string[], options: CommandOptions = {}): CommandResult {
+  runDocker(
+    args: readonly string[],
+    options: CommandOptions = {},
+  ): CommandResult {
     return run('docker', args, {
       cwd: this.tempDirectory,
       allowFailure: options.allowFailure,
@@ -251,31 +232,24 @@ export class ComposeStack {
     return this.runDocker(this.composeArgs(args), options)
   }
 
-  private buildImages(): void {
-    this.runCompose(['build'], { timeout: 30 * 60_000 })
-  }
-
   up(): void {
-    this.buildImages()
-    this.runCompose(
-      ['up', '--detach', '--wait', '--wait-timeout', '180'],
-      { timeout: 5 * 60_000 },
-    )
+    this.runCompose(['build'], { timeout: 30 * 60_000 })
+    this.runCompose(['up', '--detach', '--wait', '--wait-timeout', '180'], {
+      timeout: 5 * 60_000,
+    })
   }
 
   recreateNode(): void {
-    this.runCompose(
-      [
-        'up',
-        '--detach',
-        '--wait',
-        '--wait-timeout',
-        '120',
-        '--force-recreate',
-        'helm-node',
-      ],
-      { timeout: 3 * 60_000 },
-    )
+    const args = [
+      'up',
+      '--detach',
+      '--wait',
+      '--wait-timeout',
+      '120',
+      '--force-recreate',
+      'helm-node',
+    ]
+    this.runCompose(args, { timeout: 3 * 60_000 })
   }
 
   execNode(args: readonly string[]): string {
@@ -289,20 +263,19 @@ export class ComposeStack {
       .stdout.split('\n')
       .map((line) => line.trim())
       .filter((line) => line.length > 0)
-    if (ids.length !== 1) {
+    if (ids.length !== 1)
       throw new Error(
         `Expected exactly one ${service} container, found ${ids.length}`,
       )
-    }
     return ids[0] as string
   }
 
   inspect(service: 'helm-node' | 'wallet'): DockerInspectResult {
-    const output = this.runDocker(['inspect', this.containerId(service)]).stdout
-    const parsed: unknown = JSON.parse(output)
-    if (!Array.isArray(parsed) || parsed.length !== 1) {
+    const parsed: unknown = JSON.parse(
+      this.runDocker(['inspect', this.containerId(service)]).stdout,
+    )
+    if (!Array.isArray(parsed) || parsed.length !== 1)
       throw new Error(`Unexpected docker inspect output for ${service}`)
-    }
     return parsed[0] as DockerInspectResult
   }
 
@@ -313,94 +286,53 @@ export class ComposeStack {
     )
   }
 
-  assertNoLeftovers(): void {
-    const containers = this.runDocker([
-      'ps',
-      '--all',
-      '--quiet',
-      '--filter',
-      `label=com.docker.compose.project=${this.projectName}`,
-    ]).stdout
-      .split('\n')
+  private lines(args: readonly string[]): string[] {
+    return this.runDocker(args)
+      .stdout.split('\n')
       .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-    if (containers.length > 0) {
-      throw new Error(
-        `Compose project ${this.projectName} left containers: ${containers.join(', ')}`,
-      )
-    }
+      .filter(Boolean)
+  }
 
-    const labelledVolumes = this.runDocker([
-      'volume',
-      'ls',
-      '--quiet',
+  private projectLines(args: readonly string[]): string[] {
+    return this.lines([
+      ...args,
       '--filter',
       `label=com.docker.compose.project=${this.projectName}`,
-    ]).stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-    const prefixedVolumes = this.runDocker([
+    ])
+  }
+
+  assertNoLeftovers(): void {
+    const prefixed = this.lines([
       'volume',
       'ls',
       '--format',
       '{{.Name}}',
-    ]).stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith(`${this.projectName}_`))
-    const volumes = [...new Set([...labelledVolumes, ...prefixedVolumes])]
-    if (volumes.length > 0) {
-      throw new Error(
-        `Compose project ${this.projectName} left volumes: ${volumes.join(', ')}`,
-      )
-    }
-
-    const networks = this.runDocker([
-      'network',
-      'ls',
-      '--quiet',
-      '--filter',
-      `label=com.docker.compose.project=${this.projectName}`,
-    ]).stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-    if (networks.length > 0) {
-      throw new Error(
-        `Compose project ${this.projectName} left networks: ${networks.join(', ')}`,
-      )
+    ]).filter((name) => name.startsWith(`${this.projectName}_`))
+    const volumes = [
+      ...new Set([
+        ...this.projectLines(['volume', 'ls', '--quiet']),
+        ...prefixed,
+      ]),
+    ]
+    const leftovers: Array<[string, string[]]> = [
+      ['containers', this.projectLines(['ps', '--all', '--quiet'])],
+      ['volumes', volumes],
+      ['networks', this.projectLines(['network', 'ls', '--quiet'])],
+    ]
+    for (const [kind, items] of leftovers) {
+      if (items.length > 0)
+        throw new Error(
+          `Compose project ${this.projectName} left ${kind}: ${items.join(', ')}`,
+        )
     }
   }
 
   dispose(): void {
-    if (this.disposed) {
-      return
-    }
+    if (this.disposed) return
     this.disposed = true
     rmSync(this.tempDirectory, { recursive: true, force: true })
   }
 }
-
-export interface DockerInspectResult {
-  Id: string
-  Name: string
-  HostConfig?: {
-    NetworkMode?: string
-  }
-  Mounts: Array<{
-    Type: string
-    Name?: string
-    Destination: string
-  }>
-  NetworkSettings: {
-    Ports: Record<
-      string,
-      Array<{ HostIp: string; HostPort: string }> | null
-    >
-  }
-}
-
 export function createGatewayClient(walletOrigin: string): GatewayClient {
   const responses: RecordedGatewayResponse[] = []
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -414,10 +346,7 @@ export function createGatewayClient(walletOrigin: string): GatewayClient {
     return response
   }
   return {
-    client: new HelmClient({
-      nodeUrl: INTERNAL_NODE_URL,
-      fetch: fetchImpl,
-    }),
+    client: new HelmClient({ nodeUrl: INTERNAL_NODE_URL, fetch: fetchImpl }),
     responses,
   }
 }
@@ -426,19 +355,11 @@ export async function waitForGatewayInfo(
   client: HelmClient,
   timeoutMs = 120_000,
 ): Promise<RevisedNodeInfo> {
-  return waitFor('the gateway to report node info', timeoutMs, async () => {
-    try {
-      return await client.getInfo({ signal: AbortSignal.timeout(10_000) })
-    } catch {
-      return undefined
-    }
-  })
-}
-
-export interface AddressOutputsOptions {
-  signal?: AbortSignal
-  /** Only list outputs whose address data matches this exact value. */
-  data?: Hex32
+  return waitFor('the gateway to report node info', timeoutMs, async () =>
+    client
+      .getInfo({ signal: AbortSignal.timeout(10_000) })
+      .catch(() => undefined),
+  )
 }
 
 export async function addressOutputs(
@@ -448,68 +369,52 @@ export async function addressOutputs(
 ): Promise<OutputEntry[]> {
   const entries: OutputEntry[] = []
   let cursor: string | undefined
+  const requestOptions =
+    options.signal === undefined ? undefined : { signal: options.signal }
   for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
     const page = await client.getAddressUtxos(
       address,
       cursor === undefined ? { limit: 1000 } : { limit: 1000, cursor },
-      options.signal === undefined ? undefined : { signal: options.signal },
+      requestOptions,
     )
-    for (const entry of page.items) {
-      if (entry.output.version !== 1 || entry.spent_in_mempool) {
-        continue
-      }
-      if (
-        options.data !== undefined &&
-        entry.output.data !== options.data
-      ) {
-        continue
-      }
-      entries.push({
+    const matching = page.items.filter(
+      (entry) =>
+        entry.output.version === 1 &&
+        !entry.spent_in_mempool &&
+        (options.data === undefined || entry.output.data === options.data),
+    )
+    entries.push(
+      ...matching.map((entry) => ({
         id: entry.id,
         output: {
-          version: 1,
+          version: 1 as const,
           amount: entry.output.amount,
           data: entry.output.data,
           commitment: entry.output.commitment,
         },
-      })
-    }
-    if (page.next_cursor === null) {
-      break
-    }
+      })),
+    )
+    if (page.next_cursor === null) break
     cursor = page.next_cursor
   }
   return entries
 }
 
-export interface ZeroSelfSendResult {
-  hash: Hex32
-  data: Hex32
-  signed: SignedTransaction
-}
-
 /**
- * Upstream's test-only lazy-miner bootstrap: a zero-value V1 self-send with no
- * inputs and distinct 32-byte output data per round. With the relay fee floor
- * at zero each transaction enters the mempool and triggers one lazy mining
- * round that pays the node key the profile reward for difficulty 4.
+ * Upstream's test-only lazy-miner bootstrap: a zero-value V1 self-send with no inputs and distinct
+ * 32-byte output data per round. With the relay fee floor at zero each transaction enters the mempool
+ * and triggers one lazy mining round that pays the node key the profile reward for difficulty 4.
  */
 export async function broadcastZeroSelfSend(
   client: HelmClient,
   secretKey: Uint8Array,
   markerByte = 0,
 ): Promise<ZeroSelfSendResult> {
-  if (
-    !Number.isInteger(markerByte) ||
-    markerByte < 0 ||
-    markerByte > 255
-  ) {
+  if (!Number.isInteger(markerByte) || markerByte < 0 || markerByte > 255) {
     throw new Error('bootstrap marker byte must be an unsigned byte')
   }
   const account = await accountFromSecretKey(secretKey)
-  const data: Hex32 = toHex(
-    Uint8Array.from({ length: 32 }, () => markerByte),
-  )
+  const data: Hex32 = toHex(Uint8Array.from({ length: 32 }, () => markerByte))
   const signed = await signTransaction({
     outpoints: [],
     outputs: [createOutput(0n, account.address, data)],
@@ -526,25 +431,27 @@ export async function waitForConfirmation(
   intervalMs = 500,
 ): Promise<bigint> {
   let last = 0n
-  return waitFor(
-    `transaction ${hash} to reach one confirmation`,
-    timeoutMs,
-    async () => {
-      const result = await client.getTransactionStatus(hash, {
-        signal: AbortSignal.timeout(10_000),
-      })
-      last = result.confirmations
-      return last >= 1n ? last : undefined
-    },
-    intervalMs,
-  ).catch((error: unknown) => {
-    const suffix = error instanceof Error ? ` (last count ${last})` : ''
-    throw new Error(
-      error instanceof Error ? `${error.message}${suffix}` : String(error),
+  try {
+    return await waitFor(
+      `transaction ${hash} to reach one confirmation`,
+      timeoutMs,
+      async () => {
+        const result = await client.getTransactionStatus(hash, {
+          signal: AbortSignal.timeout(10_000),
+        })
+        last = result.confirmations
+        return last >= 1n ? last : undefined
+      },
+      intervalMs,
     )
-  })
+  } catch (error: unknown) {
+    if (!(error instanceof Error)) throw new Error(String(error))
+    throw new Error(`${error.message} (last count ${last})`)
+  }
 }
 
-export function totalAmount(entries: readonly { output: { amount: bigint } }[]): bigint {
+export function totalAmount(
+  entries: readonly { output: { amount: bigint } }[],
+): bigint {
   return entries.reduce((total, entry) => total + entry.output.amount, 0n)
 }

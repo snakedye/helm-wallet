@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { useApp } from '../../app/appContext'
 import { Amount } from '../../app/Amount'
-import { Icon } from '../../app/icons'
+import { Icon, type IconName } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
 import { useViewRefresh } from '../../app/refresh'
 import { InlineNotice } from '../../app/ui'
@@ -11,31 +17,33 @@ import {
   formatAmount,
   formatAmountInput,
 } from '../../lib/helm/units'
-import {
-  ZERO_ADDRESS_DATA,
-  formatPaymentAddress,
-} from '../../lib/helm/address'
 import { PaymentReview } from './PaymentReview'
 import { RecipientManagerDialog } from './RecipientManagerDialog'
 import { ScanAddressDialog } from './ScanAddressDialog'
 import { SubmissionResultView } from './SubmissionResultView'
 import { usePaymentSubmission } from './usePaymentSubmission'
 import { useSendDraft } from './useSendDraft'
-import { useRecentRecipients, useRecipients } from './useRecipients'
+import {
+  recipientAddress,
+  useRecentRecipients,
+  useRecipients,
+} from './useRecipients'
 
 const FIELD_CLASS =
   'min-h-12 w-full rounded-[10px] border border-control-line bg-surface px-3 text-[16px] text-ink placeholder:text-muted/60 transition-[border-color,box-shadow] duration-150 hover:border-ink/50 focus:border-focus sm:text-[15px]'
-
 const ACTION_CLASS =
   'inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-muted hover:text-ink'
+const PRIMARY_CLASS =
+  'inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-[15px] font-semibold text-accent-ink transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50'
+const SETTINGS_LINK_CLASS =
+  'inline-flex min-h-11 shrink-0 items-center gap-1 rounded-[8px] px-1 text-[13px] font-semibold text-warning underline underline-offset-2 hover:text-ink'
+const SECONDARY_BUTTON =
+  'inline-flex min-h-11 items-center rounded-[8px] border border-line px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40'
+const ERROR_TEXT = 'text-[13px] leading-5 text-muted'
+const DANGER_ALERT =
+  'rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger'
 
-function FieldError({
-  id,
-  children,
-}: {
-  id: string
-  children: string
-}) {
+function FieldError({ id, children }: { id: string; children: string }) {
   return (
     <p
       id={id}
@@ -47,7 +55,6 @@ function FieldError({
     </p>
   )
 }
-
 function BlockedNotice({
   message,
   showSettings,
@@ -62,10 +69,7 @@ function BlockedNotice({
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <span>{message}</span>
         {showSettings ? (
-          <a
-            href="#/settings"
-            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-[8px] px-1 text-[13px] font-semibold text-warning underline underline-offset-2 hover:text-ink"
-          >
+          <a href="#/settings" className={SETTINGS_LINK_CLASS}>
             Settings
           </a>
         ) : null}
@@ -73,6 +77,44 @@ function BlockedNotice({
     </InlineNotice>
   )
 }
+const Spinner = () => (
+  <span
+    aria-hidden="true"
+    className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+  />
+)
+function ActionButton({
+  icon,
+  label,
+  onClick,
+  children,
+  ...props
+}: {
+  icon: IconName
+  label: string
+  onClick: () => void
+  children?: ReactNode
+} & Omit<ComponentProps<'button'>, 'type' | 'onClick' | 'children'>) {
+  return (
+    <button type="button" onClick={onClick} className={ACTION_CLASS} {...props}>
+      <Icon name={icon} size={14} />
+      {label}
+      {children}
+    </button>
+  )
+}
+const SetupPage = ({
+  title,
+  children,
+}: {
+  title: string
+  children: ReactNode
+}) => (
+  <div className="py-6">
+    <h2 className="text-[24px] font-semibold tracking-[-0.02em]">{title}</h2>
+    {children}
+  </div>
+)
 
 export function SendView() {
   const app = useApp()
@@ -100,33 +142,25 @@ export function SendView() {
   const [pasteMessage, setPasteMessage] = useState<string | null>(null)
   const [slowBalance, setSlowBalance] = useState(false)
   const draftRef = useRef(draft)
-
   useEffect(() => {
     draftRef.current = draft
   }, [draft])
 
   // Send reads the balance, the connection, and the suggested fee, so the
   // header refresh reloads all three. It withdraws while a payment is being
-  // reviewed, because a refresh would invalidate the plan the user is about
-  // to sign.
+  // reviewed, because a refresh would invalidate the plan the user is about to sign.
   const runRefresh = useCallback(async () => {
     await draftRef.current.refreshNode()
     draftRef.current.refreshFeeSuggestion()
   }, [])
-
   const refreshable =
     selectedAccount !== null &&
     selectedProfile !== null &&
     draft.prepared === null
-
   useViewRefresh(
     'send',
     refreshable
-      ? {
-          label: 'Refresh balance',
-          run: runRefresh,
-          busy: draft.refreshing,
-        }
+      ? { label: 'Refresh balance', run: runRefresh, busy: draft.refreshing }
       : null,
   )
 
@@ -135,19 +169,12 @@ export function SendView() {
       const timer = window.setTimeout(() => feeRef.current?.focus(), 0)
       return () => window.clearTimeout(timer)
     }
-    if (draft.invalidField === 'recipient') {
-      recipientRef.current?.focus()
-    } else if (draft.invalidField === 'amount') {
-      amountRef.current?.focus()
-    }
+    if (draft.invalidField === 'recipient') recipientRef.current?.focus()
+    else if (draft.invalidField === 'amount') amountRef.current?.focus()
   }, [draft.invalidField, draft.invalidFocusToken])
-
   useEffect(() => {
-    if (focusAfterReset > 0) {
-      recipientRef.current?.focus()
-    }
+    if (focusAfterReset > 0) recipientRef.current?.focus()
   }, [focusAfterReset])
-
   useEffect(() => {
     if (draft.balance.freshness !== 'loading') {
       setSlowBalance(false)
@@ -169,15 +196,11 @@ export function SendView() {
       vaultStatus?.locked === true ||
       nodeConnection !== 'idle'
     ) {
-      if (nodeConnection !== 'idle') {
-        idleCheckRef.current = null
-      }
+      if (nodeConnection !== 'idle') idleCheckRef.current = null
       return
     }
     const key = `${selectedProfile.id}|${selectedProfile.baseUrl}|${selectedProfile.network?.networkId ?? ''}|${selectedProfile.network?.genesisHash ?? ''}`
-    if (idleCheckRef.current === key) {
-      return
-    }
+    if (idleCheckRef.current === key) return
     idleCheckRef.current = key
     void checkConnection(selectedProfile)
   }, [
@@ -191,10 +214,7 @@ export function SendView() {
 
   if (selectedAccount === null) {
     return (
-      <div className="py-6">
-        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
-          Add an account to send ɛ
-        </h2>
+      <SetupPage title="Add an account to send ɛ">
         <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
           Accounts are free and stay in this browser.
         </p>
@@ -204,24 +224,19 @@ export function SendView() {
         >
           Add an account
         </a>
-      </div>
+      </SetupPage>
     )
   }
-
   if (selectedProfile === null) {
     return (
-      <div className="py-6">
-        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
-          Sending is unavailable
-        </h2>
+      <SetupPage title="Sending is unavailable">
         <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
           This wallet is not connected to its service yet. Ask the person who
           set up this wallet to finish connecting it.
         </p>
-      </div>
+      </SetupPage>
     )
   }
-
   if (submission.result !== null) {
     return (
       <SubmissionResultView
@@ -241,10 +256,7 @@ export function SendView() {
           const record = submission.result!.record
           await recipients.create(
             label,
-            formatPaymentAddress({
-              data: record.recipientData ?? ZERO_ADDRESS_DATA,
-              address: record.recipient,
-            }),
+            recipientAddress(record.recipient, record.recipientData),
           )
         }}
       />
@@ -254,15 +266,16 @@ export function SendView() {
   const settingsConnection =
     nodeSyncing ||
     selectedProfile.network === undefined ||
-    nodeConnection === 'idle' ||
-    nodeConnection === 'unbound' ||
-    nodeConnection === 'mismatch' ||
-    nodeConnection === 'syncing' ||
-    nodeConnection === 'checking' ||
-    nodeConnection === 'unreachable' ||
-    nodeConnection === 'incompatible'
+    [
+      'idle',
+      'unbound',
+      'mismatch',
+      'syncing',
+      'checking',
+      'unreachable',
+      'incompatible',
+    ].includes(nodeConnection)
   const showSettingsLink = online && settingsConnection
-
   if (draft.prepared !== null) {
     return (
       <PaymentReview
@@ -282,29 +295,21 @@ export function SendView() {
               />
             )}
             {submission.error === null ? null : (
-              <p
-                role="alert"
-                className="rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger"
-              >
+              <p role="alert" className={DANGER_ALERT}>
                 {submission.error}
               </p>
             )}
             <button
               type="button"
-              onClick={() => {
-                if (draft.blockedReason !== null) {
-                  return
-                }
-                void submission.submit(draft.prepared!)
-              }}
               disabled={submission.submitting || draft.blockedReason !== null}
-              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-[15px] font-semibold text-accent-ink transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className={PRIMARY_CLASS}
+              onClick={() => {
+                if (draft.blockedReason === null)
+                  void submission.submit(draft.prepared!)
+              }}
             >
               {submission.submitting ? (
-                <span
-                  aria-hidden="true"
-                  className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-                />
+                <Spinner />
               ) : (
                 <Icon name="shield" size={16} />
               )}
@@ -327,17 +332,13 @@ export function SendView() {
     nodeSyncing === true ||
     selectedProfile.network === undefined
   const stale = draft.balance.freshness === 'stale'
-  const selectedFeeTier =
-    draft.feeTiers[draft.feeTierIndex] ?? null
+  const selectedFeeTier = draft.feeTiers[draft.feeTierIndex] ?? null
   const selectedFeeMicro = selectedFeeTier?.micro ?? 0n
-  const feeRateLabel =
-    draft.feeBusy
-      ? 'Finding suggested fee…'
-      : selectedFeeTier === null
-        ? 'No fee'
-        : selectedFeeTier.rate === 0
-          ? 'No fee'
-          : `${selectedFeeTier.label} · ${selectedFeeTier.rate} per vB`
+  const feeRateLabel = draft.feeBusy
+    ? 'Finding suggested fee…'
+    : selectedFeeTier === null || selectedFeeTier.rate === 0
+      ? 'No fee'
+      : `${selectedFeeTier.label} · ${selectedFeeTier.rate} per vB`
   const feeValueText =
     selectedFeeTier === null || selectedFeeTier.rate === 0
       ? 'No fee'
@@ -358,7 +359,6 @@ export function SendView() {
     setPasteMessage(null)
     window.setTimeout(() => amountRef.current?.focus(), 0)
   }
-
   async function pasteAddress(): Promise<void> {
     setPasteMessage(null)
     try {
@@ -381,14 +381,13 @@ export function SendView() {
       <h2 className="text-[24px] leading-8 font-semibold tracking-[-0.02em]">
         Send ɛ
       </h2>
-
       <form
         className="mt-3 grid gap-3 sm:mt-4 sm:gap-5"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault()
           void draft.prepare()
         }}
-        noValidate
       >
         {showBlockedNotice ? (
           <BlockedNotice
@@ -397,15 +396,13 @@ export function SendView() {
             className="notice-in"
           />
         ) : null}
-
         {draft.error === null ? null : (
           <InlineNotice tone="danger" className="notice-in">
             <span>{draft.error}</span>
           </InlineNotice>
         )}
-
         {draft.notice === null ? null : (
-          <p role="status" className="text-[13px] leading-5 text-muted">
+          <p role="status" className={ERROR_TEXT}>
             {draft.notice}
           </p>
         )}
@@ -420,45 +417,37 @@ export function SendView() {
             value={draft.recipient}
             onChange={(event) => draft.setRecipient(event.target.value)}
             onBlur={() => {
-              if (draft.recipient.trim().length === 0) {
-                return
-              }
-              if (!draft.normalizeRecipient()) {
+              if (
+                draft.recipient.trim().length > 0 &&
+                !draft.normalizeRecipient()
+              )
                 draft.validateRecipient()
-              }
             }}
             className={`${FIELD_CLASS} mt-1.5 min-h-[52px]`}
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
             enterKeyHint="next"
+            placeholder="Address or saved name"
             aria-invalid={draft.recipientError !== null}
             aria-describedby={
               draft.recipientError === null ? undefined : 'send-to-error'
             }
-            placeholder="Address or saved name"
           />
           <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                void pasteAddress()
-              }}
-              className={ACTION_CLASS}
-            >
-              <Icon name="copy" size={14} />
-              Paste
-            </button>
-            <button
-              type="button"
+            <ActionButton
+              icon="copy"
+              label="Paste"
+              onClick={() => void pasteAddress()}
+            />
+            <ActionButton
+              icon="qr"
+              label="Scan"
               onClick={() => setScanOpen(true)}
-              className={ACTION_CLASS}
-            >
-              <Icon name="qr" size={14} />
-              Scan
-            </button>
-            <button
-              type="button"
+            />
+            <ActionButton
+              icon="wallet"
+              label="Saved"
               aria-haspopup="dialog"
               aria-expanded={savedOpen}
               aria-label={
@@ -467,22 +456,18 @@ export function SendView() {
                   : `Saved recipients, ${recipients.items.length} saved`
               }
               onClick={() => setSavedOpen(true)}
-              className={ACTION_CLASS}
             >
-              <Icon name="wallet" size={14} />
-              Saved
               {recipients.items.length === 0 ? null : (
                 <span className="tabular-nums text-[12px] text-muted/80">
                   {recipients.items.length}
                 </span>
               )}
-            </button>
+            </ActionButton>
           </div>
           <div className="min-h-[20px]">
-            {draft.recipientError === null ? null : (
+            {draft.recipientError !== null ? (
               <FieldError id="send-to-error">{draft.recipientError}</FieldError>
-            )}
-            {draft.recipientError === null && pasteMessage !== null ? (
+            ) : pasteMessage !== null ? (
               <p role="status" className="pt-1.5 text-[13px] text-muted">
                 {pasteMessage}
               </p>
@@ -504,19 +489,17 @@ export function SendView() {
               value={draft.amount}
               onChange={(event) => draft.setAmount(event.target.value)}
               onBlur={() => {
-                if (draft.amount.trim().length > 0) {
-                  draft.validateAmount()
-                }
+                if (draft.amount.trim().length > 0) draft.validateAmount()
               }}
               className={`${FIELD_CLASS} min-h-14 pr-[7.25rem] tabular-nums text-[32px] leading-10 font-medium tracking-[-0.02em] sm:min-h-16 sm:text-[36px] sm:leading-[44px]`}
               inputMode={unit === 'micro' ? 'numeric' : 'decimal'}
               autoComplete="off"
               enterKeyHint="done"
+              placeholder={unit === 'micro' ? '1000000' : '0.00'}
               aria-invalid={draft.amountError !== null}
               aria-describedby={
                 draft.amountError === null ? undefined : 'send-amount-error'
               }
-              placeholder={unit === 'micro' ? '1000000' : '0.00'}
             />
             <div className="absolute inset-y-0 right-2 flex items-center gap-2">
               <span aria-hidden="true" className="text-[16px] text-muted">
@@ -524,17 +507,14 @@ export function SendView() {
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  if (maxAmount !== null) {
-                    draft.setAmount(formatAmountInput(maxAmount, unit))
-                  }
-                }}
                 disabled={
-                  maxAmount === null ||
-                  maxAmount <= 0n ||
-                  draft.feeBusy
+                  maxAmount === null || maxAmount <= 0n || draft.feeBusy
                 }
-                className="inline-flex min-h-11 items-center rounded-[8px] border border-line px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+                onClick={() => {
+                  if (maxAmount !== null)
+                    draft.setAmount(formatAmountInput(maxAmount, unit))
+                }}
+                className={SECONDARY_BUTTON}
               >
                 Max
               </button>
@@ -573,8 +553,7 @@ export function SendView() {
                 {draft.balance.fetchedAt === null ? null : (
                   <span className="text-warning/80">
                     {' '}
-                    Updated{' '}
-                    <RelativeTime value={draft.balance.fetchedAt} />
+                    Updated <RelativeTime value={draft.balance.fetchedAt} />
                   </span>
                 )}
               </span>
@@ -589,7 +568,10 @@ export function SendView() {
           </div>
         </div>
 
-        <div className="border-t border-line pt-2 sm:pt-3" data-testid="send-fee">
+        <div
+          className="border-t border-line pt-2 sm:pt-3"
+          data-testid="send-fee"
+        >
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <label
               htmlFor="send-fee-rate"
@@ -597,14 +579,10 @@ export function SendView() {
             >
               Fee
             </label>
-            <span
-              aria-live="polite"
-              className="text-[12px] text-muted"
-            >
+            <span aria-live="polite" className="text-[12px] text-muted">
               {feeRateLabel}
             </span>
           </div>
-
           <div className="mt-1.5 flex items-center gap-4">
             <div className="min-w-0 flex-1">
               <input
@@ -612,9 +590,9 @@ export function SendView() {
                 id="send-fee-rate"
                 type="range"
                 min={0}
-                max={Math.max(0, draft.feeTiers.length - 1)}
                 step={1}
                 value={draft.feeTierIndex}
+                max={Math.max(0, draft.feeTiers.length - 1)}
                 onChange={(event) =>
                   draft.setFeeTier(Number(event.target.value))
                 }
@@ -640,20 +618,19 @@ export function SendView() {
               <Amount micro={selectedFeeMicro} size="fee" />
             </div>
           </div>
-
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
             <p
               id="send-fee-help"
-              role={draft.feeSuggestionError === null ? undefined : 'alert'}
               className="text-[12px] leading-5 text-muted"
+              role={draft.feeSuggestionError === null ? undefined : 'alert'}
             >
               {draft.feeBusy
                 ? 'This can take a moment.'
-                : draft.feeSuggestionError === null
-                  ? selectedFeeTier === null
+                : draft.feeSuggestionError !== null
+                  ? draft.feeSuggestionError
+                  : selectedFeeTier === null
                     ? 'Enter a recipient and amount to choose a fee.'
-                    : 'Paid to whoever confirms the payment.'
-                  : draft.feeSuggestionError}
+                    : 'Paid to whoever confirms the payment.'}
             </p>
           </div>
           {draft.feeError === null ? null : (
@@ -665,23 +642,13 @@ export function SendView() {
           <button
             type="submit"
             disabled={
-              draft.preparing ||
-              draft.blockedReason !== null ||
-              draft.feeBusy
+              draft.preparing || draft.blockedReason !== null || draft.feeBusy
             }
-            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-[15px] font-semibold text-accent-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_1px_2px_rgb(9_20_18/0.12)] transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+            className={`${PRIMARY_CLASS} w-full shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_1px_2px_rgb(9_20_18/0.12)]`}
           >
-            {draft.preparing ? (
-              <span
-                aria-hidden="true"
-                className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-              />
-            ) : null}
-            {draft.preparing
-              ? 'Preparing…'
-              : 'Review'}
+            {draft.preparing ? <Spinner /> : null}
+            {draft.preparing ? 'Preparing…' : 'Review'}
           </button>
-
           <p className="mt-2 flex items-center gap-2 text-[13px] text-muted">
             <Icon name="lock" size={14} />
             Signed on this device
@@ -698,7 +665,6 @@ export function SendView() {
           chooseRecipient(address)
         }}
       />
-
       <RecipientManagerDialog
         open={savedOpen}
         items={recipients.items}

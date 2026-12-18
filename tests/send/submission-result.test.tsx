@@ -27,9 +27,7 @@ const RESULT: SubmissionResult = {
   persistenceWarning: null,
 }
 
-function resultFor(
-  outcome: SubmissionResult['outcome'],
-): SubmissionResult {
+function resultFor(outcome: SubmissionResult['outcome']): SubmissionResult {
   return {
     ...RESULT,
     outcome,
@@ -114,7 +112,9 @@ describe('submission result view', () => {
     expect(
       screen.getByText(/Accepted by the wallet service, not confirmed yet/i),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View activity' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'View activity' }),
+    ).toBeInTheDocument()
   })
 
   it('describes a rejected payment without encouraging a retry', () => {
@@ -137,13 +137,12 @@ describe('submission result view', () => {
         ...RESULT.record,
         status: 'rejected',
         failureCode: 'conflict',
-        failureMessage: 'The node rejected this transaction because it conflicts with 77…',
+        failureMessage:
+          'The node rejected this transaction because it conflicts with 77…',
       },
     })
 
-    expect(
-      screen.getByText(/conflicts with 77/i),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/conflicts with 77/i)).toBeInTheDocument()
     expect(screen.queryByText(/^The service rejected this payment/)).toBeNull()
   })
 

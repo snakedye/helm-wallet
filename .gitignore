@@ -39,3 +39,6 @@ test-results
 
 # Agents
 .agents/
+
+# Vitest local output
+.vitest

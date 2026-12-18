@@ -1,19 +1,19 @@
 import { useApp } from '../../app/appContext'
 import { HelpTip } from '../../app/HelpTip'
-import { Card, Button } from '../../app/ui'
+import { Button, Card } from '../../app/ui'
 import { amountUnitSymbol } from '../../lib/helm/units'
-import {
-  DangerZoneSettings,
-  RecoverySettings,
-} from '../vault/VaultSettings'
+import { DangerZoneSettings, RecoverySettings } from '../vault/VaultSettings'
+
+const ROW =
+  'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-5'
+const OPTION_BUTTONS = 'flex flex-wrap gap-1'
 
 function AppearanceSettings() {
   const { theme, setTheme } = useApp()
-
   return (
-    <section className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-5">
+    <section className={ROW}>
       <h2 className="text-base font-semibold">Appearance</h2>
-      <div role="group" aria-label="Theme" className="flex flex-wrap gap-1">
+      <div role="group" aria-label="Theme" className={OPTION_BUTTONS}>
         {(['system', 'light', 'dark'] as const).map((option) => (
           <Button
             key={option}
@@ -29,10 +29,8 @@ function AppearanceSettings() {
     </section>
   )
 }
-
 function UnitSettings() {
   const { unit, setUnit } = useApp()
-
   return (
     <section className="relative flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 sm:px-5">
       <div className="flex items-center">
@@ -42,31 +40,25 @@ function UnitSettings() {
           six decimals. Micro-helm uses whole numbers. 1 ɛ equals 1,000,000 µɛ.
         </HelpTip>
       </div>
-      <div role="group" aria-label="Base unit" className="flex flex-wrap gap-1">
-        <Button
-          size="sm"
-          variant={unit === 'helm' ? 'secondary' : 'ghost'}
-          aria-pressed={unit === 'helm'}
-          onClick={() => setUnit('helm')}
-        >
-          Helm ({amountUnitSymbol('helm')})
-        </Button>
-        <Button
-          size="sm"
-          variant={unit === 'micro' ? 'secondary' : 'ghost'}
-          aria-pressed={unit === 'micro'}
-          onClick={() => setUnit('micro')}
-        >
-          Micro-helm ({amountUnitSymbol('micro')})
-        </Button>
+      <div role="group" aria-label="Base unit" className={OPTION_BUTTONS}>
+        {(['helm', 'micro'] as const).map((value) => (
+          <Button
+            key={value}
+            size="sm"
+            variant={unit === value ? 'secondary' : 'ghost'}
+            aria-pressed={unit === value}
+            onClick={() => setUnit(value)}
+          >
+            {value === 'helm' ? 'Helm' : 'Micro-helm'} (
+            {amountUnitSymbol(value)})
+          </Button>
+        ))}
       </div>
     </section>
   )
 }
-
 function AdvancedSettings() {
   const { advancedMode, setAdvancedMode } = useApp()
-
   return (
     <section className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
       <div>
@@ -102,7 +94,6 @@ function AdvancedSettings() {
     </section>
   )
 }
-
 export function SettingsView() {
   return (
     <div className="grid gap-4">

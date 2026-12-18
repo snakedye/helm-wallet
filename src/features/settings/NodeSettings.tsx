@@ -5,30 +5,19 @@ import type { NodeProfileProbe } from '../../app/appContext'
 import { Icon } from '../../app/icons'
 import { Badge, Button, Card, InlineNotice } from '../../app/ui'
 import { HELM_03_BINDING } from '../../lib/helm/schemas'
-import type { NetworkBinding, NodeProfile } from '../../lib/helm/types'
+import type { NodeProfile } from '../../lib/helm/types'
 import { ConnectionStatus } from './ConnectionStatus'
 import { NodeProfileForm } from './NodeProfileForm'
 import type { NodeProfileFormInput } from './NodeProfileForm'
+import { errorMessage } from './errorMessage'
+import { BindingDetails, NetworkReviewCard } from './networkBindingUi'
 
-function BindingDetails({ binding }: { binding: NetworkBinding }) {
-  return (
-    <dl className="mt-1.5 grid gap-1.5 text-xs">
-      <div className="grid gap-0.5 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-3">
-        <dt className="text-muted">Network ID</dt>
-        <dd className="min-w-0 font-mono break-all text-ink">
-          {binding.networkId}
-        </dd>
-      </div>
-      <div className="grid gap-0.5 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-3">
-        <dt className="text-muted">Genesis hash</dt>
-        <dd className="min-w-0 font-mono break-all text-ink">
-          {binding.genesisHash}
-        </dd>
-      </div>
-    </dl>
-  )
+function refFor(refs: Map<string, HTMLButtonElement>, id: string) {
+  return (node: HTMLButtonElement | null) => {
+    if (node === null) refs.delete(id)
+    else refs.set(id, node)
+  }
 }
-
 export function NodeSettings() {
   const {
     profiles,
@@ -45,11 +34,8 @@ export function NodeSettings() {
     nodeError,
     online,
   } = useApp()
-
   const [mode, setMode] = useState<'none' | 'add' | 'edit'>('none')
-  const [editingProfile, setEditingProfile] = useState<NodeProfile | null>(
-    null,
-  )
+  const [editingProfile, setEditingProfile] = useState<NodeProfile | null>(null)
   const [pendingDelete, setPendingDelete] = useState<NodeProfile | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -70,136 +56,102 @@ export function NodeSettings() {
   const restoreConfirmFocusRef = useRef<string | null>(null)
 
   useEffect(() => {
-    if (mode !== 'none') {
-      return
-    }
+    if (mode !== 'none') return
     const target = formReturnFocusRef.current
-    if (target === null) {
-      return
-    }
     formReturnFocusRef.current = null
-    if (target.kind === 'add') {
-      addButtonRef.current?.focus()
-    } else {
-      editButtonRefs.current.get(target.id)?.focus()
-    }
+    if (target?.kind === 'add') addButtonRef.current?.focus()
+    else if (target != null) editButtonRefs.current.get(target.id)?.focus()
   }, [mode])
-
   useEffect(() => {
-    if (networkReview === null) {
-      const profileId = restoreConfirmFocusRef.current
-      if (profileId !== null) {
-        restoreConfirmFocusRef.current = null
-        confirmButtonRefs.current.get(profileId)?.focus()
-      }
-      return
-    }
-    networkReviewHeadingRef.current?.focus()
+    if (networkReview !== null) return networkReviewHeadingRef.current?.focus()
+    const profileId = restoreConfirmFocusRef.current
+    restoreConfirmFocusRef.current = null
+    if (profileId !== null) confirmButtonRefs.current.get(profileId)?.focus()
   }, [networkReview])
-
-  async function handleSelect(id: string): Promise<void> {
+  async function runAction(
+    action: () => Promise<void>,
+    fallback: string,
+  ): Promise<void> {
     setActionError(null)
     try {
-      await selectProfile(id)
+      await action()
     } catch (error) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'The node profile could not be selected.',
-      )
+      setActionError(errorMessage(error, fallback))
     }
   }
-
+  async function handleSelect(id: string): Promise<void> {
+    await runAction(
+      () => selectProfile(id),
+      'The node profile could not be selected.',
+    )
+  }
   async function handleSave(input: NodeProfileFormInput): Promise<void> {
-    if (mode === 'edit') {
-      if (editingProfile === null) {
-        setMode('none')
-        return
-      }
-      await saveProfile({
-        id: editingProfile.id,
-        ...input,
-        expectedProfile: editingProfile,
-      })
-    } else {
-      await saveProfile(input)
-    }
+    if (mode === 'edit' && editingProfile === null) return setMode('none')
+    await (mode === 'edit' && editingProfile !== null
+      ? saveProfile({
+          id: editingProfile.id,
+          ...input,
+          expectedProfile: editingProfile,
+        })
+      : saveProfile(input))
     setMode('none')
     setEditingProfile(null)
     setActionError(null)
   }
-
-  function confirmationErrorMessage(error: unknown): string {
-    return error instanceof Error && error.message.trim().length > 0
-      ? error.message
-      : 'The node network could not be confirmed.'
-  }
-
-  async function handleStartConfirmNetwork(profile: NodeProfile): Promise<void> {
-    setActionError(null)
+  async function handleStartConfirmNetwork(
+    profile: NodeProfile,
+  ): Promise<void> {
     setProbingId(profile.id)
     setNetworkReview(null)
-    try {
-      const probe = await probeProfile({ baseUrl: profile.baseUrl })
-      setNetworkReview({ profileId: profile.id, probe })
-    } catch (error) {
-      setActionError(confirmationErrorMessage(error))
-    } finally {
-      setProbingId(null)
-    }
+    await runAction(async () => {
+      setNetworkReview({
+        profileId: profile.id,
+        probe: await probeProfile({ baseUrl: profile.baseUrl }),
+      })
+    }, 'The node network could not be confirmed.')
+    setProbingId(null)
   }
-
   async function handleConfirmNetworkBinding(
     profile: NodeProfile,
   ): Promise<void> {
     setConfirmingId(profile.id)
     setActionError(null)
-    try {
-      if (
-        networkReview === null ||
-        networkReview.profileId !== profile.id
-      ) {
-        return
-      }
-      await confirmProfileNetwork(
-        profile.id,
-        networkReview.probe.binding,
-      )
-      setNetworkReview(null)
-    } catch (error) {
-      setNetworkReview(null)
-      setActionError(confirmationErrorMessage(error))
-    } finally {
-      setConfirmingId(null)
+    const review = networkReview
+    if (review !== null && review.profileId === profile.id) {
+      await runAction(async () => {
+        try {
+          await confirmProfileNetwork(profile.id, review.probe.binding)
+        } finally {
+          setNetworkReview(null)
+        }
+      }, 'The node network could not be confirmed.')
     }
+    setConfirmingId(null)
   }
-
   function handleCancelNetworkReview(profileId: string): void {
     restoreConfirmFocusRef.current = profileId
     setNetworkReview(null)
     setActionError(null)
   }
-
   async function handleDelete(): Promise<void> {
-    if (pendingDelete === null) {
-      return
-    }
+    if (pendingDelete === null) return
     setBusy(true)
-    setActionError(null)
-    try {
+    await runAction(async () => {
       await deleteProfile(pendingDelete.id)
       setPendingDelete(null)
-    } catch (error) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'The node profile could not be deleted.',
-      )
-    } finally {
-      setBusy(false)
-    }
+    }, 'The node profile could not be deleted.')
+    setBusy(false)
   }
-
+  function startEdit(profile: NodeProfile): void {
+    formReturnFocusRef.current = { kind: 'edit', id: profile.id }
+    setEditingProfile(profile)
+    setMode('edit')
+    setActionError(null)
+  }
+  function askDelete(profile: NodeProfile): void {
+    setPendingDelete(profile)
+    setActionError(null)
+  }
   return (
     <Card padding="none">
       <div className="flex flex-wrap items-start justify-between gap-3 p-5">
@@ -232,13 +184,11 @@ export function NodeSettings() {
           </Button>
         ) : null}
       </div>
-
       {actionError === null ? null : (
         <div className="px-5 pb-5">
           <InlineNotice tone="danger">{actionError}</InlineNotice>
         </div>
       )}
-
       <fieldset className="border-t border-line">
         <legend className="sr-only">Select a node profile</legend>
         {profiles.length === 0 ? (
@@ -252,11 +202,24 @@ export function NodeSettings() {
             {profiles.map((profile, index) => {
               const builtIn =
                 profile.dedicated || profile.id === dedicatedProfile?.id
-              const binding: NetworkBinding | undefined = builtIn
+              const binding = builtIn
                 ? (profile.network ?? { ...HELM_03_BINDING })
                 : profile.network
               const isBound = binding !== undefined
               const bindingId = `${bindingIdPrefix}-${index}-network-binding`
+              const status = builtIn
+                ? (['accent', 'Built in'] as const)
+                : isBound
+                  ? (['success', 'Network confirmed'] as const)
+                  : (['warning', 'Network not confirmed'] as const)
+              const bindingLabel = builtIn
+                ? 'Built-in network binding (read-only)'
+                : isBound
+                  ? 'Confirmed network binding'
+                  : null
+              const reviewOpen =
+                networkReview !== null && networkReview.profileId === profile.id
+              const confirming = confirmingId === profile.id
               return (
                 <li key={profile.id} className="p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
@@ -267,27 +230,15 @@ export function NodeSettings() {
                           name="node-profile"
                           className="mt-1 size-5 accent-[var(--accent)]"
                           checked={profile.id === selectedProfileId}
-                          onChange={() => {
-                            void handleSelect(profile.id)
-                          }}
                           aria-describedby={bindingId}
+                          onChange={() => void handleSelect(profile.id)}
                         />
                         <span className="min-w-0">
                           <span className="flex flex-wrap items-center gap-2 font-medium">
                             {profile.name}
-                            {builtIn ? (
-                              <Badge tone="accent" dot>
-                                Built in
-                              </Badge>
-                            ) : isBound ? (
-                              <Badge tone="success" dot>
-                                Network confirmed
-                              </Badge>
-                            ) : (
-                              <Badge tone="warning" dot>
-                                Network not confirmed
-                              </Badge>
-                            )}
+                            <Badge tone={status[0]} dot>
+                              {status[1]}
+                            </Badge>
                           </span>
                           <span className="mt-1 block font-mono text-xs break-all text-muted">
                             {profile.baseUrl}
@@ -298,21 +249,11 @@ export function NodeSettings() {
                           </span>
                         </span>
                       </label>
-
                       <div id={bindingId} className="mt-3 min-w-0 sm:ml-8">
-                        {builtIn ? (
+                        {bindingLabel !== null && binding !== undefined ? (
                           <>
                             <p className="text-xs font-medium text-muted">
-                              Built-in network binding (read-only)
-                            </p>
-                            <BindingDetails
-                              binding={binding ?? { ...HELM_03_BINDING }}
-                            />
-                          </>
-                        ) : isBound && binding !== undefined ? (
-                          <>
-                            <p className="text-xs font-medium text-muted">
-                              Confirmed network binding
+                              {bindingLabel}
                             </p>
                             <BindingDetails binding={binding} />
                           </>
@@ -324,25 +265,18 @@ export function NodeSettings() {
                         )}
                       </div>
                     </div>
-
                     {builtIn ? null : (
                       <div className="flex flex-wrap gap-2 sm:ml-auto sm:justify-end">
-                        {!isBound && networkReview?.profileId !== profile.id ? (
+                        {!isBound && !reviewOpen ? (
                           <Button
-                            ref={(node) => {
-                              if (node === null) {
-                                confirmButtonRefs.current.delete(profile.id)
-                              } else {
-                                confirmButtonRefs.current.set(profile.id, node)
-                              }
-                            }}
+                            ref={refFor(confirmButtonRefs.current, profile.id)}
                             type="button"
                             size="sm"
                             variant="secondary"
                             disabled={probingId === profile.id}
-                            onClick={() => {
+                            onClick={() =>
                               void handleStartConfirmNetwork(profile)
-                            }}
+                            }
                           >
                             <Icon name="check" size={14} />
                             {probingId === profile.id
@@ -351,25 +285,11 @@ export function NodeSettings() {
                           </Button>
                         ) : null}
                         <Button
-                          ref={(node) => {
-                            if (node === null) {
-                              editButtonRefs.current.delete(profile.id)
-                            } else {
-                              editButtonRefs.current.set(profile.id, node)
-                            }
-                          }}
+                          ref={refFor(editButtonRefs.current, profile.id)}
                           type="button"
                           size="sm"
                           variant="secondary"
-                          onClick={() => {
-                            formReturnFocusRef.current = {
-                              kind: 'edit',
-                              id: profile.id,
-                            }
-                            setEditingProfile(profile)
-                            setMode('edit')
-                            setActionError(null)
-                          }}
+                          onClick={() => startEdit(profile)}
                         >
                           <Icon name="pencil" size={14} />
                           Edit
@@ -378,10 +298,7 @@ export function NodeSettings() {
                           type="button"
                           size="sm"
                           variant="danger"
-                          onClick={() => {
-                            setPendingDelete(profile)
-                            setActionError(null)
-                          }}
+                          onClick={() => askDelete(profile)}
                         >
                           <Icon name="trash" size={14} />
                           Delete
@@ -389,76 +306,37 @@ export function NodeSettings() {
                       </div>
                     )}
                   </div>
-
-                  {networkReview !== null &&
-                  networkReview.profileId === profile.id ? (
-                    <div
-                      role="group"
-                      aria-labelledby={`${bindingIdPrefix}-network-review`}
-                      className="mt-4 min-w-0 rounded-[10px] border border-line bg-surface p-4"
+                  {reviewOpen ? (
+                    <NetworkReviewCard
+                      title="Review network binding"
+                      titleId={`${bindingIdPrefix}-network-review`}
+                      headingRef={networkReviewHeadingRef}
+                      description="Confirm the network this node reports before binding the profile. The wallet probes the node again when you save the binding."
+                      networkName={networkReview.probe.info.network_name}
+                      binding={networkReview.probe.binding}
+                      syncing={networkReview.probe.info.syncing}
+                      className="mt-4"
                     >
-                      <h4
-                        id={`${bindingIdPrefix}-network-review`}
-                        ref={networkReviewHeadingRef}
-                        tabIndex={-1}
-                        className="text-sm font-semibold"
-                      >
-                        Review network binding
-                      </h4>
-                      <p className="mt-1 text-sm leading-5 text-muted">
-                        Confirm the network this node reports before binding the
-                        profile. The wallet probes the node again when you save
-                        the binding.
-                      </p>
-                      {networkReview.probe.info.syncing ? (
-                        <p className="mt-2 text-sm leading-5 text-warning">
-                          The node reports it is syncing. Network identity can be
-                          confirmed, but balances and payments stay blocked until
-                          sync finishes.
-                        </p>
-                      ) : null}
-                      <dl className="mt-3 grid gap-2 text-sm">
-                        <div className="min-w-0">
-                          <dt className="text-xs text-muted">Gossip namespace</dt>
-                          <dd className="mt-0.5 font-mono text-xs break-all">
-                            {networkReview.probe.info.network_name || 'Not configured'}
-                          </dd>
-                        </div>
-                        <div className="min-w-0">
-                          <dt className="text-xs text-muted">Network ID</dt>
-                          <dd className="mt-0.5 font-mono text-xs break-all">
-                            {networkReview.probe.binding.networkId}
-                          </dd>
-                        </div>
-                        <div className="min-w-0">
-                          <dt className="text-xs text-muted">Genesis hash</dt>
-                          <dd className="mt-0.5 font-mono text-xs break-all">
-                            {networkReview.probe.binding.genesisHash}
-                          </dd>
-                        </div>
-                      </dl>
                       <div className="mt-4 flex flex-wrap gap-2">
                         <Button
                           type="button"
-                          onClick={() => {
+                          disabled={confirming}
+                          onClick={() =>
                             void handleConfirmNetworkBinding(profile)
-                          }}
-                          disabled={confirmingId === profile.id}
+                          }
                         >
-                          {confirmingId === profile.id
-                            ? 'Saving…'
-                            : 'Confirm and bind'}
+                          {confirming ? 'Saving…' : 'Confirm and bind'}
                         </Button>
                         <Button
                           type="button"
                           variant="secondary"
+                          disabled={confirming}
                           onClick={() => handleCancelNetworkReview(profile.id)}
-                          disabled={confirmingId === profile.id}
                         >
                           Cancel
                         </Button>
                       </div>
-                    </div>
+                    </NetworkReviewCard>
                   ) : null}
                 </li>
               )
@@ -466,7 +344,6 @@ export function NodeSettings() {
           </ul>
         )}
       </fieldset>
-
       {pendingDelete === null ? null : (
         <div className="border-t border-line p-5">
           <InlineNotice tone="warning">
@@ -479,10 +356,8 @@ export function NodeSettings() {
                 type="button"
                 size="sm"
                 variant="danger"
-                onClick={() => {
-                  void handleDelete()
-                }}
                 disabled={busy}
+                onClick={() => void handleDelete()}
               >
                 {busy ? 'Deleting…' : 'Delete profile'}
               </Button>
@@ -490,8 +365,8 @@ export function NodeSettings() {
                 type="button"
                 size="sm"
                 variant="secondary"
-                onClick={() => setPendingDelete(null)}
                 disabled={busy}
+                onClick={() => setPendingDelete(null)}
               >
                 Cancel
               </Button>
@@ -499,7 +374,6 @@ export function NodeSettings() {
           </InlineNotice>
         </div>
       )}
-
       {mode === 'none' ? null : (
         <div className="border-t border-line p-5">
           <div className="rounded-[12px] border border-line bg-surface-muted/40 p-4">
@@ -522,7 +396,6 @@ export function NodeSettings() {
           </div>
         </div>
       )}
-
       <div className="border-t border-line p-5">
         <div className="flex items-center gap-2">
           <Icon name="activity" size={15} className="text-muted" />

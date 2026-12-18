@@ -3,38 +3,27 @@ import type { ReactNode } from 'react'
 
 import { Button, Card } from './ui'
 
-interface ErrorBoundaryProps {
-  children: ReactNode
-}
-
-interface ErrorBoundaryState {
-  failed: boolean
-}
-
 export class ErrorBoundary extends Component<
-  ErrorBoundaryProps,
-  ErrorBoundaryState
+  { children: ReactNode },
+  { failed: boolean }
 > {
-  state: ErrorBoundaryState = { failed: false }
+  state = { failed: false }
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
+  static getDerivedStateFromError() {
     return { failed: true }
   }
 
-  componentDidCatch(): void {
-    // Never serialize wallet state or error details into logs. The fallback
-    // offers a reload without exposing secrets to a console capture.
-  }
+  // Never log wallet state or error details: the fallback only offers a reload.
+  componentDidCatch(): void {}
 
   render(): ReactNode {
-    if (!this.state.failed) {
-      return this.props.children
-    }
-
+    if (!this.state.failed) return this.props.children
     return (
       <main className="mx-auto grid min-h-dvh max-w-xl place-items-center px-4 py-10">
         <Card>
-          <h1 className="text-2xl font-semibold">The wallet stopped unexpectedly</h1>
+          <h1 className="text-2xl font-semibold">
+            The wallet stopped unexpectedly
+          </h1>
           <p className="mt-3 text-sm text-muted">
             Reload the page to try again. Your encrypted vault remains in this
             browser and is not affected by a display failure.

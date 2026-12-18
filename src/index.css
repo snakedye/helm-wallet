@@ -151,17 +151,6 @@ body {
   top: 0.75rem;
 }
 
-.tabular {
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum';
-}
-
-.balance {
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum';
-  letter-spacing: -0.02em;
-}
-
 /*
  * Display amounts size themselves from two inputs: how much room the viewport
  * leaves and how many characters the value needs. A long balance shrinks
@@ -265,15 +254,6 @@ body {
   mask-image: radial-gradient(120% 100% at 100% 0%, black 10%, transparent 72%);
 }
 
-/* Soft top-of-page light so large empty canvases do not read as flat gray. */
-.app-atmosphere {
-  background-image: radial-gradient(
-    72rem 26rem at 62% -14rem,
-    color-mix(in srgb, var(--accent) 9%, transparent),
-    transparent 70%
-  );
-}
-
 .view-in {
   animation: view-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -344,10 +324,6 @@ body {
   stroke-dasharray: 26;
   stroke-dashoffset: 26;
   animation: draw-check 300ms cubic-bezier(0.65, 0, 0.35, 1) 80ms both;
-}
-
-.dot-pulse {
-  animation: dot-pulse 1.2s ease-in-out infinite;
 }
 
 .skeleton {
@@ -437,16 +413,6 @@ body {
   }
 }
 
-@keyframes dot-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-
 @keyframes skeleton {
   from {
     background-position: 180% 0;
@@ -465,14 +431,6 @@ body {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
-}
-
-.scrollbar-none {
-  scrollbar-width: none;
-}
-
-.scrollbar-none::-webkit-scrollbar {
-  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

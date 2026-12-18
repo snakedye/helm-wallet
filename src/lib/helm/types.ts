@@ -1,6 +1,5 @@
 export type Hex32 = string
 export type Amount = bigint
-
 export interface NetworkBinding {
   networkId: Hex32
   genesisHash: Hex32
@@ -14,10 +13,8 @@ export interface NodeProfile {
   dedicated: boolean
   network?: NetworkBinding
 }
-
 /** A node profile with an accepted network identity binding. */
 export type BoundNodeProfile = NodeProfile & { network: NetworkBinding }
-
 export interface OutputId {
   tx_hash: Hex32
   index: number
@@ -29,12 +26,10 @@ export interface Output {
   data: Hex32
   commitment: Hex32
 }
-
 export interface OutputEntry {
   id: OutputId
   output: Output
 }
-
 /** Nonzero output versions returned by read-only node listings. */
 export type OutputVersion = number
 
@@ -45,7 +40,6 @@ export interface WalletOutput {
   data: Hex32
   commitment: Hex32
 }
-
 /** Read-only ordinary output shape returned in mempool transactions. */
 export type OrdinaryOutput = WalletOutput
 
@@ -55,17 +49,12 @@ export interface WalletOutputEntry {
   spent_in_mempool: boolean
   pending: boolean
 }
-
 export interface UtxoPage {
   items: WalletOutputEntry[]
   next_cursor: string | null
 }
-
 export type TransactionStatusCode =
-  | 'pending'
-  | 'confirmed'
-  | 'orphaned'
-  | 'unknown'
+  'pending' | 'confirmed' | 'orphaned' | 'unknown'
 
 export interface TransactionStatus {
   tx_hash: Hex32
@@ -76,7 +65,6 @@ export interface TransactionStatus {
   fee: Amount | null
   vsize: bigint | null
 }
-
 export interface TransactionSettlement {
   tx_hash: Hex32
   canonical: boolean
@@ -85,7 +73,6 @@ export interface TransactionSettlement {
   credited_work: bigint
   included_height: number | null
 }
-
 export interface FeeEstimate {
   mempool_size: number
   mempool_vsize: bigint
@@ -95,7 +82,6 @@ export interface FeeEstimate {
   suggested_fee_rate: number
   suggested_fee: Amount | null
 }
-
 export interface BroadcastOutcome {
   hash: Hex32
   duplicate: boolean
@@ -107,18 +93,15 @@ export interface Input {
   witness: string
   signature: string
 }
-
 export interface Transaction {
   inputs: Input[]
   outputs: Output[]
 }
-
 /** A read-only ordinary transaction with any nonzero output versions. */
 export interface OrdinaryTransaction {
   inputs: Input[]
   outputs: OrdinaryOutput[]
 }
-
 /** A transaction waiting in the node mempool and the fee it pays. */
 export interface MempoolEntry {
   transaction: OrdinaryTransaction
@@ -138,7 +121,6 @@ export interface TransactionPlan {
   sighash: Uint8Array
   fingerprint: Hex32
 }
-
 export interface SignedTransaction {
   hash: Hex32
   payload: Transaction

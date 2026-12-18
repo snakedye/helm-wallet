@@ -1,7 +1,6 @@
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { vi } from 'vitest'
-
 import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue } from '../../src/app/appContext'
 import type { WalletRepositories } from '../../src/lib/storage/db'
@@ -9,22 +8,30 @@ import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 import { makeAppContext } from '../app/appFixture'
 
-export interface VaultMock {
-  lock: ReturnType<typeof vi.fn>
-  create: ReturnType<typeof vi.fn>
-  unlock: ReturnType<typeof vi.fn>
-  exportBackup: ReturnType<typeof vi.fn>
-  exportBackupWithRevision: ReturnType<typeof vi.fn>
-  currentBackupRevision: ReturnType<typeof vi.fn>
-  restoreBackup: ReturnType<typeof vi.fn>
-  importRawSecret: ReturnType<typeof vi.fn>
-  deleteVault: ReturnType<typeof vi.fn>
-  resetVault: ReturnType<typeof vi.fn>
-  addAccount: ReturnType<typeof vi.fn>
-  addAccountAddress: ReturnType<typeof vi.fn>
-  renameAccount: ReturnType<typeof vi.fn>
-  deleteAccount: ReturnType<typeof vi.fn>
-  revealSecret: ReturnType<typeof vi.fn>
+type MockFn = ReturnType<typeof vi.fn>
+export type VaultMock = Record<
+  | 'lock'
+  | 'create'
+  | 'unlock'
+  | 'exportBackup'
+  | 'exportBackupWithRevision'
+  | 'currentBackupRevision'
+  | 'restoreBackup'
+  | 'importRawSecret'
+  | 'deleteVault'
+  | 'resetVault'
+  | 'addAccount'
+  | 'addAccountAddress'
+  | 'renameAccount'
+  | 'deleteAccount'
+  | 'revealSecret',
+  MockFn
+>
+const RESTORED = {
+  name: 'Restored',
+  publicKeyHex: 'aa'.repeat(32),
+  address: 'bb'.repeat(32),
+  createdAt: '2026-01-01T00:00:00.000Z',
 }
 
 export function makeVaultMock(overrides: Partial<VaultMock> = {}): VaultMock {
@@ -39,48 +46,39 @@ export function makeVaultMock(overrides: Partial<VaultMock> = {}): VaultMock {
     })),
     currentBackupRevision: vi.fn(async () => 'aa'.repeat(32)),
     restoreBackup: vi.fn(async () => []),
-    importRawSecret: vi.fn(async () => ({
-      id: 'account-1',
-      name: 'Restored',
-      publicKeyHex: 'aa'.repeat(32),
-      address: 'bb'.repeat(32),
-      createdAt: '2026-01-01T00:00:00.000Z',
-    })),
+    importRawSecret: vi.fn(async () => ({ id: 'account-1', ...RESTORED })),
     deleteVault: vi.fn(async () => undefined),
     resetVault: vi.fn(async () => undefined),
-    addAccount: vi.fn(async (account: {
-      id: string
-      name: string
-      publicKeyHex: string
-      address: string
-      createdAt: string
-    }) => ({
-      id: account.id,
-      name: account.name,
-      publicKeyHex: account.publicKeyHex,
-      address: account.address,
-      createdAt: account.createdAt,
-    })),
+    addAccount: vi.fn(
+      async (account: {
+        id: string
+        name: string
+        publicKeyHex: string
+        address: string
+        createdAt: string
+      }) => ({
+        id: account.id,
+        name: account.name,
+        publicKeyHex: account.publicKeyHex,
+        address: account.address,
+        createdAt: account.createdAt,
+      }),
+    ),
     addAccountAddress: vi.fn(async (id: string) => ({
       id,
+      ...RESTORED,
       name: 'Primary',
-      publicKeyHex: 'aa'.repeat(32),
-      address: 'bb'.repeat(32),
-      createdAt: '2026-01-01T00:00:00.000Z',
     })),
     renameAccount: vi.fn(async (id: string, name: string) => ({
       id,
+      ...RESTORED,
       name,
-      publicKeyHex: 'aa'.repeat(32),
-      address: 'bb'.repeat(32),
-      createdAt: '2026-01-01T00:00:00.000Z',
     })),
     deleteAccount: vi.fn(async () => undefined),
     revealSecret: vi.fn(async () => '11'.repeat(32)),
     ...overrides,
   }
 }
-
 export function makeSettingsMock(initial?: Record<string, unknown>) {
   const values = new Map<string, unknown>(Object.entries(initial ?? {}))
   return {
@@ -94,7 +92,6 @@ export function makeSettingsMock(initial?: Record<string, unknown>) {
     }),
   }
 }
-
 export function appWithVault(
   vault: VaultMock,
   overrides: Partial<AppContextValue> = {},
@@ -111,9 +108,6 @@ export function appWithVault(
   })
   return { ...context, settings }
 }
-
 export function renderWithApp(ui: ReactElement, app: AppContextValue) {
-  return render(
-    <AppContextHarness value={app}>{ui}</AppContextHarness>,
-  )
+  return render(<AppContextHarness value={app}>{ui}</AppContextHarness>)
 }

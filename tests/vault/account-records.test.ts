@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-
 import {
   accountFromSecretKey,
   importAccountSecret,
@@ -20,20 +19,21 @@ describe('vault account records', () => {
       id: 'account-test',
       createdAt: CREATED_AT,
     })
-
-    expect(record.id).toBe('account-test')
-    expect(record.name).toBe('Primary')
-    expect(record.createdAt).toBe(CREATED_AT)
+    expect(record).toMatchObject({
+      id: 'account-test',
+      name: 'Primary',
+      createdAt: CREATED_AT,
+    })
     expect(record.secretKeyHex).toMatch(/^[0-9a-f]{64}$/)
     expect(record.publicKeyHex).toMatch(/^[0-9a-f]{64}$/)
     expect(record.address).toMatch(/^[0-9a-f]{64}$/)
-
     const material = await accountFromSecretKey(toBytes(record.secretKeyHex))
-    expect(material.publicKeyHex).toBe(record.publicKeyHex)
-    expect(material.address).toBe(record.address)
+    expect(material).toMatchObject({
+      publicKeyHex: record.publicKeyHex,
+      address: record.address,
+    })
     material.secretKey.fill(0)
   })
-
   it('imports a raw secret and derives the same metadata', async () => {
     const record = await importAccountRecord('Imported', SECRET, {
       id: 'account-imported',
@@ -45,12 +45,10 @@ describe('vault account records', () => {
     expect(record.address).toBe(expected.address)
     expected.secretKey.fill(0)
   })
-
   it('rejects an empty name and invalid secret material', async () => {
     await expect(newAccountRecord('   ')).rejects.toThrow(/account name/i)
     await expect(importAccountRecord('Account', 'xyz')).rejects.toBeTruthy()
   })
-
   it('clears the secret field after storage', () => {
     const record = {
       id: 'account',

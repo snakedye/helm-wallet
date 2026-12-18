@@ -1,3 +1,7 @@
+import { CodedError } from '../CodedError'
+import { readAccountAddress } from '../accountAddress'
+import { isRecord } from '../isRecord'
+import { secureId } from '../secureId'
 import {
   ZERO_ADDRESS_DATA,
   deriveAddressData,
@@ -5,7 +9,7 @@ import {
   deriveAddressSeed,
   importAccountSecret,
 } from '../helm/address'
-import { toHex } from '../helm/hex'
+import { toBytes, toHex } from '../helm/hex'
 import { signPayment } from '../helm/transaction'
 import type { Hex32, SignedTransaction, TransactionPlan } from '../helm/types'
 import {
@@ -18,10 +22,7 @@ import {
   type Migration,
   type WalletRepositories,
 } from '../storage/db'
-import {
-  createVaultSync,
-  type VaultSyncBus,
-} from '../storage/sync'
+import { createVaultSync, type VaultSyncBus } from '../storage/sync'
 import {
   VaultError,
   createVault as encryptNewVault,
@@ -40,10 +41,8 @@ import type {
   VaultPlaintext,
   VaultEnvelope,
 } from './types'
-
 export const DELETE_CONFIRMATION = 'DELETE'
 export const RESET_CONFIRMATION = 'RESET'
-
 export type VaultServiceErrorCode =
   | 'NO_VAULT'
   | 'VAULT_EXISTS'
@@ -57,38 +56,26 @@ export type VaultServiceErrorCode =
   | 'STORAGE_CONFLICT'
   | 'SIGNER_USED'
   | 'SIGNER_LOCKED'
-
-export class VaultServiceError extends Error {
-  readonly code: VaultServiceErrorCode
-
-  constructor(message: string, code: VaultServiceErrorCode) {
-    super(message)
-    this.name = 'VaultServiceError'
-    this.code = code
-  }
+export class VaultServiceError extends CodedError<VaultServiceErrorCode> {
+  override name = 'VaultServiceError'
 }
-
 export interface VaultStatus {
   exists: boolean
   locked: boolean
   accountCount: number
 }
-
 export interface CreateVaultInput {
   password: string
   account: VaultAccountSecretRecord
 }
-
 export interface RestoreBackupInput {
   serialized: string
   password: string
 }
-
 export interface BackupExport {
   serialized: string
   revision: Hex32
 }
-
 export interface ImportRawSecretInput {
   password: string
   name: string
@@ -96,16 +83,13 @@ export interface ImportRawSecretInput {
   id?: string
   createdAt?: string
 }
-
 export interface DeleteVaultInput {
   password: string
   confirmation: string
 }
-
 export interface ResetVaultInput {
   confirmation: string
 }
-
 export interface VaultServiceOptions {
   databaseName?: string
   db?: IDBDatabase
@@ -118,23 +102,42 @@ export interface VaultServiceOptions {
   onDelete?: () => void
   onAccountsChanged?: () => void
 }
-
 const HEX_32 = /^[0-9a-f]{64}$/
-
-/**
- * The backup revision is the SHA-256 of the serialized envelope, so the value is
- * unchanged. Recomputing it requires serializing the whole envelope, which
- * happens on Home mount and on every sync message, so results are memoized
- * against a cheap identity of the stored fields. A commit always changes the
- * IV, so a new envelope can never hit a stale entry.
- */
+const isHex32 = (value: unknown): value is string =>
+  typeof value === 'string' && HEX_32.test(value)
+function fail(message: string, code: VaultServiceErrorCode): never {
+  throw new VaultServiceError(message, code)
+}
+function invalidAccount(message = 'Invalid account record.'): never {
+  fail(message, 'INVALID_ACCOUNT')
+}
+function mismatch(message: string): never {
+  fail(message, 'ACCOUNT_MISMATCH')
+}
+function accountExists(message: string): never {
+  fail(message, 'ACCOUNT_EXISTS')
+}
+function attempt<T>(fn: () => T, onError: () => never): T {
+  try {
+    return fn()
+  } catch {
+    return onError()
+  }
+}
+const orInvalid = <T>(fn: () => T): T => attempt(fn, () => invalidAccount())
+const orInvalidAddress = <T>(fn: () => T): T =>
+  attempt(fn, () => fail('Invalid address index.', 'INVALID_ACCOUNT'))
+// Backup revision is SHA-256 of the serialized envelope. Memoize against the
+// stored fields' identity; every commit changes the IV, so entries never go stale.
 const backupRevisionCache = new Map<string, Hex32>()
 const BACKUP_REVISION_CACHE_LIMIT = 8
-
 async function revisionForSerializedBackup(serialized: string): Promise<Hex32> {
   const subtle = globalThis.crypto?.subtle
   if (!subtle || typeof subtle.digest !== 'function') {
-    throw new VaultError('Browser cryptography is unavailable.', 'CRYPTO_UNAVAILABLE')
+    throw new VaultError(
+      'Browser cryptography is unavailable.',
+      'CRYPTO_UNAVAILABLE',
+    )
   }
   const digest = await subtle.digest(
     'SHA-256',
@@ -142,179 +145,101 @@ async function revisionForSerializedBackup(serialized: string): Promise<Hex32> {
   )
   return toHex(new Uint8Array(digest))
 }
-
 function publicAddress(
   address: VaultAccountAddressRecord,
 ): AccountAddressRecord {
+  const { id, data, address: addressHex, index, createdAt } = address
   return {
-    id: address.id,
-    data: address.data,
-    address: address.address,
-    ...(address.index === undefined ? {} : { index: address.index }),
-    createdAt: address.createdAt,
+    id,
+    data,
+    address: addressHex,
+    ...(index === undefined ? {} : { index }),
+    createdAt,
   }
 }
-
 function publicAccount(account: VaultAccountSecretRecord): AccountRecord {
-  const record: AccountRecord = {
-    id: account.id,
-    name: account.name,
-    publicKeyHex: account.publicKeyHex,
-    address: account.address,
-    createdAt: account.createdAt,
+  const { id, name, publicKeyHex, address, createdAt, additionalAddresses } =
+    account
+  return {
+    id,
+    name,
+    publicKeyHex,
+    address,
+    createdAt,
+    ...(additionalAddresses?.length
+      ? { additionalAddresses: additionalAddresses.map(publicAddress) }
+      : {}),
   }
-  if (account.additionalAddresses !== undefined && account.additionalAddresses.length > 0) {
-    record.additionalAddresses = account.additionalAddresses.map(publicAddress)
-  }
-  return record
 }
-
-function secretKeyBytes(secretKeyHex: string): Uint8Array {
-  const bytes = new Uint8Array(32)
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Number.parseInt(secretKeyHex.slice(index * 2, index * 2 + 2), 16)
-  }
-  return bytes
-}
-
-function defaultCreateId(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID()
-  }
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
-    return `account-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
-  }
-  throw new VaultServiceError(
-    'Secure account ID generation is unavailable.',
-    'INVALID_ACCOUNT',
+const secretKeyBytes = (secretKeyHex: string): Uint8Array =>
+  toBytes(secretKeyHex, 32, 'account secret')
+const defaultCreateId = (): string =>
+  secureId(
+    'account',
+    () =>
+      new VaultServiceError(
+        'Secure account ID generation is unavailable.',
+        'INVALID_ACCOUNT',
+      ),
+    true,
   )
-}
-
 function validateAccountAddress(
   publicKeyHex: string,
   seedHex: string,
   value: unknown,
 ): VaultAccountAddressRecord {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    typeof (value as { id?: unknown }).id !== 'string' ||
-    (value as { id: string }).id.length === 0 ||
-    typeof (value as { data?: unknown }).data !== 'string' ||
-    typeof (value as { address?: unknown }).address !== 'string' ||
-    typeof (value as { createdAt?: unknown }).createdAt !== 'string' ||
-    !HEX_32.test((value as { data: string }).data) ||
-    !HEX_32.test((value as { address: string }).address) ||
-    (value as { data: string }).data === ZERO_ADDRESS_DATA
-  ) {
-    throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
-  }
-
-  const data = (value as { data: string }).data
-  const address = (value as { address: string }).address
-  const rawIndex = (value as { index?: unknown }).index
-  if (
-    rawIndex !== undefined &&
-    (!Number.isInteger(rawIndex) || (rawIndex as number) < 1 || (rawIndex as number) > 0xffffffff)
-  ) {
-    throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
-  }
-  const index = rawIndex as number | undefined
-
+  const record = readAccountAddress(value, 'input')
+  if (!record || record.data === ZERO_ADDRESS_DATA)
+    invalidAccount('Invalid account address record.')
+  const { data, address, index } = record
   if (index !== undefined) {
-    let expectedData: Hex32
-    try {
-      expectedData = deriveAddressDataFromSeed(seedHex, index)
-    } catch {
-      throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
-    }
-    if (expectedData !== data) {
-      throw new VaultServiceError(
-        'Account address data does not match its derivation index.',
-        'ACCOUNT_MISMATCH',
-      )
-    }
-  }
-
-  let derived: Hex32
-  try {
-    derived = deriveAddressData(publicKeyHex, data)
-  } catch {
-    throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
-  }
-  if (derived !== address) {
-    throw new VaultServiceError(
-      'Account address metadata does not match its derivation data.',
-      'ACCOUNT_MISMATCH',
+    const expectedData = orInvalid(() =>
+      deriveAddressDataFromSeed(seedHex, index),
     )
+    if (expectedData !== data)
+      mismatch('Account address data does not match its derivation index.')
   }
-
-  return {
-    id: (value as { id: string }).id,
-    data,
-    address,
-    ...(index === undefined ? {} : { index }),
-    createdAt: (value as { createdAt: string }).createdAt,
-  }
+  const derived = orInvalid(() => deriveAddressData(publicKeyHex, data))
+  if (derived !== address)
+    mismatch('Account address metadata does not match its derivation data.')
+  return record
 }
-
 async function validateAccount(
   account: VaultAccountSecretRecord,
 ): Promise<VaultAccountSecretRecord> {
   if (
-    typeof account !== 'object' ||
-    account === null ||
+    !isRecord(account) ||
     typeof account.id !== 'string' ||
     account.id.length === 0 ||
     typeof account.name !== 'string' ||
     typeof account.createdAt !== 'string' ||
-    typeof account.secretKeyHex !== 'string' ||
-    typeof account.publicKeyHex !== 'string' ||
-    typeof account.address !== 'string' ||
-    !HEX_32.test(account.secretKeyHex) ||
-    !HEX_32.test(account.publicKeyHex) ||
-    !HEX_32.test(account.address)
-  ) {
-    throw new VaultServiceError('Invalid account record.', 'INVALID_ACCOUNT')
-  }
-
-  let material: Awaited<ReturnType<typeof importAccountSecret>>
-  try {
-    material = await importAccountSecret(account.secretKeyHex)
-  } catch {
-    throw new VaultServiceError('Invalid account record.', 'INVALID_ACCOUNT')
-  }
-
-  if (material.publicKeyHex !== account.publicKeyHex || material.address !== account.address) {
-    material.secretKey.fill(0)
-    throw new VaultServiceError(
-      'Account metadata does not match the supplied secret key.',
-      'ACCOUNT_MISMATCH',
-    )
-  }
-
+    !isHex32(account.secretKeyHex) ||
+    !isHex32(account.publicKeyHex) ||
+    !isHex32(account.address)
+  )
+    invalidAccount()
+  const material = await importAccountSecret(account.secretKeyHex).catch(() =>
+    invalidAccount(),
+  )
   let expectedSeed: Hex32
   try {
-    expectedSeed = deriveAddressSeed(material.secretKey)
-  } catch {
+    if (
+      material.publicKeyHex !== account.publicKeyHex ||
+      material.address !== account.address
+    ) {
+      mismatch('Account metadata does not match the supplied secret key.')
+    }
+    expectedSeed = orInvalid(() => deriveAddressSeed(material.secretKey))
+  } finally {
     material.secretKey.fill(0)
-    throw new VaultServiceError('Invalid account record.', 'INVALID_ACCOUNT')
   }
-  material.secretKey.fill(0)
-
   if (
     account.addressSeedHex !== undefined &&
-    (typeof account.addressSeedHex !== 'string' ||
-      !HEX_32.test(account.addressSeedHex) ||
+    (!isHex32(account.addressSeedHex) ||
       account.addressSeedHex !== expectedSeed)
   ) {
-    throw new VaultServiceError(
-      'Account address seed does not match the supplied secret key.',
-      'ACCOUNT_MISMATCH',
-    )
+    mismatch('Account address seed does not match the supplied secret key.')
   }
-
   const validated: VaultAccountSecretRecord = {
     id: account.id,
     name: account.name,
@@ -324,16 +249,16 @@ async function validateAccount(
     addressSeedHex: expectedSeed,
     createdAt: account.createdAt,
   }
-
   if (account.additionalAddresses !== undefined) {
-    if (!Array.isArray(account.additionalAddresses) || account.additionalAddresses.length === 0) {
-      throw new VaultServiceError('Invalid account record.', 'INVALID_ACCOUNT')
-    }
-    const ids = new Set<string>([account.id])
-    const addresses = new Set<string>([account.address])
+    if (
+      !Array.isArray(account.additionalAddresses) ||
+      account.additionalAddresses.length === 0
+    )
+      invalidAccount()
+    const ids = new Set([account.id])
+    const addresses = new Set([account.address])
     const indexes = new Set<number>()
-    const additional: VaultAccountAddressRecord[] = []
-    for (const value of account.additionalAddresses) {
+    validated.additionalAddresses = account.additionalAddresses.map((value) => {
       const address = validateAccountAddress(
         account.publicKeyHex,
         expectedSeed,
@@ -344,24 +269,18 @@ async function validateAccount(
         addresses.has(address.address) ||
         (address.index !== undefined && indexes.has(address.index))
       ) {
-        throw new VaultServiceError(
+        invalidAccount(
           'Account contains duplicate address identifiers, addresses, or indexes.',
-          'INVALID_ACCOUNT',
         )
       }
       ids.add(address.id)
       addresses.add(address.address)
-      if (address.index !== undefined) {
-        indexes.add(address.index)
-      }
-      additional.push(address)
-    }
-    validated.additionalAddresses = additional
+      if (address.index !== undefined) indexes.add(address.index)
+      return address
+    })
   }
-
   return validated
 }
-
 async function validateAccounts(
   accounts: readonly VaultAccountSecretRecord[],
 ): Promise<VaultAccountSecretRecord[]> {
@@ -372,36 +291,22 @@ async function validateAccounts(
     const checked = await validateAccount(account)
     const accountAddresses = [
       checked.address,
-      ...(checked.additionalAddresses ?? []).map((address) => address.address),
+      ...(checked.additionalAddresses ?? []).map((a) => a.address),
     ]
-    if (
-      ids.has(checked.id) ||
-      accountAddresses.some((address) => addresses.has(address))
-    ) {
-      throw new VaultServiceError(
+    if (ids.has(checked.id) || accountAddresses.some((a) => addresses.has(a))) {
+      invalidAccount(
         'Vault contains duplicate account identifiers or addresses.',
-        'INVALID_ACCOUNT',
       )
     }
     ids.add(checked.id)
-    for (const address of accountAddresses) {
-      addresses.add(address)
-    }
+    for (const address of accountAddresses) addresses.add(address)
     validated.push(checked)
   }
   return validated
 }
-
 function mapStorageWriteError(error: unknown): unknown {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { name?: unknown }).name === 'ConstraintError'
-  ) {
-    return new VaultServiceError(
-      'Vault contains duplicate account identifiers or addresses.',
-      'INVALID_ACCOUNT',
-    )
+  if (isRecord(error) && error.name === 'ConstraintError') {
+    invalidAccount('Vault contains duplicate account identifiers or addresses.')
   }
   if (error instanceof VaultError) {
     return new VaultServiceError(
@@ -411,12 +316,7 @@ function mapStorageWriteError(error: unknown): unknown {
   }
   return error
 }
-
-/**
- * Owns the decrypted vault while a session is unlocked. Every storage write is
- * encrypted first and commits atomically against the envelope revision that was
- * read, so a failed operation leaves the prior vault and public records intact.
- */
+/** Owns the unlocked vault; writes encrypt before atomically committing against the read revision. */
 export class VaultService {
   private readonly db: IDBDatabase
   private readonly ownsDatabase: boolean
@@ -428,15 +328,11 @@ export class VaultService {
   private readonly onDelete?: () => void
   readonly lockController: LockController
   private plaintext: VaultPlaintext | null = null
-  /**
-   * Derived key held for the unlocked session so account edits do not re-run
-   * 600,000 PBKDF2 rounds each time. Dropped on every session clear.
-   */
+  // Holds the derived key for the session (avoids re-running PBKDF2 on edits); dropped on clear.
   private sessionKey: { key: CryptoKey; saltBase64: string } | null = null
   private password: string | null = null
   private envelope: VaultEnvelope | null = null
   private closed = false
-
   static async open(options: VaultServiceOptions = {}): Promise<VaultService> {
     const ownsDatabase = options.db === undefined
     const db =
@@ -448,8 +344,11 @@ export class VaultService {
       }))
     return new VaultService(db, options, ownsDatabase)
   }
-
-  constructor(db: IDBDatabase, options: VaultServiceOptions = {}, ownsDatabase = false) {
+  constructor(
+    db: IDBDatabase,
+    options: VaultServiceOptions = {},
+    ownsDatabase = false,
+  ) {
     this.db = db
     this.ownsDatabase = ownsDatabase
     this.repos = createRepositories(db)
@@ -469,32 +368,27 @@ export class VaultService {
         this.clearSession()
         this.onDelete?.()
       },
-      onAccountsChanged: () => {
-        options.onAccountsChanged?.()
-      },
+      onAccountsChanged: options.onAccountsChanged,
     })
   }
-
   get isLocked(): boolean {
     return this.lockController.isLocked
   }
-
   async status(): Promise<VaultStatus> {
     this.assertOpen()
     const envelope = await this.repos.vault.get()
-    const accounts = envelope === undefined ? [] : await this.repos.accounts.list()
+    const accounts =
+      envelope === undefined ? [] : await this.repos.accounts.list()
     return {
       exists: envelope !== undefined,
       locked: this.lockController.isLocked,
       accountCount: accounts.length,
     }
   }
-
   async hasVault(): Promise<boolean> {
     this.assertOpen()
     return (await this.repos.vault.get()) !== undefined
   }
-
   async create(input: CreateVaultInput): Promise<AccountRecord> {
     this.assertOpen()
     const account = await validateAccount(input.account)
@@ -505,39 +399,31 @@ export class VaultService {
     await this.writeInitial(envelope, [account])
     return publicAccount(account)
   }
-
   async unlock(password: string): Promise<VaultPlaintext> {
     this.assertOpen()
     const envelope = await this.repos.vault.get()
-    if (envelope === undefined) {
-      throw new VaultServiceError('No vault exists.', 'NO_VAULT')
-    }
-
+    if (envelope === undefined) fail('No vault exists.', 'NO_VAULT')
     const opened = await unlockVault(envelope, password)
-    const plaintext = opened.plaintext
-    await validateAccounts(plaintext.accounts)
-
-    this.plaintext = plaintext
+    await validateAccounts(opened.plaintext.accounts)
+    this.plaintext = opened.plaintext
     this.password = password
     this.envelope = envelope
     this.sessionKey = { key: opened.key, saltBase64: opened.saltBase64 }
     this.lockController.beginSession()
-    this.lockController.replaceKeyMaterial(
-      ...plaintext.accounts.map((account) => secretKeyBytes(account.secretKeyHex)),
+    const keys = opened.plaintext.accounts.map((account) =>
+      secretKeyBytes(account.secretKeyHex),
     )
+    this.lockController.replaceKeyMaterial(...keys)
     this.lockController.recordActivity('user')
-    return plaintext
+    return opened.plaintext
   }
-
   lock(): void {
     this.lockController.lock('manual')
   }
-
   async listAccounts(): Promise<AccountRecord[]> {
     this.assertOpen()
     return this.repos.accounts.list()
   }
-
   async addAccount(account: VaultAccountSecretRecord): Promise<AccountRecord> {
     this.requireUnlocked()
     if (
@@ -545,92 +431,51 @@ export class VaultService {
       account !== null &&
       this.plaintext!.accounts.some((item) => item.id === account.id)
     ) {
-      throw new VaultServiceError('An account with that ID already exists.', 'ACCOUNT_EXISTS')
+      accountExists('An account with that ID already exists.')
     }
-
     const validated = await validateAccount(account)
-    const next: VaultPlaintext = {
+    await this.commit({
       version: 1,
       accounts: [...this.plaintext!.accounts, validated],
-    }
-    await this.commit(next)
+    })
     return publicAccount(validated)
   }
-
-  /**
-   * Derives another address from the account's existing key and address seed.
-   * The secret itself never changes. Pass `index` to re-add a specific derived
-   * address after a restore; otherwise the next unused index is used.
-   */
+  /** Derives another address from the same key/seed; `index` re-adds a specific derived address. */
   async addAccountAddress(
     accountId: string,
     index?: number,
   ): Promise<AccountRecord> {
     this.requireUnlocked()
-    const account = this.plaintext!.accounts.find((item) => item.id === accountId)
-    if (account === undefined) {
-      throw new VaultServiceError('Account was not found.', 'ACCOUNT_NOT_FOUND')
-    }
-
+    const account = this.findAccount(accountId)
     const seed =
       account.addressSeedHex ??
       deriveAddressSeed(secretKeyBytes(account.secretKeyHex))
     const existingIndexes = new Set(
       (account.additionalAddresses ?? [])
         .map((item) => item.index)
-        .filter((value): value is number => value !== undefined),
+        .filter((v): v is number => v !== undefined),
     )
     const nextIndex =
       index ??
       (existingIndexes.size === 0 ? 1 : Math.max(...existingIndexes) + 1)
-    if (
-      !Number.isInteger(nextIndex) ||
-      nextIndex < 1 ||
-      nextIndex > 0xffffffff
-    ) {
-      throw new VaultServiceError('Invalid address index.', 'INVALID_ACCOUNT')
-    }
-    if (existingIndexes.has(nextIndex)) {
-      throw new VaultServiceError(
-        'That address index already belongs to this account.',
-        'ACCOUNT_EXISTS',
-      )
-    }
-
-    let created: VaultAccountAddressRecord
-    try {
-      created = newAccountAddressRecord(account.publicKeyHex, seed, nextIndex)
-    } catch {
-      throw new VaultServiceError('Invalid address index.', 'INVALID_ACCOUNT')
-    }
-
-    const existing = [
-      account.address,
-      ...(account.additionalAddresses ?? []).map((item) => item.address),
-    ]
-    const otherAccounts = this.plaintext!.accounts.filter(
-      (item) => item.id !== accountId,
+    if (!Number.isInteger(nextIndex) || nextIndex < 1 || nextIndex > 0xffffffff)
+      fail('Invalid address index.', 'INVALID_ACCOUNT')
+    if (existingIndexes.has(nextIndex))
+      accountExists('That address index already belongs to this account.')
+    const created = orInvalidAddress(() =>
+      newAccountAddressRecord(account.publicKeyHex, seed, nextIndex),
     )
-    for (const other of otherAccounts) {
-      if (
-        other.address === created.address ||
-        (other.additionalAddresses ?? []).some(
-          (item) => item.address === created.address,
-        )
-      ) {
-        throw new VaultServiceError(
-          'That address already belongs to another account.',
-          'ACCOUNT_EXISTS',
-        )
-      }
-    }
-    if (existing.includes(created.address)) {
-      throw new VaultServiceError(
-        'That address already belongs to this account.',
-        'ACCOUNT_EXISTS',
+    const accounts = this.plaintext!.accounts
+    const hasAddress = (other: VaultAccountSecretRecord) =>
+      other.address === created.address ||
+      (other.additionalAddresses ?? []).some(
+        (item) => item.address === created.address,
       )
+    if (accounts.some((other) => other.id !== accountId && hasAddress(other))) {
+      accountExists('That address already belongs to another account.')
     }
-
+    if (hasAddress(account))
+      accountExists('That address already belongs to this account.')
     const updated: VaultAccountSecretRecord = {
       ...account,
       addressSeedHex: seed,
@@ -638,60 +483,39 @@ export class VaultService {
     }
     await this.commit({
       version: 1,
-      accounts: this.plaintext!.accounts.map((item) =>
+      accounts: accounts.map((item) =>
         item.id === accountId ? updated : item,
       ),
     })
     return publicAccount(updated)
   }
-
   async renameAccount(id: string, name: string): Promise<AccountRecord> {
     this.requireUnlocked()
-    if (typeof name !== 'string' || name.length === 0) {
-      throw new VaultServiceError('Account name must not be empty.', 'INVALID_NAME')
-    }
-
-    const account = this.plaintext!.accounts.find((item) => item.id === id)
-    if (!account) {
-      throw new VaultServiceError('Account was not found.', 'ACCOUNT_NOT_FOUND')
-    }
-
-    const renamed = { ...account, name }
-    const next: VaultPlaintext = {
+    if (typeof name !== 'string' || name.length === 0)
+      fail('Account name must not be empty.', 'INVALID_NAME')
+    const renamed = { ...this.findAccount(id), name }
+    await this.commit({
       version: 1,
-      accounts: this.plaintext!.accounts.map((item) => (item.id === id ? renamed : item)),
-    }
-    await this.commit(next)
+      accounts: this.plaintext!.accounts.map((item) =>
+        item.id === id ? renamed : item,
+      ),
+    })
     return publicAccount(renamed)
   }
-
   async deleteAccount(id: string): Promise<void> {
     this.requireUnlocked()
-    if (!this.plaintext!.accounts.some((item) => item.id === id)) {
-      throw new VaultServiceError('Account was not found.', 'ACCOUNT_NOT_FOUND')
-    }
-
+    if (!this.plaintext!.accounts.some((item) => item.id === id))
+      fail('Account was not found.', 'ACCOUNT_NOT_FOUND')
     await this.commit({
       version: 1,
       accounts: this.plaintext!.accounts.filter((item) => item.id !== id),
     })
   }
-
-  private async serializedEnvelope(): Promise<string> {
-    this.assertOpen()
-    const envelope = await this.repos.vault.get()
-    if (envelope === undefined) {
-      throw new VaultServiceError('No vault exists.', 'NO_VAULT')
-    }
-    return serializeVault(envelope)
-  }
-
   async exportBackup(): Promise<string> {
-    const serialized = await this.serializedEnvelope()
+    const serialized = serializeVault(await this.storedEnvelope())
     this.lockController.recordActivity('user')
     return serialized
   }
-
   async exportBackupWithRevision(): Promise<BackupExport> {
     const serialized = await this.exportBackup()
     return {
@@ -699,60 +523,31 @@ export class VaultService {
       revision: await revisionForSerializedBackup(serialized),
     }
   }
-
   async currentBackupRevision(): Promise<Hex32> {
-    this.assertOpen()
-    const envelope = await this.repos.vault.get()
-    if (envelope === undefined) {
-      throw new VaultServiceError('No vault exists.', 'NO_VAULT')
-    }
+    const envelope = await this.storedEnvelope()
     const identity = envelopeIdentity(envelope)
     const cached = backupRevisionCache.get(identity)
-    if (cached !== undefined) {
-      return cached
-    }
-    const revision = await revisionForSerializedBackup(
-      serializeVault(envelope),
-    )
-    if (backupRevisionCache.size >= BACKUP_REVISION_CACHE_LIMIT) {
+    if (cached !== undefined) return cached
+    const revision = await revisionForSerializedBackup(serializeVault(envelope))
+    if (backupRevisionCache.size >= BACKUP_REVISION_CACHE_LIMIT)
       backupRevisionCache.clear()
-    }
     backupRevisionCache.set(identity, revision)
     return revision
   }
-
   async revealSecret(id: string, password: string): Promise<string> {
-    this.assertOpen()
-    const envelope = await this.repos.vault.get()
-    if (envelope === undefined) {
-      throw new VaultServiceError('No vault exists.', 'NO_VAULT')
-    }
-    const plaintext = await decryptVault(envelope, password)
+    const plaintext = await decryptVault(await this.storedEnvelope(), password)
     const account = plaintext.accounts.find((item) => item.id === id)
-    if (account === undefined) {
-      throw new VaultServiceError('Account was not found.', 'ACCOUNT_NOT_FOUND')
-    }
+    if (account === undefined)
+      fail('Account was not found.', 'ACCOUNT_NOT_FOUND')
     this.lockController.recordActivity('user')
     return account.secretKeyHex
   }
-
-  /**
-   * Creates a one-shot signer while the vault is unlocked. The copied key is
-   * registered with the lock controller, zeroized after signing, and refused
-   * after a lock or a second call.
-   */
+  /** One-shot signer: key is registered with the lock controller, zeroized after signing, refused after lock/use. */
   async createAccountSigner(
     accountId: string,
   ): Promise<(plan: TransactionPlan) => Promise<SignedTransaction>> {
     this.requireUnlocked()
-    const account = this.plaintext!.accounts.find(
-      (item) => item.id === accountId,
-    )
-    if (account === undefined) {
-      throw new VaultServiceError('Account was not found.', 'ACCOUNT_NOT_FOUND')
-    }
-
-    const key = secretKeyBytes(account.secretKeyHex)
+    const key = secretKeyBytes(this.findAccount(accountId).secretKeyHex)
     let used = false
     let cancelled = false
     const unregister = this.lockController.registerSigningController({
@@ -761,19 +556,13 @@ export class VaultService {
         key.fill(0)
       },
     })
-
     return async (plan: TransactionPlan): Promise<SignedTransaction> => {
-      if (used) {
-        throw new VaultServiceError(
-          'This signer has already been used.',
-          'SIGNER_USED',
-        )
-      }
+      if (used) fail('This signer has already been used.', 'SIGNER_USED')
       used = true
       if (cancelled || this.lockController.isLocked || this.closed) {
         key.fill(0)
         unregister()
-        throw new VaultServiceError(
+        fail(
           'The wallet is locked. Unlock it and review the payment again.',
           'SIGNER_LOCKED',
         )
@@ -786,39 +575,35 @@ export class VaultService {
       }
     }
   }
-
   async restoreBackup(input: RestoreBackupInput): Promise<AccountRecord[]> {
     this.assertOpen()
-    if (await this.hasVault()) {
-      throw new VaultServiceError('A vault already exists.', 'VAULT_EXISTS')
-    }
+    if (await this.hasVault()) fail('A vault already exists.', 'VAULT_EXISTS')
     const envelope = parseVault(input.serialized)
     const plaintext = await decryptVault(envelope, input.password)
     const accounts = await validateAccounts(plaintext.accounts)
     await this.writeInitial(envelope, accounts)
     return accounts.map(publicAccount)
   }
-
   async importRawSecret(input: ImportRawSecretInput): Promise<AccountRecord> {
     this.assertOpen()
-    let material: Awaited<ReturnType<typeof importAccountSecret>>
+    const material = await importAccountSecret(input.secretKeyHex).catch(() =>
+      invalidAccount(),
+    )
+    let seedHex: Hex32
     try {
-      material = await importAccountSecret(input.secretKeyHex)
-    } catch {
-      throw new VaultServiceError('Invalid account record.', 'INVALID_ACCOUNT')
+      seedHex = deriveAddressSeed(material.secretKey)
+    } finally {
+      material.secretKey.fill(0)
     }
-
-    const account: VaultAccountSecretRecord = {
+    const validated = await validateAccount({
       id: input.id ?? this.createId(),
       name: input.name,
       secretKeyHex: input.secretKeyHex,
       publicKeyHex: material.publicKeyHex,
       address: material.address,
-      addressSeedHex: deriveAddressSeed(material.secretKey),
+      addressSeedHex: seedHex,
       createdAt: input.createdAt ?? new Date(this.now()).toISOString(),
-    }
-    material.secretKey.fill(0)
-    const validated = await validateAccount(account)
+    })
     const envelope = await encryptNewVault(
       { version: 1, accounts: [validated] },
       input.password,
@@ -826,60 +611,53 @@ export class VaultService {
     await this.writeInitial(envelope, [validated])
     return publicAccount(validated)
   }
-
   async deleteVault(input: DeleteVaultInput): Promise<void> {
     this.assertOpen()
-    if (input.confirmation !== DELETE_CONFIRMATION) {
-      throw new VaultServiceError(
+    if (input.confirmation !== DELETE_CONFIRMATION)
+      fail(
         `Type ${DELETE_CONFIRMATION} to confirm vault deletion.`,
         'CONFIRMATION_MISMATCH',
       )
-    }
-
-    const envelope = await this.repos.vault.get()
-    if (envelope === undefined) {
-      throw new VaultServiceError('No vault exists.', 'NO_VAULT')
-    }
-
-    await decryptVault(envelope, input.password)
+    await decryptVault(await this.storedEnvelope(), input.password)
     await clearVaultData(this.db)
-    this.clearSession()
-    this.lockController.lock('delete')
-    this.lockController.broadcastDeletion()
-    this.onDelete?.()
+    this.finishDeletion()
   }
-
   async resetVault(input: ResetVaultInput): Promise<void> {
     this.assertOpen()
-    if (input.confirmation !== RESET_CONFIRMATION) {
-      throw new VaultServiceError(
+    if (input.confirmation !== RESET_CONFIRMATION)
+      fail(
         `Type ${RESET_CONFIRMATION} to confirm local reset.`,
         'CONFIRMATION_MISMATCH',
       )
-    }
-
     await clearVaultData(this.db)
+    this.finishDeletion()
+  }
+  async close(): Promise<void> {
+    if (this.closed) return
+    this.closed = true
+    this.clearSession()
+    this.lockController.dispose()
+    if (this.ownsDatabase) this.db.close()
+    if (this.ownsSync) this.sync.close()
+  }
+  private async storedEnvelope(): Promise<VaultEnvelope> {
+    this.assertOpen()
+    const envelope = await this.repos.vault.get()
+    if (envelope === undefined) fail('No vault exists.', 'NO_VAULT')
+    return envelope
+  }
+  private findAccount(id: string): VaultAccountSecretRecord {
+    const account = this.plaintext?.accounts.find((item) => item.id === id)
+    if (account === undefined)
+      fail('Account was not found.', 'ACCOUNT_NOT_FOUND')
+    return account
+  }
+  private finishDeletion(): void {
     this.clearSession()
     this.lockController.lock('delete')
     this.lockController.broadcastDeletion()
     this.onDelete?.()
   }
-
-  async close(): Promise<void> {
-    if (this.closed) {
-      return
-    }
-    this.closed = true
-    this.clearSession()
-    this.lockController.dispose()
-    if (this.ownsDatabase) {
-      this.db.close()
-    }
-    if (this.ownsSync) {
-      this.sync.close()
-    }
-  }
-
   private async writeInitial(
     envelope: VaultEnvelope,
     accounts: readonly VaultAccountSecretRecord[],
@@ -887,19 +665,15 @@ export class VaultService {
     try {
       await this.repos.vault.create(envelope, accounts.map(publicAccount))
     } catch (error) {
-      if (error instanceof StorageError && error.code === 'VAULT_EXISTS') {
-        throw new VaultServiceError('A vault already exists.', 'VAULT_EXISTS')
-      }
+      if (error instanceof StorageError && error.code === 'VAULT_EXISTS')
+        fail('A vault already exists.', 'VAULT_EXISTS')
       throw mapStorageWriteError(error)
     }
     this.sync.post({ type: 'accounts', at: this.now() })
   }
-
   private async commit(next: VaultPlaintext): Promise<void> {
-    if (this.password === null || this.envelope === null) {
-      throw new VaultServiceError('Unlock the vault first.', 'VAULT_LOCKED')
-    }
-
+    if (this.password === null || this.envelope === null)
+      fail('Unlock the vault first.', 'VAULT_LOCKED')
     const expected = this.envelope
     const envelope =
       this.sessionKey === null
@@ -927,21 +701,20 @@ export class VaultService {
     if (!committed) {
       this.clearSession()
       this.lockController.invalidate('remote')
-      throw new VaultServiceError(
+      fail(
         'The vault changed in another tab. Unlock again and retry.',
         'STORAGE_CONFLICT',
       )
     }
-
     this.plaintext = next
     this.envelope = envelope
-    this.lockController.replaceKeyMaterial(
-      ...next.accounts.map((account) => secretKeyBytes(account.secretKeyHex)),
+    const keys = next.accounts.map((account) =>
+      secretKeyBytes(account.secretKeyHex),
     )
+    this.lockController.replaceKeyMaterial(...keys)
     this.sync.post({ type: 'accounts', at: this.now() })
     this.lockController.recordActivity('user')
   }
-
   private requireUnlocked(): void {
     this.assertOpen()
     if (
@@ -949,22 +722,17 @@ export class VaultService {
       this.plaintext === null ||
       this.password === null
     ) {
-      throw new VaultServiceError('Unlock the vault first.', 'VAULT_LOCKED')
+      fail('Unlock the vault first.', 'VAULT_LOCKED')
     }
   }
-
   private clearSession(): void {
     this.plaintext = null
     this.password = null
     this.envelope = null
-    // WebCrypto keys cannot be zeroized, so dropping the only reference is the
-    // strongest guarantee available: no code can reach it after this point.
+    // WebCrypto keys cannot be zeroized, so dropping the reference is the strongest guarantee.
     this.sessionKey = null
   }
-
   private assertOpen(): void {
-    if (this.closed) {
-      throw new VaultServiceError('The vault service is closed.', 'NO_VAULT')
-    }
+    if (this.closed) fail('The vault service is closed.', 'NO_VAULT')
   }
 }

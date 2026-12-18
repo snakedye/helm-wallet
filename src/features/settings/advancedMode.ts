@@ -11,7 +11,6 @@ export async function loadAdvancedMode(
     return false
   }
 }
-
 export async function saveAdvancedMode(
   settings: SettingsRepository,
   enabled: boolean,

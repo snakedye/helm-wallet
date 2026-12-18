@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-
 import { Amount } from '../../app/Amount'
 import { useApp } from '../../app/appContext'
 import { Icon } from '../../app/icons'
@@ -8,27 +7,21 @@ import { shortAddress } from '../../lib/helm/units'
 import type { ActivityRecord, ActivityStatus } from '../../lib/storage/db'
 import type { SubmissionResult } from '../../lib/workflows/submission'
 
-function isPending(status: ActivityStatus): boolean {
-  return (
-    status === 'submitting' ||
-    status === 'submitted' ||
-    status === 'submission_unknown'
-  )
+const isPending = (status: ActivityStatus) =>
+  status === 'submitting' ||
+  status === 'submitted' ||
+  status === 'submission_unknown'
+const STATUS_SENTENCES: Partial<Record<ActivityStatus, string>> = {
+  confirmed: 'Payment confirmed.',
+  orphaned: 'The payment is no longer on the canonical chain.',
+  rejected: 'The payment was not sent.',
+  submission_unknown: 'The payment outcome is unknown.',
 }
-
-function statusSentence(status: ActivityStatus): string {
-  switch (status) {
-    case 'confirmed':
-      return 'Payment confirmed.'
-    case 'orphaned':
-      return 'The payment is no longer on the canonical chain.'
-    case 'rejected':
-      return 'The payment was not sent.'
-    case 'submission_unknown':
-      return 'The payment outcome is unknown.'
-    default:
-      return 'Payment sent. Pending.'
-  }
+function statusTitle(status: ActivityStatus): string {
+  if (status === 'rejected') return 'Payment not sent'
+  if (status === 'orphaned') return 'Payment orphaned'
+  if (status === 'submission_unknown') return 'Outcome unknown'
+  return status === 'confirmed' ? 'Payment confirmed' : 'Payment sent'
 }
 
 export function SubmissionResultView({
@@ -53,22 +46,16 @@ export function SubmissionResultView({
   const [dismissedSave, setDismissedSave] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
-
   useEffect(() => {
     headingRef.current?.focus()
   }, [])
-
   useEffect(() => {
-    if (services === null) {
-      return
-    }
+    if (services === null) return
     let cancelled = false
     void services.repos.activity
       .get(result.record.id)
       .then((current) => {
-        if (!cancelled && current !== undefined) {
-          setRecord(current)
-        }
+        if (!cancelled && current !== undefined) setRecord(current)
       })
       .catch(() => undefined)
     return () => {
@@ -76,30 +63,18 @@ export function SubmissionResultView({
     }
   }, [activityVersion, result.record.id, services])
 
-  const status = record.status
+  const { status } = record
   const pending = isPending(status)
   const rejected = status === 'rejected'
   const orphaned = status === 'orphaned'
   const unknown = status === 'submission_unknown'
-  const title = rejected
-    ? 'Payment not sent'
-    : orphaned
-      ? 'Payment orphaned'
-      : unknown
-        ? 'Outcome unknown'
-        : status === 'confirmed'
-          ? 'Payment confirmed'
-          : 'Payment sent'
-
   async function saveRecipient() {
     const label = name.trim()
     if (label.length === 0) {
       setSaveError('Enter a name.')
       return
     }
-    if (onSaveRecipient === undefined) {
-      return
-    }
+    if (onSaveRecipient === undefined) return
     setSaving(true)
     setSaveError(null)
     try {
@@ -108,13 +83,14 @@ export function SubmissionResultView({
       setDismissedSave(true)
     } catch (caught) {
       setSaveError(
-        caught instanceof Error ? caught.message : 'The name could not be saved.',
+        caught instanceof Error
+          ? caught.message
+          : 'The name could not be saved.',
       )
     } finally {
       setSaving(false)
     }
   }
-
   const showSavePrompt =
     !dismissedSave &&
     onSaveRecipient !== undefined &&
@@ -122,13 +98,39 @@ export function SubmissionResultView({
     savedLabel === null &&
     !rejected &&
     !unknown
+  const recipientTitle = recipientLabel ?? shortAddress(record.recipient)
+  const statusLine =
+    status === 'confirmed' ? (
+      <span className="inline-flex items-center gap-1.5 text-success">
+        <Icon name="check" size={14} />
+        Confirmed
+      </span>
+    ) : pending && !unknown ? (
+      <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-warning">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+        Pending
+      </span>
+    ) : orphaned ? (
+      <span className="text-warning">
+        This payment is not on the canonical chain. Review Activity before
+        sending again.
+      </span>
+    ) : unknown ? (
+      <span className="text-warning">
+        The wallet could not confirm whether the payment was accepted.
+      </span>
+    ) : (
+      <span className="text-warning">
+        {record.failureMessage ??
+          'The service rejected this payment. Nothing was accepted.'}
+      </span>
+    )
 
   return (
     <div className="view-in pt-2">
       <p role="status" aria-live="polite" className="sr-only">
-        {statusSentence(status)}
+        {STATUS_SENTENCES[status] ?? 'Payment sent. Pending.'}
       </p>
-
       {!rejected && !orphaned ? (
         <span
           aria-hidden="true"
@@ -154,54 +156,22 @@ export function SubmissionResultView({
           <Icon name="alert" size={24} />
         </span>
       )}
-
       <h2
         ref={headingRef}
         tabIndex={-1}
         className="mt-4 text-[24px] leading-8 font-semibold tracking-[-0.02em] outline-none"
       >
-        {title}
+        {statusTitle(status)}
       </h2>
-
       <div className="mt-3 flex flex-wrap items-baseline gap-2 border-b border-line pb-4 text-[14px]">
         <Amount micro={record.amount} size="review" />
         <span className="text-muted">to</span>
-        <span
-          className="font-medium"
-          title={recipientLabel ?? shortAddress(record.recipient)}
-        >
-          {recipientLabel ?? shortAddress(record.recipient)}
+        <span className="font-medium" title={recipientTitle}>
+          {recipientTitle}
         </span>
       </div>
-
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-        <div>
-          {pending && status !== 'submission_unknown' ? (
-            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-warning">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
-              Pending
-            </span>
-          ) : status === 'confirmed' ? (
-            <span className="inline-flex items-center gap-1.5 text-success">
-              <Icon name="check" size={14} />
-              Confirmed
-            </span>
-          ) : orphaned ? (
-            <span className="text-warning">
-              This payment is not on the canonical chain. Review Activity before
-              sending again.
-            </span>
-          ) : unknown ? (
-            <span className="text-warning">
-              The wallet could not confirm whether the payment was accepted.
-            </span>
-          ) : (
-            <span className="text-warning">
-              {record.failureMessage ??
-                'The service rejected this payment. Nothing was accepted.'}
-            </span>
-          )}
-        </div>
+        <div>{statusLine}</div>
         {showSavePrompt && !saveOpen ? (
           <button
             type="button"
@@ -212,7 +182,6 @@ export function SubmissionResultView({
           </button>
         ) : null}
       </div>
-
       {showSavePrompt && saveOpen ? (
         <form
           className="mt-3 border-y border-line py-4"
@@ -234,17 +203,19 @@ export function SubmissionResultView({
             <input
               id="save-recipient-name"
               value={name}
-              onChange={(event) => {
-                setName(event.target.value)
-                setSaveError(null)
-              }}
               placeholder="Name"
               autoComplete="off"
               autoFocus
               maxLength={80}
+              onChange={(event) => {
+                setName(event.target.value)
+                setSaveError(null)
+              }}
               className={`${INPUT_CLASS} mt-0 min-w-0 flex-1`}
               aria-invalid={saveError !== null}
-              aria-describedby={saveError === null ? undefined : 'save-name-error'}
+              aria-describedby={
+                saveError === null ? undefined : 'save-name-error'
+              }
             />
             <Button type="submit" size="sm" disabled={saving}>
               {saving ? 'Saving…' : 'Save'}
@@ -259,40 +230,38 @@ export function SubmissionResultView({
             </Button>
           </div>
           {saveError === null ? null : (
-            <p id="save-name-error" role="alert" className="mt-1 text-[13px] text-warning">
+            <p
+              id="save-name-error"
+              role="alert"
+              className="mt-1 text-[13px] text-warning"
+            >
               {saveError}
             </p>
           )}
         </form>
       ) : null}
-
-      {pending && status !== 'submission_unknown' ? (
+      {pending && !unknown ? (
         <p className="mt-2 text-[13px] leading-5 text-muted">
-          Accepted by the wallet service, not confirmed yet. This screen updates while it
-          stays open.
+          Accepted by the wallet service, not confirmed yet. This screen updates
+          while it stays open.
         </p>
       ) : null}
-
       {unknown ? (
         <p className="mt-3 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
           It may have been accepted. Don&apos;t retry this payment. Check
           Activity for confirmations before sending again.
         </p>
       ) : null}
-
-      {result.persistenceWarning === undefined ||
-      result.persistenceWarning === null ? null : (
+      {result.persistenceWarning == null ? null : (
         <p className="mt-3 text-[13px] leading-5 text-warning">
           {result.persistenceWarning}
         </p>
       )}
-
-      {savedLabel !== null ? (
+      {savedLabel === null ? null : (
         <p className="mt-3 text-[13px] text-muted">
           Saved as <span className="font-medium text-ink">{savedLabel}</span>.
         </p>
-      ) : null}
-
+      )}
       <div className="mt-6 grid gap-2">
         {rejected && onEdit !== undefined ? (
           <Button

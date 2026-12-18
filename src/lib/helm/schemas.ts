@@ -1,9 +1,7 @@
+import { exactKeys, isRecord } from '../isRecord'
 import { isLosslessNumber } from 'lossless-json'
 
-import {
-  HelmIncompatibleResponseError,
-  sanitizeNodeErrorText,
-} from './errors'
+import { HelmIncompatibleResponseError, sanitizeNodeErrorText } from './errors'
 import { MAX_U64, assertWireHex, toHex } from './hex'
 import { parseJson, parseU64 } from './json'
 import type {
@@ -33,111 +31,107 @@ export interface RevisedNodeInfo {
   public_key: Hex32
   peers: string[]
 }
-
 export const HELM_03_BINDING: Readonly<NetworkBinding> = Object.freeze({
   networkId: '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253',
-  genesisHash: '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f',
+  genesisHash:
+    '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f',
 })
 
 type JsonRecord = Record<string, unknown>
-
-const MAX_U16 = 65535n
-const MAX_U32 = 4294967295n
-const MAX_U128 = (1n << 128n) - 1n
-const MAX_WORK_DIGITS = 128
-const REVISED_NODE_INFO_KEYS = [
-  'status',
-  'syncing',
-  'tip_hash',
-  'tip_height',
-  'network_name',
-  'network_id',
-  'genesis_hash',
-  'initial_supply',
-  'cumulative_work',
-  'tip_solved_difficulty',
-  'tip_announced_difficulty',
-  'locked_supply',
-  'outside_pool',
-  'historical_available_supply',
-  'public_key',
-  'peers',
-] as const
-const TRANSACTION_SETTLEMENT_KEYS = [
-  'tx_hash',
-  'canonical',
-  'block_hash',
-  'confirmations',
-  'credited_work',
-  'included_height',
-] as const
-const TRANSACTION_STATUS_KEYS = [
-  'tx_hash',
-  'status',
-  'confirmations',
-  'block_hash',
-  'height',
-  'fee',
-  'vsize',
-] as const
-const FEE_ESTIMATE_KEYS = [
-  'mempool_size',
-  'mempool_vsize',
-  'min_fee_rate',
-  'median_fee_rate',
-  'max_fee_rate',
-  'suggested_fee_rate',
-  'suggested_fee',
-] as const
-const NODE_ERROR_KEYS = ['code', 'message', 'details', 'request_id'] as const
-const TRANSACTION_STATUS_CODES: ReadonlySet<string> = new Set([
+type Decoder = (value: unknown, label: string) => unknown
+const MAX_U16 = 65535n,
+  MAX_U32 = 4294967295n
+const MAX_U128 = (1n << 128n) - 1n,
+  MAX_WORK_DIGITS = 128
+const KEYS = {
+  info: [
+    'status',
+    'syncing',
+    'tip_hash',
+    'tip_height',
+    'network_name',
+    'network_id',
+    'genesis_hash',
+    'initial_supply',
+    'cumulative_work',
+    'tip_solved_difficulty',
+    'tip_announced_difficulty',
+    'locked_supply',
+    'outside_pool',
+    'historical_available_supply',
+    'public_key',
+    'peers',
+  ],
+  settlement: [
+    'tx_hash',
+    'canonical',
+    'block_hash',
+    'confirmations',
+    'credited_work',
+    'included_height',
+  ],
+  status: [
+    'tx_hash',
+    'status',
+    'confirmations',
+    'block_hash',
+    'height',
+    'fee',
+    'vsize',
+  ],
+  fee: [
+    'mempool_size',
+    'mempool_vsize',
+    'min_fee_rate',
+    'median_fee_rate',
+    'max_fee_rate',
+    'suggested_fee_rate',
+    'suggested_fee',
+  ],
+  nodeError: ['code', 'message', 'details', 'request_id'],
+} as const
+const NODE_ERROR_KEYS: ReadonlySet<string> = new Set(KEYS.nodeError)
+const STATUS_CODES: ReadonlySet<string> = new Set([
   'pending',
   'confirmed',
   'orphaned',
   'unknown',
 ])
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+function fail(message: string): never {
+  throw new HelmIncompatibleResponseError(message)
 }
-
-function assertExactKeys(
-  value: JsonRecord,
-  keys: readonly string[],
+const incompatible = (
   label: string,
-): void {
-  const actual = Object.keys(value).sort()
-  const expected = [...keys].sort()
-  if (
-    actual.length !== expected.length ||
-    actual.some((key, index) => key !== expected[index])
-  ) {
-    throw new HelmIncompatibleResponseError(
-      `${label} has missing or unexpected fields`,
-    )
-  }
-}
-
-function incompatible(label: string, error: unknown): HelmIncompatibleResponseError {
-  return new HelmIncompatibleResponseError(
+  error: unknown,
+): HelmIncompatibleResponseError =>
+  new HelmIncompatibleResponseError(
     `${label} does not match the pinned Helm node API`,
     { cause: error },
   )
-}
 
-function decodeObject(value: unknown, label: string): JsonRecord {
-  if (!isRecord(value)) {
-    throw new HelmIncompatibleResponseError(`${label} must be an object`)
+function responseParser<T>(label: string, decode: (value: unknown) => T) {
+  return (text: string): T => {
+    try {
+      return decode(parseJson(text))
+    } catch (error) {
+      throw error instanceof HelmIncompatibleResponseError
+        ? error
+        : incompatible(label, error)
+    }
   }
+}
+function decodeRecord(
+  value: unknown,
+  label: string,
+  keys: readonly string[],
+): JsonRecord {
+  if (!isRecord(value)) fail(`${label} must be an object`)
+  if (!exactKeys(value, keys)) fail(`${label} has missing or unexpected fields`)
   return value
 }
-
 function decodeHash(value: unknown, label: string): Hex32 {
-  if (typeof value !== 'string') {
-    throw new HelmIncompatibleResponseError(
-      `${label} must be a 32-byte hexadecimal value`,
-    )
-  }
+  if (typeof value !== 'string')
+    fail(`${label} must be a 32-byte hexadecimal value`)
   try {
     return assertWireHex(value, 32, label)
   } catch (error) {
@@ -147,7 +141,6 @@ function decodeHash(value: unknown, label: string): Hex32 {
     )
   }
 }
-
 function decodeU64(value: unknown, label: string): bigint {
   try {
     return parseU64(value, label)
@@ -155,8 +148,7 @@ function decodeU64(value: unknown, label: string): bigint {
     throw incompatible(`${label} must be an unsigned 64-bit integer`, error)
   }
 }
-
-function decodeBoundedInteger(
+function decodeBounded(
   value: unknown,
   label: string,
   maximum: bigint,
@@ -164,20 +156,15 @@ function decodeBoundedInteger(
 ): number {
   let parsed: bigint
   if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new HelmIncompatibleResponseError(`${label} must be ${description}`)
-    }
+    if (!Number.isSafeInteger(value) || value < 0)
+      fail(`${label} must be ${description}`)
     parsed = BigInt(value)
   } else {
     parsed = decodeU64(value, label)
   }
-
-  if (parsed < 0n || parsed > maximum) {
-    throw new HelmIncompatibleResponseError(`${label} must be ${description}`)
-  }
+  if (parsed < 0n || parsed > maximum) fail(`${label} must be ${description}`)
   return Number(parsed)
 }
-
 function decodeDecimal(
   value: unknown,
   label: string,
@@ -189,216 +176,162 @@ function decodeDecimal(
     value.length > maxDigits ||
     !/^(0|[1-9][0-9]*)$/u.test(value)
   ) {
-    throw new HelmIncompatibleResponseError(
+    fail(
       `${label} must be a canonical unsigned decimal string of at most ${maxDigits} digits`,
     )
   }
-
   const parsed = BigInt(value)
-  if (maximum !== undefined && parsed > maximum) {
-    throw new HelmIncompatibleResponseError(`${label} is out of range`)
-  }
+  if (maximum !== undefined && parsed > maximum)
+    fail(`${label} is out of range`)
   return parsed
 }
 
-function decodeU16(value: unknown, label: string): number {
-  return decodeBoundedInteger(value, label, MAX_U16, 'an unsigned 16-bit integer')
-}
-
-function decodeU32(value: unknown, label: string): number {
-  return decodeBoundedInteger(
-    value,
-    label,
-    MAX_U32,
-    'an unsigned 32-bit integer',
-  )
-}
-
-function decodePeers(value: unknown): string[] {
-  if (!Array.isArray(value) || value.some((peer) => typeof peer !== 'string')) {
-    throw new HelmIncompatibleResponseError('peers must be an array of strings')
-  }
-  return [...value]
-}
-
-function decodeBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== 'boolean') {
-    throw new HelmIncompatibleResponseError(`${label} must be a boolean`)
-  }
+const dBoolean: Decoder = (value, label) => {
+  if (typeof value !== 'boolean') fail(`${label} must be a boolean`)
   return value
 }
-
-function decodeOptionalHash(value: unknown, label: string): Hex32 | null {
-  return value === null ? null : decodeHash(value, label)
+const dU16: Decoder = (v, l) =>
+  decodeBounded(v, l, MAX_U16, 'an unsigned 16-bit integer')
+const dU32: Decoder = (v, l) =>
+  decodeBounded(v, l, MAX_U32, 'an unsigned 32-bit integer')
+const dDecimal =
+  (maxDigits: number, maximum?: bigint): Decoder =>
+  (v, l) =>
+    decodeDecimal(v, l, maxDigits, maximum)
+const dOptional =
+  (decode: Decoder): Decoder =>
+  (v, l) =>
+    v === null ? null : decode(v, l)
+const dPeers: Decoder = (value) => {
+  if (!Array.isArray(value) || value.some((peer) => typeof peer !== 'string'))
+    fail('peers must be an array of strings')
+  return [...value]
 }
-
-function decodeOptionalU32(value: unknown, label: string): number | null {
-  return value === null ? null : decodeU32(value, label)
-}
-
-function decodeOptionalU64(value: unknown, label: string): bigint | null {
-  return value === null ? null : decodeU64(value, label)
-}
-
-function decodeUsize(value: unknown, label: string): number {
+const dUsize: Decoder = (value, label) => {
   if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new HelmIncompatibleResponseError(
-        `${label} must be a non-negative integer`,
-      )
-    }
+    if (!Number.isSafeInteger(value) || value < 0)
+      fail(`${label} must be a non-negative integer`)
     return value
   }
   const parsed = decodeU64(value, label)
-  if (parsed > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new HelmIncompatibleResponseError(
-      `${label} must be a non-negative safe integer`,
-    )
-  }
+  if (parsed > BigInt(Number.MAX_SAFE_INTEGER))
+    fail(`${label} must be a non-negative safe integer`)
   return Number(parsed)
 }
-
-function decodeRate(value: unknown, label: string): number {
+const dRate: Decoder = (value, label) => {
+  const invalid = `${label} must be a non-negative finite number`
   let parsed: number
   if (isLosslessNumber(value)) {
     const token = value.toString()
-    if (
-      !/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/u.test(token)
-    ) {
-      throw new HelmIncompatibleResponseError(
-        `${label} must be a non-negative finite number`,
-      )
-    }
+    if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/u.test(token))
+      fail(invalid)
     parsed = Number(token)
   } else if (typeof value === 'number') {
     parsed = value
   } else {
-    throw new HelmIncompatibleResponseError(
-      `${label} must be a non-negative finite number`,
-    )
+    fail(invalid)
   }
-
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new HelmIncompatibleResponseError(
-      `${label} must be a non-negative finite number`,
-    )
-  }
+  if (!Number.isFinite(parsed) || parsed < 0) fail(invalid)
   return parsed
 }
-
+const decodeFields = (
+  record: JsonRecord,
+  label: string,
+  fields: Record<string, Decoder>,
+): JsonRecord =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, decode]) => [
+      key,
+      decode(record[key], `${label}.${key}`),
+    ]),
+  )
 function decodeByte(value: unknown, index: number): number {
+  const invalid = `transaction hash byte ${index} must be an unsigned byte`
   if (isLosslessNumber(value)) {
     const token = value.toString()
-    if (token.length > 3 || !/^(0|[1-9][0-9]*)$/.test(token)) {
-      throw new HelmIncompatibleResponseError(
-        `transaction hash byte ${index} must be an unsigned byte`,
-      )
-    }
+    if (token.length > 3 || !/^(0|[1-9][0-9]*)$/.test(token)) fail(invalid)
     const parsed = Number(token)
-    if (parsed > 255) {
-      throw new HelmIncompatibleResponseError(
-        `transaction hash byte ${index} must be an unsigned byte`,
-      )
-    }
+    if (parsed > 255) fail(invalid)
     return parsed
   }
-
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255) {
-    return value
-  }
-
-  throw new HelmIncompatibleResponseError(
-    `transaction hash byte ${index} must be an unsigned byte`,
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 255
   )
+    return value
+  fail(invalid)
 }
 
 export function decodeRevisedNodeInfo(value: unknown): RevisedNodeInfo {
-  const record = decodeObject(value, 'RevisedNodeInfo')
-  assertExactKeys(record, REVISED_NODE_INFO_KEYS, 'RevisedNodeInfo')
-  if (record.status !== 'ok') {
-    throw new HelmIncompatibleResponseError('RevisedNodeInfo.status must be ok')
-  }
-  if (typeof record.network_name !== 'string') {
-    throw new HelmIncompatibleResponseError('RevisedNodeInfo.network_name must be a string')
-  }
-
+  const label = 'RevisedNodeInfo'
+  const record = decodeRecord(value, label, KEYS.info)
+  if (record.status !== 'ok') fail(`${label}.status must be ok`)
+  if (typeof record.network_name !== 'string')
+    fail(`${label}.network_name must be a string`)
   return {
-    status: record.status,
-    syncing: decodeBoolean(record.syncing, 'RevisedNodeInfo.syncing'),
-    tip_hash: decodeHash(record.tip_hash, 'RevisedNodeInfo.tip_hash'),
-    tip_height: decodeU64(record.tip_height, 'RevisedNodeInfo.tip_height'),
+    status: 'ok',
     network_name: record.network_name,
-    network_id: decodeHash(record.network_id, 'RevisedNodeInfo.network_id'),
-    genesis_hash: decodeHash(record.genesis_hash, 'RevisedNodeInfo.genesis_hash'),
-    initial_supply: decodeDecimal(record.initial_supply, 'RevisedNodeInfo.initial_supply', 20, MAX_U64),
-    cumulative_work: decodeDecimal(record.cumulative_work, 'RevisedNodeInfo.cumulative_work', MAX_WORK_DIGITS),
-    tip_solved_difficulty: decodeU16(record.tip_solved_difficulty, 'RevisedNodeInfo.tip_solved_difficulty'),
-    tip_announced_difficulty: decodeU16(record.tip_announced_difficulty, 'RevisedNodeInfo.tip_announced_difficulty'),
-    locked_supply: decodeDecimal(record.locked_supply, 'RevisedNodeInfo.locked_supply', 20, MAX_U64),
-    outside_pool: decodeDecimal(record.outside_pool, 'RevisedNodeInfo.outside_pool', 20, MAX_U64),
-    historical_available_supply: decodeDecimal(
-      record.historical_available_supply,
-      'RevisedNodeInfo.historical_available_supply',
-      39,
-      MAX_U128,
-    ),
-    public_key: decodeHash(record.public_key, 'RevisedNodeInfo.public_key'),
-    peers: decodePeers(record.peers),
-  }
+    ...decodeFields(record, label, {
+      syncing: dBoolean,
+      tip_hash: decodeHash,
+      tip_height: decodeU64,
+      network_id: decodeHash,
+      genesis_hash: decodeHash,
+      initial_supply: dDecimal(20, MAX_U64),
+      cumulative_work: dDecimal(MAX_WORK_DIGITS),
+      tip_solved_difficulty: dU16,
+      tip_announced_difficulty: dU16,
+      locked_supply: dDecimal(20, MAX_U64),
+      outside_pool: dDecimal(20, MAX_U64),
+      historical_available_supply: dDecimal(39, MAX_U128),
+      public_key: decodeHash,
+      peers: dPeers,
+    }),
+  } as unknown as RevisedNodeInfo
 }
+export const parseRevisedNodeInfo = responseParser(
+  'RevisedNodeInfo response',
+  decodeRevisedNodeInfo,
+)
 
-export function parseRevisedNodeInfo(text: string): RevisedNodeInfo {
-  try {
-    return decodeRevisedNodeInfo(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('RevisedNodeInfo response', error)
-  }
-}
-
-export function decodeTransactionSettlement(value: unknown): TransactionSettlement {
-  const record = decodeObject(value, 'TransactionSettlement')
-  assertExactKeys(record, TRANSACTION_SETTLEMENT_KEYS, 'TransactionSettlement')
-
-  const settlement: TransactionSettlement = {
-    tx_hash: decodeHash(record.tx_hash, 'TransactionSettlement.tx_hash'),
-    canonical: decodeBoolean(record.canonical, 'TransactionSettlement.canonical'),
-    block_hash: decodeOptionalHash(record.block_hash, 'TransactionSettlement.block_hash'),
-    confirmations: decodeU64(record.confirmations, 'TransactionSettlement.confirmations'),
-    credited_work: decodeDecimal(record.credited_work, 'TransactionSettlement.credited_work', MAX_WORK_DIGITS),
-    included_height: decodeOptionalU32(record.included_height, 'TransactionSettlement.included_height'),
-  }
-
+export function decodeTransactionSettlement(
+  value: unknown,
+): TransactionSettlement {
+  const label = 'TransactionSettlement'
+  const record = decodeRecord(value, label, KEYS.settlement)
+  const settlement = decodeFields(record, label, {
+    tx_hash: decodeHash,
+    canonical: dBoolean,
+    block_hash: dOptional(decodeHash),
+    confirmations: decodeU64,
+    credited_work: dDecimal(MAX_WORK_DIGITS),
+    included_height: dOptional(dU32),
+  }) as unknown as TransactionSettlement
   const hasBlock = settlement.block_hash !== null
   if (hasBlock !== (settlement.included_height !== null)) {
-    throw new HelmIncompatibleResponseError(
+    fail(
       'TransactionSettlement must include both block hash and height or neither',
     )
   }
   if (settlement.canonical && (!hasBlock || settlement.confirmations === 0n)) {
-    throw new HelmIncompatibleResponseError(
-      'Canonical settlement requires a block and at least one confirmation',
-    )
+    fail('Canonical settlement requires a block and at least one confirmation')
   }
-  if (!settlement.canonical && (settlement.confirmations !== 0n || settlement.credited_work !== 0n)) {
-    throw new HelmIncompatibleResponseError(
+  if (
+    !settlement.canonical &&
+    (settlement.confirmations !== 0n || settlement.credited_work !== 0n)
+  ) {
+    fail(
       'Noncanonical settlement must have zero confirmations and credited work',
     )
   }
-
   return settlement
 }
-
-export function parseTransactionSettlement(text: string): TransactionSettlement {
-  try {
-    return decodeTransactionSettlement(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('TransactionSettlement response', error)
-  }
-}
+export const parseTransactionSettlement = responseParser(
+  'TransactionSettlement response',
+  decodeTransactionSettlement,
+)
 
 /**
  * Decodes the pinned node's transaction-submission success body: exactly 32
@@ -407,13 +340,9 @@ export function parseTransactionSettlement(text: string): TransactionSettlement 
 export function parseTransactionHashBytes(text: string): Hex32 {
   try {
     const value = parseJson(text)
-    if (!Array.isArray(value) || value.length !== 32) {
-      throw new HelmIncompatibleResponseError(
-        'transaction acceptance response must contain exactly 32 bytes',
-      )
-    }
-    const bytes = Uint8Array.from(value.map(decodeByte))
-    return toHex(bytes)
+    if (!Array.isArray(value) || value.length !== 32)
+      fail('transaction acceptance response must contain exactly 32 bytes')
+    return toHex(Uint8Array.from(value.map(decodeByte)))
   } catch (error) {
     throw error instanceof HelmIncompatibleResponseError
       ? error
@@ -422,78 +351,44 @@ export function parseTransactionHashBytes(text: string): Hex32 {
 }
 
 export function decodeTransactionStatus(value: unknown): TransactionStatus {
-  const record = decodeObject(value, 'TransactionStatus')
-  assertExactKeys(record, TRANSACTION_STATUS_KEYS, 'TransactionStatus')
-  if (
-    typeof record.status !== 'string' ||
-    !TRANSACTION_STATUS_CODES.has(record.status)
-  ) {
-    throw new HelmIncompatibleResponseError(
-      'TransactionStatus.status is not a canonical status',
-    )
-  }
+  const label = 'TransactionStatus'
+  const record = decodeRecord(value, label, KEYS.status)
+  if (typeof record.status !== 'string' || !STATUS_CODES.has(record.status))
+    fail(`${label}.status is not a canonical status`)
   return {
-    tx_hash: decodeHash(record.tx_hash, 'TransactionStatus.tx_hash'),
     status: record.status as TransactionStatusCode,
-    confirmations: decodeU64(
-      record.confirmations,
-      'TransactionStatus.confirmations',
-    ),
-    block_hash: decodeOptionalHash(
-      record.block_hash,
-      'TransactionStatus.block_hash',
-    ),
-    height: decodeOptionalU32(record.height, 'TransactionStatus.height'),
-    fee: decodeOptionalU64(record.fee, 'TransactionStatus.fee'),
-    vsize: decodeOptionalU64(record.vsize, 'TransactionStatus.vsize'),
-  }
+    ...decodeFields(record, label, {
+      tx_hash: decodeHash,
+      confirmations: decodeU64,
+      block_hash: dOptional(decodeHash),
+      height: dOptional(dU32),
+      fee: dOptional(decodeU64),
+      vsize: dOptional(decodeU64),
+    }),
+  } as TransactionStatus
 }
-
-export function parseTransactionStatus(text: string): TransactionStatus {
-  try {
-    return decodeTransactionStatus(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('TransactionStatus response', error)
-  }
-}
+export const parseTransactionStatus = responseParser(
+  'TransactionStatus response',
+  decodeTransactionStatus,
+)
 
 export function decodeFeeEstimate(value: unknown): FeeEstimate {
-  const record = decodeObject(value, 'FeeEstimate')
-  assertExactKeys(record, FEE_ESTIMATE_KEYS, 'FeeEstimate')
-  return {
-    mempool_size: decodeUsize(record.mempool_size, 'FeeEstimate.mempool_size'),
-    mempool_vsize: decodeU64(
-      record.mempool_vsize,
-      'FeeEstimate.mempool_vsize',
-    ),
-    min_fee_rate: decodeRate(record.min_fee_rate, 'FeeEstimate.min_fee_rate'),
-    median_fee_rate: decodeRate(
-      record.median_fee_rate,
-      'FeeEstimate.median_fee_rate',
-    ),
-    max_fee_rate: decodeRate(record.max_fee_rate, 'FeeEstimate.max_fee_rate'),
-    suggested_fee_rate: decodeRate(
-      record.suggested_fee_rate,
-      'FeeEstimate.suggested_fee_rate',
-    ),
-    suggested_fee: decodeOptionalU64(
-      record.suggested_fee,
-      'FeeEstimate.suggested_fee',
-    ),
-  }
+  const label = 'FeeEstimate'
+  const record = decodeRecord(value, label, KEYS.fee)
+  return decodeFields(record, label, {
+    mempool_size: dUsize,
+    mempool_vsize: decodeU64,
+    min_fee_rate: dRate,
+    median_fee_rate: dRate,
+    max_fee_rate: dRate,
+    suggested_fee_rate: dRate,
+    suggested_fee: dOptional(decodeU64),
+  }) as unknown as FeeEstimate
 }
-
-export function parseFeeEstimate(text: string): FeeEstimate {
-  try {
-    return decodeFeeEstimate(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('FeeEstimate response', error)
-  }
-}
+export const parseFeeEstimate = responseParser(
+  'FeeEstimate response',
+  decodeFeeEstimate,
+)
 
 /** The flat error body returned by every failed node request. */
 export interface NodeErrorEnvelope {
@@ -504,47 +399,31 @@ export interface NodeErrorEnvelope {
 }
 
 export function decodeNodeErrorEnvelope(value: unknown): NodeErrorEnvelope {
-  const record = decodeObject(value, 'node error')
-  const allowed = new Set<string>(NODE_ERROR_KEYS)
-  for (const key of Object.keys(record)) {
-    if (!allowed.has(key)) {
-      throw new HelmIncompatibleResponseError(
-        'node error has missing or unexpected fields',
-      )
-    }
+  if (!isRecord(value)) fail('node error must be an object')
+  for (const key of Object.keys(value)) {
+    if (!NODE_ERROR_KEYS.has(key))
+      fail('node error has missing or unexpected fields')
   }
   if (
-    typeof record.code !== 'string' ||
-    record.code.length === 0 ||
-    record.code.length > 128
+    typeof value.code !== 'string' ||
+    value.code.length === 0 ||
+    value.code.length > 128
   ) {
-    throw new HelmIncompatibleResponseError(
-      'node error.code must be a bounded string',
-    )
+    fail('node error.code must be a bounded string')
   }
-  if (typeof record.message !== 'string') {
-    throw new HelmIncompatibleResponseError('node error.message must be a string')
-  }
-  const requestId = record.request_id ?? ''
-  if (typeof requestId !== 'string' || requestId.length > 256) {
-    throw new HelmIncompatibleResponseError(
-      'node error.request_id must be a bounded string',
-    )
-  }
+  if (typeof value.message !== 'string')
+    fail('node error.message must be a string')
+  const requestId = value.request_id ?? ''
+  if (typeof requestId !== 'string' || requestId.length > 256)
+    fail('node error.request_id must be a bounded string')
   return {
-    code: record.code,
-    message: sanitizeNodeErrorText(record.message),
-    details: record.details ?? null,
+    code: value.code,
+    message: sanitizeNodeErrorText(value.message),
+    details: value.details ?? null,
     requestId,
   }
 }
-
-export function parseNodeErrorEnvelope(text: string): NodeErrorEnvelope {
-  try {
-    return decodeNodeErrorEnvelope(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('node error response', error)
-  }
-}
+export const parseNodeErrorEnvelope = responseParser(
+  'node error response',
+  decodeNodeErrorEnvelope,
+)

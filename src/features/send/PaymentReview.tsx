@@ -1,14 +1,12 @@
-import { useEffect, useRef } from 'react'
-import type { ReactNode } from 'react'
-
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Amount } from '../../app/Amount'
 import { cx } from '../../app/cx'
 import { Icon } from '../../app/icons'
-import { formatPaymentAddress } from '../../lib/helm/address'
 import { shortAddress } from '../../lib/helm/units'
 import type { PreparedPayment } from '../../lib/workflows/wallet'
+import { recipientAddress } from './useRecipients'
 
-function Row({
+const Row = ({
   label,
   children,
   emphasis = false,
@@ -16,22 +14,19 @@ function Row({
   label: string
   children: ReactNode
   emphasis?: boolean
-}) {
-  return (
-    <div
-      className={cx(
-        'flex items-baseline justify-between gap-4 py-3',
-        emphasis && 'border-t border-line',
-      )}
-    >
-      <dt className="text-[14px] text-muted">{label}</dt>
-      <dd className="min-w-0 text-right text-[16px] text-ink tabular-nums">
-        {children}
-      </dd>
-    </div>
-  )
-}
-
+}) => (
+  <div
+    className={cx(
+      'flex items-baseline justify-between gap-4 py-3',
+      emphasis && 'border-t border-line',
+    )}
+  >
+    <dt className="text-[14px] text-muted">{label}</dt>
+    <dd className="min-w-0 text-right text-[16px] text-ink tabular-nums">
+      {children}
+    </dd>
+  </div>
+)
 export function PaymentReview({
   prepared,
   recipientLabel,
@@ -45,17 +40,15 @@ export function PaymentReview({
 }) {
   const { review } = prepared
   const headingRef = useRef<HTMLHeadingElement>(null)
-
   useEffect(() => {
     headingRef.current?.focus()
   }, [])
-
   const total = BigInt(review.amount) + BigInt(review.fee)
-  const recipientPayload = formatPaymentAddress({
-    data: review.recipientData,
-    address: review.recipient,
-  })
-
+  const shortRecipient = shortAddress(review.recipient)
+  const recipientPayload = recipientAddress(
+    review.recipient,
+    review.recipientData,
+  )
   return (
     <div className="view-in">
       <button
@@ -66,7 +59,6 @@ export function PaymentReview({
         <Icon name="chevron-right" size={16} className="rotate-180" />
         Back
       </button>
-
       <h2
         ref={headingRef}
         tabIndex={-1}
@@ -77,7 +69,6 @@ export function PaymentReview({
       <div className="mt-1">
         <Amount micro={review.amount} size="review" tone="accent" />
       </div>
-
       <dl className="mt-5 divide-y divide-line border-y border-line">
         <Row label="To">
           <details className="group">
@@ -85,13 +76,13 @@ export function PaymentReview({
               <span className="min-w-0">
                 <span
                   className="block truncate text-[15px] font-medium text-ink"
-                  title={recipientLabel ?? shortAddress(review.recipient)}
+                  title={recipientLabel ?? shortRecipient}
                 >
-                  {recipientLabel ?? shortAddress(review.recipient)}
+                  {recipientLabel ?? shortRecipient}
                 </span>
                 {recipientLabel === null ? null : (
                   <span className="block text-[12px] text-muted">
-                    {shortAddress(review.recipient)}
+                    {shortRecipient}
                   </span>
                 )}
               </span>
@@ -120,7 +111,6 @@ export function PaymentReview({
           <Amount micro={total} size="body" />
         </Row>
       </dl>
-
       <p className="mt-3 flex items-start gap-2 text-[13px] leading-5 text-warning">
         <Icon name="alert" size={15} className="mt-0.5 shrink-0" />
         <span>
@@ -128,9 +118,7 @@ export function PaymentReview({
           you send.
         </span>
       </p>
-
       <div className="mt-4 grid gap-2">{actions}</div>
-
       <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
         <Icon name="lock" size={14} />
         Signed on this device

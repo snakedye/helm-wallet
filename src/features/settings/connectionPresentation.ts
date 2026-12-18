@@ -1,9 +1,7 @@
 import type { NodeConnectionState } from './connection'
 
-export const CONNECTION_STATE_TONE: Record<
-  NodeConnectionState,
-  'neutral' | 'success' | 'warning' | 'danger'
-> = {
+type Tone = 'neutral' | 'success' | 'warning' | 'danger'
+export const CONNECTION_STATE_TONE: Record<NodeConnectionState, Tone> = {
   idle: 'neutral',
   checking: 'neutral',
   ready: 'success',
@@ -13,7 +11,6 @@ export const CONNECTION_STATE_TONE: Record<
   unreachable: 'danger',
   incompatible: 'warning',
 }
-
 export const CONNECTION_STATE_LABEL: Record<NodeConnectionState, string> = {
   idle: 'Not checked',
   checking: 'Checking…',
@@ -24,15 +21,11 @@ export const CONNECTION_STATE_LABEL: Record<NodeConnectionState, string> = {
   unreachable: 'Unreachable',
   incompatible: 'Incompatible',
 }
-
 export function connectionErrorTone(
   state: NodeConnectionState,
 ): 'info' | 'warning' | 'danger' {
-  if (state === 'unreachable') {
-    return 'danger'
-  }
-  if (state === 'idle' || state === 'checking' || state === 'ready') {
-    return 'info'
-  }
-  return 'warning'
+  if (state === 'unreachable') return 'danger'
+  return state === 'idle' || state === 'checking' || state === 'ready'
+    ? 'info'
+    : 'warning'
 }

@@ -5,12 +5,17 @@ import { Icon } from './icons'
 import { useDismiss } from './useDismiss'
 
 /** Place inside a relative heading row to keep the help panel within its column. */
-export function HelpTip({ label, children }: { label: string; children: ReactNode }) {
+export function HelpTip({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const ref = useRef<HTMLSpanElement>(null)
   useDismiss(open, () => setOpen(false), ref)
-
   return (
     <span ref={ref} className="inline-flex shrink-0">
       <button

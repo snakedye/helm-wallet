@@ -10,32 +10,32 @@ export interface ServerSecurityConfig {
   publicOrigin: string | null
 }
 
+const HOST_PORT_ERROR = 'HELM_ALLOWED_HOSTS entries must not include ports.'
+const NODE_DOT_ERROR = 'The Helm node URL contains a dot segment.'
+const NODE_CONTROL_ERROR = 'The Helm node URL contains control characters.'
+const NODE_QUERY_ERROR =
+  'The Helm node URL must not contain a query or fragment.'
+const NODE_SCHEME_ERROR = 'The Helm node URL must use http or https.'
+const PORT_ERROR = 'PORT must be an integer between 0 and 65535.'
+function failConfig(message: string): never {
+  throw new ConfigurationError(message)
+}
 function normalizeHostname(value: string): string {
   const trimmed = value.trim().toLowerCase()
   return trimmed.startsWith('[') && trimmed.endsWith(']')
     ? trimmed.slice(1, -1)
     : trimmed
 }
-
 function normalizeAllowedHostEntry(value: string): string {
   const trimmed = value.trim().toLowerCase()
-  const bracketed = trimmed.match(/^\[([^\]]+)\](?::\d+)?$/u)
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/u.exec(trimmed)
   if (bracketed) {
-    if (trimmed.includes(']:')) {
-      throw new ConfigurationError(
-        'HELM_ALLOWED_HOSTS entries must not include ports.',
-      )
-    }
+    if (trimmed.includes(']:')) failConfig(HOST_PORT_ERROR)
     return normalizeHostname(bracketed[1] ?? '')
   }
-  if ((trimmed.match(/:/gu) ?? []).length === 1) {
-    throw new ConfigurationError(
-      'HELM_ALLOWED_HOSTS entries must not include ports.',
-    )
-  }
+  if ((trimmed.match(/:/gu) ?? []).length === 1) failConfig(HOST_PORT_ERROR)
   return normalizeHostname(trimmed)
 }
-
 export function loadServerSecurityConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): ServerSecurityConfig {
@@ -48,19 +48,17 @@ export function loadServerSecurityConfig(
         .filter((host) => host.length > 0)
     : [...DEFAULT_ALLOWED_HOSTS]
   if (allowedHosts.length === 0) {
-    throw new ConfigurationError('HELM_ALLOWED_HOSTS must contain at least one host.')
+    failConfig('HELM_ALLOWED_HOSTS must contain at least one host.')
   }
 
   const rawOrigin = env.HELM_PUBLIC_ORIGIN?.trim() ?? ''
-  if (rawOrigin.length === 0) {
-    return { allowedHosts, publicOrigin: null }
-  }
+  if (rawOrigin.length === 0) return { allowedHosts, publicOrigin: null }
 
   let parsed: URL
   try {
     parsed = new URL(rawOrigin)
   } catch {
-    throw new ConfigurationError('HELM_PUBLIC_ORIGIN must be a valid origin.')
+    failConfig('HELM_PUBLIC_ORIGIN must be a valid origin.')
   }
   if (
     (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
@@ -70,20 +68,15 @@ export function loadServerSecurityConfig(
     parsed.search !== '' ||
     parsed.hash !== ''
   ) {
-    throw new ConfigurationError('HELM_PUBLIC_ORIGIN must contain only scheme, host, and port.')
+    failConfig('HELM_PUBLIC_ORIGIN must contain only scheme, host, and port.')
   }
 
   const originHost = normalizeHostname(parsed.hostname)
   if (!explicitHosts) {
-    if (!allowedHosts.includes(originHost)) {
-      allowedHosts.push(originHost)
-    }
+    if (!allowedHosts.includes(originHost)) allowedHosts.push(originHost)
   } else if (!allowedHosts.includes(originHost)) {
-    throw new ConfigurationError(
-      'HELM_PUBLIC_ORIGIN host must appear in HELM_ALLOWED_HOSTS.',
-    )
+    failConfig('HELM_PUBLIC_ORIGIN host must appear in HELM_ALLOWED_HOSTS.')
   }
-
   return { allowedHosts, publicOrigin: parsed.origin }
 }
 
@@ -97,136 +90,77 @@ export interface RuntimeConfig {
   dedicatedNode: DedicatedNodeConfig | null
 }
 
-function hasControlCharacters(value: string): boolean {
-  for (const character of value) {
-    const code = character.codePointAt(0) ?? 0
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
-      return true
-    }
-  }
-  return false
-}
+const hasControlCharacters = (value: string): boolean =>
+  Array.from(value, (character) => character.charCodeAt(0)).some(
+    (code) => code < 0x20 || (code >= 0x7f && code <= 0x9f),
+  )
 
-/**
- * Extracts the raw path portion before URL parsing can resolve `.` or `..`
- * segments. This keeps traversal attempts visible to validation.
- */
+/** Raw path before URL parsing resolves dot segments, keeping traversal visible. */
 function rawPath(value: string): string {
   const schemeIndex = value.indexOf('://')
-  if (schemeIndex === -1) {
-    return ''
-  }
-  const rest = value.slice(schemeIndex + 3)
-  const slashIndex = rest.indexOf('/')
-  if (slashIndex === -1) {
-    return ''
-  }
-  const afterAuthority = rest.slice(slashIndex)
-  const queryIndex = afterAuthority.indexOf('?')
-  const fragmentIndex = afterAuthority.indexOf('#')
-  let end = afterAuthority.length
-  if (queryIndex !== -1) {
-    end = Math.min(end, queryIndex)
-  }
-  if (fragmentIndex !== -1) {
-    end = Math.min(end, fragmentIndex)
-  }
-  return afterAuthority.slice(0, end)
+  if (schemeIndex === -1) return ''
+  const slashIndex = value.indexOf('/', schemeIndex + 3)
+  if (slashIndex === -1) return ''
+  return value.slice(slashIndex).split(/[?#]/, 1)[0]!
 }
-
 function assertSafeRawPath(value: string): void {
-  const path = rawPath(value)
-  if (path === '') {
-    return
-  }
-
-  for (const segment of path.split('/')) {
-    if (segment === '.' || segment === '..') {
-      throw new ConfigurationError('The Helm node URL contains a dot segment.')
-    }
-    if (segment === '') {
-      continue
-    }
-
+  for (const segment of rawPath(value).split('/')) {
+    if (segment === '.' || segment === '..') failConfig(NODE_DOT_ERROR)
+    if (segment === '') continue
     let decoded: string
     try {
       decoded = decodeURIComponent(segment)
     } catch {
-      throw new ConfigurationError('The Helm node URL contains invalid escaping.')
+      failConfig('The Helm node URL contains invalid escaping.')
     }
-
-    if (decoded === '.' || decoded === '..') {
-      throw new ConfigurationError('The Helm node URL contains a dot segment.')
-    }
+    if (decoded === '.' || decoded === '..') failConfig(NODE_DOT_ERROR)
     if (decoded.includes('/') || decoded.includes('\\')) {
-      throw new ConfigurationError('The Helm node URL contains an encoded path separator.')
+      failConfig('The Helm node URL contains an encoded path separator.')
     }
-    if (hasControlCharacters(decoded)) {
-      throw new ConfigurationError('The Helm node URL contains control characters.')
-    }
+    if (hasControlCharacters(decoded)) failConfig(NODE_CONTROL_ERROR)
   }
 }
 
-/**
- * Validates and normalizes a Helm node base URL. Trailing slashes are removed
- * so fixed routes can be appended without resolving away a path prefix.
- */
+/** Validates and normalizes a Helm node URL, trimming trailing path slashes. */
 export function normalizeNodeBaseUrl(value: string): string {
   if (typeof value !== 'string') {
-    throw new ConfigurationError('The Helm node URL must be a string.')
+    failConfig('The Helm node URL must be a string.')
   }
-
   const trimmed = value.trim()
-  if (trimmed.length === 0) {
-    throw new ConfigurationError('The Helm node URL is required.')
-  }
+  if (trimmed.length === 0) failConfig('The Helm node URL is required.')
   if (trimmed.length > MAX_NODE_URL_LENGTH) {
-    throw new ConfigurationError('The Helm node URL is too long.')
+    failConfig('The Helm node URL is too long.')
   }
-  if (hasControlCharacters(trimmed)) {
-    throw new ConfigurationError('The Helm node URL contains control characters.')
-  }
-  if (!/^https?:\/\//iu.test(trimmed)) {
-    throw new ConfigurationError('The Helm node URL must use http or https.')
-  }
-  if (trimmed.includes('?') || trimmed.includes('#')) {
-    throw new ConfigurationError('The Helm node URL must not contain a query or fragment.')
-  }
-  if (trimmed.includes('\\')) {
-    throw new ConfigurationError('The Helm node URL contains a backslash.')
-  }
-
+  if (hasControlCharacters(trimmed)) failConfig(NODE_CONTROL_ERROR)
+  if (!/^https?:\/\//iu.test(trimmed)) failConfig(NODE_SCHEME_ERROR)
+  if (trimmed.includes('?') || trimmed.includes('#'))
+    failConfig(NODE_QUERY_ERROR)
+  if (trimmed.includes('\\'))
+    failConfig('The Helm node URL contains a backslash.')
   assertSafeRawPath(trimmed)
 
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new ConfigurationError('The Helm node URL is invalid.')
+    failConfig('The Helm node URL is invalid.')
   }
-
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new ConfigurationError('The Helm node URL must use http or https.')
+    failConfig(NODE_SCHEME_ERROR)
   }
   if (parsed.username !== '' || parsed.password !== '') {
-    throw new ConfigurationError('The Helm node URL must not contain credentials.')
+    failConfig('The Helm node URL must not contain credentials.')
   }
-  if (parsed.search !== '' || parsed.hash !== '') {
-    throw new ConfigurationError('The Helm node URL must not contain a query or fragment.')
-  }
-
-  const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/u, '')
+  if (parsed.search !== '' || parsed.hash !== '') failConfig(NODE_QUERY_ERROR)
+  const path =
+    parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/u, '')
   return `${parsed.origin}${path}`
 }
-
 export function loadRuntimeConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): RuntimeConfig {
   const nodeUrl = env.HELM_DEDICATED_NODE_URL?.trim() ?? ''
-  if (nodeUrl.length === 0) {
-    return { dedicatedNode: null }
-  }
-
+  if (nodeUrl.length === 0) return { dedicatedNode: null }
   return {
     dedicatedNode: {
       name: 'Dedicated Node',
@@ -235,24 +169,15 @@ export function loadRuntimeConfig(
     },
   }
 }
-
 export function loadHost(env: NodeJS.ProcessEnv = process.env): string {
   const host = env.HOST?.trim() ?? ''
   return host.length === 0 ? DEFAULT_HOST : host
 }
-
 export function loadPort(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.PORT?.trim() ?? ''
-  if (raw === '') {
-    return DEFAULT_PORT
-  }
-  if (!/^\d+$/u.test(raw)) {
-    throw new ConfigurationError('PORT must be an integer between 0 and 65535.')
-  }
-
+  if (raw === '') return DEFAULT_PORT
+  if (!/^\d+$/u.test(raw)) failConfig(PORT_ERROR)
   const port = Number(raw)
-  if (!Number.isSafeInteger(port) || port > 65_535) {
-    throw new ConfigurationError('PORT must be an integer between 0 and 65535.')
-  }
+  if (!Number.isSafeInteger(port) || port > 65_535) failConfig(PORT_ERROR)
   return port
 }

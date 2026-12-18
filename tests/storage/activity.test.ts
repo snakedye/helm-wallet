@@ -17,11 +17,9 @@ describe('activity status helpers', () => {
       'confirmed',
       'orphaned',
       'submission_unknown',
-    ] as const) {
+    ] as const)
       expect(isTrackableConfirmationStatus(status)).toBe(true)
-    }
-    for (const status of ['submitting', 'rejected'] as const) {
+    for (const status of ['submitting', 'rejected'] as const)
       expect(isTrackableConfirmationStatus(status)).toBe(false)
-    }
   })
 })

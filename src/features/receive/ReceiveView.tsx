@@ -1,14 +1,17 @@
 import { useState } from 'react'
 
-import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
+import { useApp } from '../../app/appContext'
 import { Icon } from '../../app/icons'
 import { Button, ButtonLink, InlineNotice } from '../../app/ui'
 import { formatPaymentAddress } from '../../lib/helm/address'
 import { accountAddresses } from '../../lib/storage/db'
 import { DialogShell } from '../vault/dialogs'
-import { QrCode } from './QrCode'
 import { copyAddress } from './copyAddress'
+import { QrCode } from './QrCode'
+
+const errorText = (error: unknown, fallback: string) =>
+  error instanceof Error ? error.message : fallback
 
 export function ReceiveView() {
   const { selectedAccount, services, refreshAccounts } = useApp()
@@ -20,7 +23,6 @@ export function ReceiveView() {
     accountId: string
     addressId: string
   } | null>(null)
-
   if (selectedAccount === null) {
     return (
       <div className="py-6">
@@ -36,7 +38,6 @@ export function ReceiveView() {
       </div>
     )
   }
-
   const addresses = accountAddresses(selectedAccount)
   const selectedAddress =
     addresses.find(
@@ -57,19 +58,11 @@ export function ReceiveView() {
       const updated = await services.vault.addAccountAddress(selectedAccount.id)
       const latest = updated.additionalAddresses?.at(-1)
       await refreshAccounts()
-      if (latest !== undefined) {
-        setSelection({
-          accountId: selectedAccount.id,
-          addressId: latest.id,
-        })
-      }
+      if (latest !== undefined)
+        setSelection({ accountId: selectedAccount.id, addressId: latest.id })
       setMessage(null)
     } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : 'A new address could not be created.',
-      )
+      setError(errorText(caught, 'A new address could not be created.'))
     } finally {
       setAddingAddress(false)
     }
@@ -82,11 +75,7 @@ export function ReceiveView() {
       await copyAddress(address)
       setMessage('Address copied.')
     } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : 'The address could not be copied.',
-      )
+      setError(errorText(caught, 'The address could not be copied.'))
     }
   }
 
@@ -101,14 +90,12 @@ export function ReceiveView() {
           Share this address to receive ɛ.
         </p>
       </div>
-
       <div className="mt-6 grid place-items-center rounded-[14px] border border-line bg-white p-3">
         <QrCode
           value={paymentAddress}
           label={`QR code for account address ${paymentAddress}`}
         />
       </div>
-
       <button
         type="button"
         aria-haspopup="dialog"
@@ -130,14 +117,11 @@ export function ReceiveView() {
           {paymentAddress}
         </span>
       </button>
-
       <div className="mt-3 flex gap-2">
         <Button
           type="button"
           className="min-h-11 flex-1"
-          onClick={() => {
-            void handleCopy(paymentAddress)
-          }}
+          onClick={() => void handleCopy(paymentAddress)}
         >
           <Icon name="copy" size={16} />
           Copy address
@@ -148,15 +132,12 @@ export function ReceiveView() {
           title="Generate new address"
           aria-busy={addingAddress}
           disabled={addingAddress}
-          onClick={() => {
-            void handleNewAddress()
-          }}
+          onClick={() => void handleNewAddress()}
           className="inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] border border-control-line bg-surface text-ink transition-colors hover:border-ink/55 hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Icon name="refresh" size={18} />
         </button>
       </div>
-
       <DialogShell
         open={addressDialogOpen}
         title="Change address"
@@ -200,7 +181,6 @@ export function ReceiveView() {
           ))}
         </div>
       </DialogShell>
-
       {message === null ? null : (
         <InlineNotice tone="success" className="mt-3" live>
           {message}
@@ -211,12 +191,9 @@ export function ReceiveView() {
           {error}
         </InlineNotice>
       )}
-
       <p className="mt-5 flex gap-2 px-1 text-[12px] leading-5 text-muted">
         <Icon name="shield" size={14} className="mt-0.5" />
-        <span>
-          Verify the address with the sender before they pay.
-        </span>
+        <span>Verify the address with the sender before they pay.</span>
       </p>
     </div>
   )

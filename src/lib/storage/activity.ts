@@ -1,15 +1,8 @@
 import type { ActivityRecord, ActivityStatus } from './db'
-
-/**
- * A persisted activity record may carry one internal workflow flag beyond the
- * public ch. 5.3 shape. It records whether the original broadcast received the
- * HTTP 201 acceptance that makes a later zero-confirmation regression revert to
- * `submitted` instead of `submission_unknown`.
- */
+/** Internal flag: HTTP 201 acceptance makes a later zero-confirmation regression keep `submitted`. */
 export type TrackedActivityRecord = ActivityRecord & {
   broadcastAccepted?: boolean
 }
-
 export const BLOCKING_ACTIVITY_STATUSES = [
   'submitting',
   'submitted',
@@ -17,35 +10,26 @@ export const BLOCKING_ACTIVITY_STATUSES = [
   'orphaned',
   'submission_unknown',
 ] as const satisfies readonly ActivityStatus[]
-
 export const TRACKABLE_CONFIRMATION_STATUSES = [
   'submitted',
   'confirmed',
   'orphaned',
   'submission_unknown',
 ] as const satisfies readonly ActivityStatus[]
-
-export const TERMINAL_ACTIVITY_STATUSES = ['rejected'] as const satisfies readonly ActivityStatus[]
-
-export function isBlockingActivityStatus(
+export const TERMINAL_ACTIVITY_STATUSES = [
+  'rejected',
+] as const satisfies readonly ActivityStatus[]
+const includes = (
+  statuses: readonly ActivityStatus[],
   status: ActivityStatus,
-): boolean {
-  return (BLOCKING_ACTIVITY_STATUSES as readonly ActivityStatus[]).includes(status)
-}
-
-/** Confirmation polling is only meaningful once a broadcast was attempted. */
-export function isTrackableConfirmationStatus(
+): boolean => statuses.includes(status)
+export const isBlockingActivityStatus = (status: ActivityStatus): boolean =>
+  includes(BLOCKING_ACTIVITY_STATUSES, status)
+/** Polling is only meaningful once a broadcast was attempted. */
+export const isTrackableConfirmationStatus = (
   status: ActivityStatus,
-): boolean {
-  return (TRACKABLE_CONFIRMATION_STATUSES as readonly ActivityStatus[]).includes(
-    status,
-  )
-}
-
-export function isTerminalActivityStatus(status: ActivityStatus): boolean {
-  return (TERMINAL_ACTIVITY_STATUSES as readonly ActivityStatus[]).includes(status)
-}
-
-export function hasBroadcastAcceptance(record: ActivityRecord): boolean {
-  return (record as TrackedActivityRecord).broadcastAccepted === true
-}
+): boolean => includes(TRACKABLE_CONFIRMATION_STATUSES, status)
+export const isTerminalActivityStatus = (status: ActivityStatus): boolean =>
+  includes(TERMINAL_ACTIVITY_STATUSES, status)
+export const hasBroadcastAcceptance = (record: ActivityRecord): boolean =>
+  (record as TrackedActivityRecord).broadcastAccepted === true

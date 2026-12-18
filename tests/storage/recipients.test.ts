@@ -9,21 +9,16 @@ import {
   type TestStorage,
 } from '../workflows/fixtures'
 
-const DATA = '01'.repeat(32)
-const DERIVED = 'cd'.repeat(32)
-
-const storages: TestStorage[] = []
-
-async function storage(): Promise<TestStorage> {
+const DATA = '01'.repeat(32),
+  DERIVED = 'cd'.repeat(32),
+  storages: TestStorage[] = []
+const storage = async () => {
   const opened = await openTestStorage('helm-recipients-data')
   storages.push(opened)
   return opened
 }
-
 afterEach(async () => {
-  for (const opened of storages.splice(0)) {
-    await opened.close()
-  }
+  for (const opened of storages.splice(0)) await opened.close()
 })
 
 describe('saved data-tagged recipients', () => {
@@ -33,11 +28,9 @@ describe('saved data-tagged recipients', () => {
       label: 'Derived',
       address: `${DATA}${DERIVED}`,
     })
-
     expect(record.address).toBe(DERIVED)
     expect(record.data).toBe(DATA)
     expect(await opened.repos.recipients.list()).toEqual([record])
-
     const updated = await opened.repos.recipients.update(
       record.id,
       record.revision,
@@ -45,7 +38,6 @@ describe('saved data-tagged recipients', () => {
     )
     expect(updated.label).toBe('Renamed')
     expect(updated.data).toBe(DATA)
-
     const standard = await opened.repos.recipients.update(
       updated.id,
       updated.revision,
@@ -53,7 +45,6 @@ describe('saved data-tagged recipients', () => {
     )
     expect(standard.data).toBeUndefined()
   })
-
   it('describes the primary address with zero data', () => {
     expect(accountAddresses(ACCOUNT)).toEqual([
       {

@@ -5,13 +5,15 @@ const STUB_PORT = Number(process.env.E2E_STUB_PORT ?? '3334')
 
 export default defineConfig({
   testDir: './tests/e2e',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
   timeout: 30_000,
   expect: {
     timeout: 7_500,
   },
-  reporter: process.env.CI === undefined ? [['list']] : [['github'], ['html', { open: 'never' }]],
+  reporter:
+    process.env.CI === undefined
+      ? [['list']]
+      : [['github'], ['html', { open: 'never' }]],
   use: {
     baseURL: `http://127.0.0.1:${APP_PORT}`,
     trace: 'retain-on-failure',

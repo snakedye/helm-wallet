@@ -1,4 +1,9 @@
-import type { BoundNodeProfile, OutputEntry } from '../../src/lib/helm/types'
+import { onTestFinished } from 'vitest'
+import type {
+  BoundNodeProfile,
+  OutputEntry,
+  UtxoPage,
+} from '../../src/lib/helm/types'
 import {
   createRepositories,
   deleteWalletDatabase,
@@ -50,8 +55,10 @@ export const NODE_PROFILE: BoundNodeProfile = {
   networkLabel: 'testnet',
   dedicated: true,
   network: {
-    networkId: '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253',
-    genesisHash: '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f',
+    networkId:
+      '5fb5ddf274aac2ed9502a96d6ecf33d758ad015f267f2755c4e052bf16184253',
+    genesisHash:
+      '77a082128134c5cdd35059ff6a17b3f60199d0f6e7a9c3485d0dc68d4c77d05f',
   },
 }
 
@@ -105,5 +112,23 @@ export function createFakeLockManager(): FakeLockManager {
       )
       return run
     },
+  }
+}
+
+export async function storage() {
+  const opened = await openTestStorage()
+  onTestFinished(() => opened.close())
+  return opened
+}
+
+export function toUtxoPage(entries: OutputEntry[]): UtxoPage {
+  return {
+    items: entries.map(({ id, output }) => ({
+      id,
+      output,
+      spent_in_mempool: false,
+      pending: false,
+    })),
+    next_cursor: null,
   }
 }

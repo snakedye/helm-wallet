@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentType } from 'react'
 
 import { useAccountBalance } from '../features/accounts/useAccountBalance'
 import { HomeView } from '../features/home/HomeView'
@@ -9,20 +9,17 @@ import { SendView } from '../features/send/SendView'
 import { NodeView } from '../features/settings/NodeView'
 import { SettingsView } from '../features/settings/SettingsView'
 import { VaultGate } from '../features/vault/VaultGate'
+import { shortAddress } from '../lib/helm/units'
 import { Amount } from './Amount'
 import { AddressMark } from './AddressMark'
-import { useApp } from './appContext'
-import type { AppContextValue } from './appContext'
+import { useApp, type AppContextValue } from './appContext'
 import { cx } from './cx'
-import { HelmMark, Icon } from './icons'
-import type { IconName } from './icons'
+import { HelmMark, Icon, type IconName } from './icons'
 import { RefreshProvider } from './RefreshProvider'
 import { useViewRefreshEntry } from './refresh'
-import { viewMeta } from './router'
-import type { ViewId } from './router'
+import { viewMeta, type ViewId } from './router'
 import { useHashRoute } from './useHashRoute'
 import { useDismiss } from './useDismiss'
-import { shortAddress } from '../lib/helm/units'
 
 const NAV_ICON: Record<ViewId, IconName> = {
   home: 'home',
@@ -33,7 +30,6 @@ const NAV_ICON: Record<ViewId, IconName> = {
   settings: 'settings',
   node: 'node',
 }
-
 const PRIMARY_TABS: readonly ViewId[] = [
   'home',
   'send',
@@ -41,12 +37,15 @@ const PRIMARY_TABS: readonly ViewId[] = [
   'activity',
   'settings',
 ]
-
-/**
- * Why the node connection cannot be used, in the words the header shows on the
- * refresh control. A healthy connection has no copy: the wallet does not
- * announce that everything is fine.
- */
+const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
+  home: HomeView,
+  send: SendView,
+  receive: ReceiveView,
+  activity: ActivityView,
+  accounts: AccountsView,
+  settings: SettingsView,
+  node: NodeView,
+}
 const CONNECTION_FAILURE: Partial<
   Record<AppContextValue['nodeConnection'], string>
 > = {
@@ -56,16 +55,11 @@ const CONNECTION_FAILURE: Partial<
   unreachable: "Can't reach the wallet service",
   incompatible: 'The wallet service is unavailable or incompatible',
 }
-
-function connectionFailureLabel(
+const connectionFailureLabel = (
   connection: AppContextValue['nodeConnection'],
   online: boolean,
-): string | null {
-  if (!online) {
-    return "You're offline"
-  }
-  return CONNECTION_FAILURE[connection] ?? null
-}
+): string | null =>
+  online ? (CONNECTION_FAILURE[connection] ?? null) : "You're offline"
 
 function LoadingScreen() {
   return (
@@ -154,12 +148,14 @@ function AccountMenuRow({
   )
 }
 
+const MENU_LINK =
+  'flex min-h-11 items-center gap-2 rounded-[9px] px-2.5 text-[13px] font-medium text-ink hover:bg-surface-muted'
+
 function AccountSwitcher({ app }: { app: AppContextValue }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const account = app.selectedAccount
   useDismiss(open, () => setOpen(false), ref)
-
   return (
     <div ref={ref} className="relative min-w-0">
       <button
@@ -182,7 +178,6 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
           )}
         />
       </button>
-
       {open ? (
         <div
           id="account-switcher"
@@ -216,7 +211,7 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
             <a
               href="#/accounts"
               onClick={() => setOpen(false)}
-              className="flex min-h-11 items-center gap-2 rounded-[9px] px-2.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
+              className={MENU_LINK}
             >
               <Icon name="plus" size={15} className="text-muted" />
               Add account
@@ -224,7 +219,7 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
             <a
               href="#/accounts"
               onClick={() => setOpen(false)}
-              className="flex min-h-11 items-center gap-2 rounded-[9px] px-2.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
+              className={MENU_LINK}
             >
               <Icon name="key" size={15} className="text-muted" />
               Import with private key
@@ -236,15 +231,7 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
   )
 }
 
-/**
- * The single refresh control. Each view publishes what it refreshes; a view
- * with nothing to refresh publishes nothing and the control stays out of the
- * header rather than sitting there disabled without a reason.
- *
- * The control also carries the connection state: when the node cannot be
- * reached it switches to a broken-link glyph in the warning colour and its
- * tooltip names the problem, so the header needs no second status button.
- */
+/** The single refresh control, carrying connection failure state in the header. */
 export function HeaderRefresh({
   view,
   online,
@@ -255,16 +242,12 @@ export function HeaderRefresh({
   connection: AppContextValue['nodeConnection']
 }) {
   const entry = useViewRefreshEntry()
-  if (entry === null || entry.id !== view) {
-    return null
-  }
+  if (entry === null || entry.id !== view) return null
   const failure = connectionFailureLabel(connection, online)
   return (
     <button
       type="button"
-      onClick={() => {
-        void entry.run()
-      }}
+      onClick={() => void entry.run()}
       disabled={!online || entry.busy}
       aria-label={entry.label}
       aria-busy={entry.busy}
@@ -283,6 +266,54 @@ export function HeaderRefresh({
   )
 }
 
+function TabLink({
+  id,
+  view,
+  mobile,
+  divider,
+}: {
+  id: ViewId
+  view: ViewId
+  mobile: boolean
+  divider?: boolean
+}) {
+  const meta = viewMeta(id)
+  const active = view === id
+  return (
+    <li
+      className={
+        mobile ? '' : divider ? 'ml-2 flex items-center gap-2' : 'shrink-0'
+      }
+    >
+      {divider && !mobile ? (
+        <span aria-hidden="true" className="h-4 w-px bg-line" />
+      ) : null}
+      <a
+        href={meta.path}
+        aria-current={active ? 'page' : undefined}
+        className={cx(
+          mobile
+            ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[12px] font-medium'
+            : 'relative inline-flex min-h-11 items-center gap-2 px-3 text-[15px] font-medium transition-colors',
+          active ? 'text-accent' : 'text-muted hover:text-ink',
+        )}
+      >
+        {mobile ? <Icon name={NAV_ICON[id]} size={19} /> : null}
+        {meta.label}
+        {mobile ? null : (
+          <span
+            aria-hidden="true"
+            className={cx(
+              'absolute inset-x-2 -bottom-[11px] h-0.5 rounded-full bg-accent transition-opacity',
+              active ? 'opacity-100' : 'opacity-0',
+            )}
+          />
+        )}
+      </a>
+    </li>
+  )
+}
+
 function Tabs({
   view,
   advanced,
@@ -292,8 +323,15 @@ function Tabs({
   advanced: boolean
   mobile?: boolean
 }) {
-  const tabs = [...PRIMARY_TABS]
-  const tabCount = tabs.length + (advanced ? 1 : 0)
+  const tabs: ViewId[] = advanced
+    ? [...PRIMARY_TABS, 'node']
+    : [...PRIMARY_TABS]
+  const columns =
+    tabs.length === 6
+      ? 'grid-cols-6'
+      : tabs.length === 5
+        ? 'grid-cols-5'
+        : 'grid-cols-4'
   return (
     <nav
       aria-label="Primary"
@@ -306,105 +344,22 @@ function Tabs({
       <ul
         className={cx(
           mobile
-            ? cx(
-                'mx-auto grid max-w-[620px] px-1',
-                tabCount === 6
-                  ? 'grid-cols-6'
-                  : tabCount === 5
-                    ? 'grid-cols-5'
-                    : 'grid-cols-4',
-              )
+            ? cx('mx-auto grid max-w-[620px] px-1', columns)
             : 'flex items-center gap-1',
         )}
       >
-        {tabs.map((id) => {
-          const meta = viewMeta(id)
-          const active = view === id
-          return (
-            <li key={id} className={mobile ? '' : 'shrink-0'}>
-              <a
-                href={meta.path}
-                aria-current={active ? 'page' : undefined}
-                className={cx(
-                  mobile
-                    ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[12px] font-medium'
-                    : 'relative inline-flex min-h-11 items-center gap-2 px-3 text-[15px] font-medium transition-colors',
-                  active
-                    ? mobile
-                      ? 'text-accent'
-                      : 'text-accent'
-                    : 'text-muted hover:text-ink',
-                )}
-              >
-                {mobile ? <Icon name={NAV_ICON[id]} size={19} /> : null}
-                {meta.label}
-                {!mobile ? (
-                  <span
-                    aria-hidden="true"
-                    className={cx(
-                      'absolute inset-x-2 -bottom-[11px] h-0.5 rounded-full bg-accent transition-opacity',
-                      active ? 'opacity-100' : 'opacity-0',
-                    )}
-                  />
-                ) : null}
-              </a>
-            </li>
-          )
-        })}
-        {advanced ? (
-          <li className={cx(mobile ? '' : 'ml-2 flex items-center gap-2')}>
-            {!mobile ? (
-              <span aria-hidden="true" className="h-4 w-px bg-line" />
-            ) : null}
-            <a
-              href="#/node"
-              aria-current={view === 'node' ? 'page' : undefined}
-              className={cx(
-                mobile
-                  ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[12px] font-medium'
-                  : 'relative inline-flex min-h-11 items-center gap-2 px-3 text-[15px] font-medium',
-                view === 'node'
-                  ? 'text-accent'
-                  : 'text-muted hover:text-ink',
-              )}
-            >
-              {mobile ? <Icon name="node" size={19} /> : null}
-              Node
-              {!mobile ? (
-                <span
-                  aria-hidden="true"
-                  className={cx(
-                    'absolute inset-x-2 -bottom-[11px] h-0.5 rounded-full bg-accent transition-opacity',
-                    view === 'node' ? 'opacity-100' : 'opacity-0',
-                  )}
-                />
-              ) : null}
-            </a>
-          </li>
-        ) : null}
+        {tabs.map((id) => (
+          <TabLink
+            key={id}
+            id={id}
+            view={view}
+            mobile={mobile}
+            divider={id === 'node'}
+          />
+        ))}
       </ul>
     </nav>
   )
-}
-
-function ViewContent({ view }: { view: ViewId }) {
-  switch (view) {
-    case 'send':
-      return <SendView />
-    case 'receive':
-      return <ReceiveView />
-    case 'activity':
-      return <ActivityView />
-    case 'accounts':
-      return <AccountsView />
-    case 'settings':
-      return <SettingsView />
-    case 'node':
-      return <NodeView />
-    case 'home':
-    default:
-      return <HomeView />
-  }
 }
 
 function ShellBody({ app }: { app: AppContextValue }) {
@@ -412,23 +367,18 @@ function ShellBody({ app }: { app: AppContextValue }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const lastView = useRef<ViewId>(view)
   const advanced = app.advancedMode
-  const effectiveView: ViewId =
-    view === 'node' && !advanced ? 'home' : view
+  const effectiveView: ViewId = view === 'node' && !advanced ? 'home' : view
   const meta = viewMeta(effectiveView)
   const hasVault = app.vaultStatus?.exists ?? false
   const locked = app.vaultStatus?.locked ?? true
   const unlocked = hasVault && !locked
 
   useEffect(() => {
-    if (view === 'node' && !advanced) {
-      window.location.hash = '#/'
-    }
+    if (view === 'node' && !advanced) window.location.hash = '#/'
   }, [advanced, view])
 
   useEffect(() => {
-    if (lastView.current === effectiveView) {
-      return
-    }
+    if (lastView.current === effectiveView) return
     lastView.current = effectiveView
     headingRef.current?.focus()
     if (typeof document !== 'undefined') {
@@ -437,30 +387,20 @@ function ShellBody({ app }: { app: AppContextValue }) {
     }
   }, [effectiveView])
 
-  if (app.status === 'loading') {
-    return <LoadingScreen />
-  }
-
+  if (app.status === 'loading') return <LoadingScreen />
   if (app.status === 'error') {
-    return (
-      <StartupFailure
-        message={
-          app.startupError ??
-          'The wallet storage could not be opened in this browser.'
-        }
-      />
-    )
+    const fallback = 'The wallet storage could not be opened in this browser.'
+    return <StartupFailure message={app.startupError ?? fallback} />
   }
-
   const wide = effectiveView === 'node'
   const medium = effectiveView === 'accounts'
+  const View = VIEW_COMPONENTS[effectiveView]
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-ink">
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
-
       <header className="sticky top-0 z-30 border-b border-line bg-surface">
         <div className="mx-auto flex w-full max-w-[1100px] items-center gap-2 px-4 py-2 sm:px-6">
           <a
@@ -468,12 +408,13 @@ function ShellBody({ app }: { app: AppContextValue }) {
             aria-label="Helm Wallet home"
             className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-[9px] font-semibold tracking-[-0.02em]"
           >
-            <HelmMark size={20} className={unlocked ? 'text-muted' : 'text-accent'} />
+            <HelmMark
+              size={20}
+              className={unlocked ? 'text-muted' : 'text-accent'}
+            />
             {unlocked ? null : <span>Helm Wallet</span>}
           </a>
-
           {unlocked ? <AccountSwitcher app={app} /> : null}
-
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {unlocked ? (
               <HeaderRefresh
@@ -522,7 +463,6 @@ function ShellBody({ app }: { app: AppContextValue }) {
           >
             <Tabs view={effectiveView} advanced={advanced} />
           </div>
-
           <main
             id="main-content"
             tabIndex={-1}
@@ -535,26 +475,22 @@ function ShellBody({ app }: { app: AppContextValue }) {
                   : 'max-w-[540px]',
             )}
           >
-            <h1
-              ref={headingRef}
-              tabIndex={-1}
-              className="sr-only outline-none"
-            >
+            <h1 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
               {meta.title}
             </h1>
             <div
               key={effectiveView}
               className={effectiveView === 'send' ? undefined : 'view-in'}
             >
-              <ViewContent view={effectiveView} />
+              <View />
             </div>
             {app.runtimeConfigError !== null && advanced ? (
               <p className="mt-6 text-[13px] leading-5 text-muted">
-                The dedicated-node configuration could not be loaded. {app.runtimeConfigError}
+                The dedicated-node configuration could not be loaded.{' '}
+                {app.runtimeConfigError}
               </p>
             ) : null}
           </main>
-
           <Tabs view={effectiveView} advanced={advanced} mobile />
         </>
       )}
