@@ -223,6 +223,10 @@ beforeAll(async () => {
   stack.up()
   const { client, responses } = createGatewayClient(stack.walletOrigin)
   await waitForGatewayInfo(client, 180_000)
+  await waitFor('the mining node to connect to its test peer', 30_000, async () => {
+    const info = await client.getInfo({ signal: AbortSignal.timeout(5_000) })
+    return info.peers.length > 0 ? info : undefined
+  })
   const miner = await accountFromSecretKey(
     Uint8Array.from(Buffer.from(MINER_SECRET, 'hex')),
   )

@@ -168,6 +168,39 @@ test('shows an unknown outcome with Activity as the safe next step', async ({
     page.getByRole('button', { name: /retry|rebroadcast/i }),
   ).toHaveCount(0)
 })
+test('rejects a send after the node loses its last peer', async ({
+  page,
+  request,
+}) => {
+  await submitPaymentWithMode(page, request, 'no-peers')
+  await expect(heading(page, 'Payment not sent')).toBeVisible()
+  await expect(page.getByText(/has no connected peers/i)).toBeVisible()
+  expect((await getStubState(request)).transactionPosts).toBe(0)
+
+  const dialog = await openTransactionDetails(page, /To cccccc/)
+  await expect(dialog.getByText('Rejected', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(/has no connected peers/i)).toBeVisible()
+  await expect(dialog.getByText('Pending', { exact: true })).toHaveCount(0)
+})
+test('discards a pending send that the node no longer knows on refresh', async ({
+  page,
+  request,
+}) => {
+  await submitPaymentWithMode(page, request, 'success')
+  await expect(heading(page, 'Payment sent')).toBeVisible()
+  await gotoActivity(page)
+  const row = page.getByRole('link', { name: /To cccccc/ })
+  const refresh = page.getByRole('button', { name: 'Refresh activity' })
+  await expect(row.getByText('Pending', { exact: true })).toBeVisible()
+  await refresh.click()
+  await expect(refresh).toBeEnabled()
+  await expect(row).toBeVisible()
+
+  await setStubMode(request, 'missing-transaction')
+  await refresh.click()
+  await expect(row).toHaveCount(0)
+  expect((await getStubState(request)).transactionPosts).toBe(1)
+})
 test('shows a definitive rejection with safe next steps', async ({
   page,
   request,

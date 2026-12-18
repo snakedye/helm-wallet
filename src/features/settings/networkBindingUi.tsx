@@ -7,11 +7,11 @@ export function BindingDetails({ binding }: { binding: NetworkBinding }) {
     ['Genesis hash', binding.genesisHash],
   ] as const
   return (
-    <dl className="mt-1.5 grid gap-1.5 text-xs">
+    <dl className="@container mt-3 grid gap-3 text-[13px] leading-5">
       {rows.map(([label, value]) => (
         <div
           key={label}
-          className="grid gap-0.5 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-3"
+          className="grid gap-1 @min-[39rem]:grid-cols-[6rem_minmax(0,1fr)] @min-[39rem]:gap-4"
         >
           <dt className="text-muted">{label}</dt>
           <dd className="min-w-0 font-mono break-all text-ink">{value}</dd>

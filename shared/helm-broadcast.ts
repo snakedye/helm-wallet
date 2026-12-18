@@ -1,0 +1,3 @@
+export const BROADCAST_REJECTION_HEADER = 'x-helm-broadcast-rejection'
+export const NO_BROADCAST_PEERS = 'NO_BROADCAST_PEERS'
+export const BROADCAST_PEER_CHECK_FAILED = 'BROADCAST_PEER_CHECK_FAILED'

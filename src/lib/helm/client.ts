@@ -13,6 +13,11 @@ import {
   sanitizeNodeErrorText,
 } from './errors'
 import { isValidUtxoCursor } from '../../../shared/helm-cursor'
+import {
+  BROADCAST_PEER_CHECK_FAILED,
+  BROADCAST_REJECTION_HEADER,
+  NO_BROADCAST_PEERS,
+} from '../../../shared/helm-broadcast'
 import { assertWireHex } from './hex'
 import {
   MAX_U64,
@@ -371,7 +376,8 @@ export class HelmClient {
   /**
    * Submits exactly one signed transaction and classifies the pinned node's
    * broadcast responses. Only a matching 201 or a matching pending duplicate
-   * is success. Conflict, invalid, and bad request are definitive rejections;
+   * is success. Conflict, invalid, bad request, and gateway peer-check failures
+   * are definitive rejections;
    * every other failure is ambiguous and must be persisted as
    * submission_unknown.
    */
@@ -435,6 +441,19 @@ export class HelmClient {
     const code = detail.envelope?.code ?? null
     const status = response.status
     const details = detail.envelope?.details ?? null
+    // The gateway strips this header from upstream responses and sets it only
+    // when it has withheld the transaction POST.
+    const preflightRejection =
+      status === 503 ? response.headers.get(BROADCAST_REJECTION_HEADER) : null
+    if (
+      preflightRejection === NO_BROADCAST_PEERS ||
+      preflightRejection === BROADCAST_PEER_CHECK_FAILED
+    )
+      throw new HelmNodeRejectedError(
+        status,
+        detail.text || 'The wallet stopped the payment before sending.',
+        { apiCode: preflightRejection },
+      )
     if (status === 409 && code === 'duplicate_transaction') {
       if (detailsField(details, 'tx_hash') === localHash)
         return { hash: localHash, duplicate: true }

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BROADCAST_REJECTION_HEADER } from '../../shared/helm-broadcast.ts'
 import {
   MAX_NODE_URL_LENGTH,
   MAX_REQUEST_BODY_BYTES,
@@ -27,6 +28,7 @@ import {
 } from '../fixtures/gatewayScenario.ts'
 
 const INFO = '/api/helm/info'
+const peerInfo = () => jsonResponse('{"peers":["connected-peer"]}')
 const ROUTES = [
   ['GET', INFO, '/info', undefined, 200, '{"tip_height":1}'],
   [
@@ -126,6 +128,7 @@ const UNRELATED_HEADERS = {
   'www-authenticate': 'Basic realm="node"',
   server: 'helm-node',
   'x-upstream-secret': 'hidden',
+  [BROADCAST_REJECTION_HEADER]: 'NO_BROADCAST_PEERS',
 }
 const RETIRED_ROUTES = [
   '/api/helm/unknown',
@@ -195,9 +198,10 @@ describe('gateway route table', () => {
     responseBody,
   ] of ROUTES) {
     it(`maps ${method} ${path} to the exact upstream route`, async () => {
-      const { fetchMock, server } = await startGateway(
-        jsonResponse(responseBody, status),
-      )
+      const upstream = vi.fn<typeof fetch>()
+      if (method === 'POST') upstream.mockResolvedValueOnce(peerInfo())
+      upstream.mockResolvedValueOnce(jsonResponse(responseBody, status))
+      const { fetchMock, server } = await startGateway(upstream)
       const headers = {
         'X-Helm-Node-URL': NODE_URL,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -209,13 +213,24 @@ describe('gateway route table', () => {
       })
       expect(response.status).toBe(status)
       expect(await response.text()).toBe(responseBody)
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      expect(urlAt(fetchMock)).toBe(`${NODE_URL}${upstreamPath}`)
-      expect(initAt(fetchMock).method).toBe(method)
-      expect(initAt(fetchMock).redirect).toBe('manual')
-      const forwarded = headersAt(fetchMock)
+      const forwardedIndex = method === 'POST' ? 1 : 0
+      expect(fetchMock).toHaveBeenCalledTimes(forwardedIndex + 1)
+      if (method === 'POST') {
+        expect(urlAt(fetchMock)).toBe(`${NODE_URL}/info`)
+        expect(initAt(fetchMock)).toMatchObject({
+          method: 'GET',
+          redirect: 'manual',
+        })
+        expect(initAt(fetchMock).body).toBeUndefined()
+      }
+      expect(urlAt(fetchMock, forwardedIndex)).toBe(
+        `${NODE_URL}${upstreamPath}`,
+      )
+      expect(initAt(fetchMock, forwardedIndex).method).toBe(method)
+      expect(initAt(fetchMock, forwardedIndex).redirect).toBe('manual')
+      const forwarded = headersAt(fetchMock, forwardedIndex)
       if (body) {
-        expect(bodyTextAt(fetchMock)).toBe(body)
+        expect(bodyTextAt(fetchMock, forwardedIndex)).toBe(body)
         expect(forwarded.get('content-type')).toBe('application/json')
         expect(forwarded.get('cookie')).toBeNull()
         expect(forwarded.get('authorization')).toBeNull()
@@ -313,7 +328,11 @@ describe('gateway cross-origin protection', () => {
 })
 describe('gateway request constraints', () => {
   it('accepts JSON content types with parameters and rejects everything else', async () => {
-    const { fetchMock, server } = await startGateway(jsonResponse('[]'))
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(peerInfo())
+      .mockResolvedValueOnce(jsonResponse('[]'))
+    const { fetchMock, server } = await startGateway(upstream)
     const accepted = await nodePost(
       server,
       '/api/helm/transactions',
@@ -336,7 +355,7 @@ describe('gateway request constraints', () => {
       })
       await expectGatewayError(rejected, 415, 'UNSUPPORTED_MEDIA_TYPE')
     }
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
   it('rejects malformed JSON before contacting the node', async () => {
     const { fetchMock, server } = await startGateway()
@@ -361,18 +380,46 @@ describe('gateway request constraints', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
   it('forwards only the body and JSON content type', async () => {
-    const { fetchMock, server } = await startGateway(jsonResponse('[]'))
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(peerInfo())
+      .mockResolvedValueOnce(jsonResponse('[]'))
+    const { fetchMock, server } = await startGateway(upstream)
     await nodePost(server, '/api/helm/transactions', OUTPUTS_BODY, {
       Cookie: 'session=secret',
       Authorization: 'Bearer secret',
       'X-Custom-Header': 'forbidden',
     })
-    const forwarded = headersAt(fetchMock)
+    const forwarded = headersAt(fetchMock, 1)
     expect([...forwarded.keys()].sort()).toEqual(['content-type'])
     expect(forwarded.get('cookie')).toBeNull()
     expect(forwarded.get('authorization')).toBeNull()
     expect(forwarded.get('x-custom-header')).toBeNull()
   })
+  it.each([
+    ['{"peers":[]}', 200, 'NO_BROADCAST_PEERS'],
+    ['{"peers":[null]}', 200, 'BROADCAST_PEER_CHECK_FAILED'],
+    ['{"peers":[""]}', 200, 'BROADCAST_PEER_CHECK_FAILED'],
+    ['{}', 200, 'BROADCAST_PEER_CHECK_FAILED'],
+    ['unreachable', 503, 'BROADCAST_PEER_CHECK_FAILED'],
+  ])(
+    'skips the transaction POST when /info returns %s (%i)',
+    async (body, status, code) => {
+      const { fetchMock, server } = await startGateway(
+        jsonResponse(body, status),
+      )
+      const response = await nodePost(
+        server,
+        '/api/helm/transactions',
+        TRANSACTION_BODY,
+      )
+      await expectGatewayError(response, 503, code)
+      expect(response.headers.get(BROADCAST_REJECTION_HEADER)).toBe(code)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(urlAt(fetchMock)).toBe(`${NODE_URL}/info`)
+      expect(initAt(fetchMock).body).toBeUndefined()
+    },
+  )
 })
 describe('gateway upstream constraints', () => {
   it('forwards a legacy structured 503 info response unchanged', async () => {
@@ -382,9 +429,11 @@ describe('gateway upstream constraints', () => {
     expect(await response.text()).toBe(LEGACY_INFO_BODY)
   })
   it('returns upstream status and body for client classification', async () => {
-    const { server } = await startGateway(
-      jsonResponse('{"error":"rejected"}', 400),
-    )
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(peerInfo())
+      .mockResolvedValueOnce(jsonResponse('{"error":"rejected"}', 400))
+    const { server } = await startGateway(upstream)
     const response = await nodePost(
       server,
       '/api/helm/transactions',
@@ -396,9 +445,13 @@ describe('gateway upstream constraints', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
   })
   it('strips every unrelated upstream response header', async () => {
-    const { server } = await startGateway(
-      new Response('[]', { status: 200, headers: UNRELATED_HEADERS }),
-    )
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(peerInfo())
+      .mockResolvedValueOnce(
+        new Response('[]', { status: 200, headers: UNRELATED_HEADERS }),
+      )
+    const { server } = await startGateway(upstream)
     const response = await nodePost(
       server,
       '/api/helm/transactions',
@@ -413,6 +466,7 @@ describe('gateway upstream constraints', () => {
     expect(response.headers.get('www-authenticate')).toBeNull()
     expect(response.headers.get('server')).toBeNull()
     expect(response.headers.get('x-upstream-secret')).toBeNull()
+    expect(response.headers.get(BROADCAST_REJECTION_HEADER)).toBeNull()
   })
   it('treats any upstream redirect as a failure without following it', async () => {
     const { fetchMock, server } = await startGateway(

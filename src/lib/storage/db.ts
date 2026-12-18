@@ -402,6 +402,10 @@ export interface ActivityRepository {
     next: ActivityRecord,
     context: ActivityInvalidationContext,
   ): Promise<boolean>
+  compareAndDeleteWithBalanceInvalidation(
+    expected: ActivityRecord,
+    context: ActivityInvalidationContext,
+  ): Promise<boolean>
   putWithBalanceInvalidation(
     record: ActivityRecord,
     context: ActivityInvalidationContext,
@@ -581,11 +585,13 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
     )
   function write(
     transaction: IDBTransaction,
-    method: 'add' | 'put',
+    method: 'add' | 'put' | 'delete',
     record: ActivityRecord,
     context?: ActivityInvalidationContext,
   ) {
-    transaction.objectStore(ACTIVITY_STORE)[method](record)
+    const store = transaction.objectStore(ACTIVITY_STORE)
+    if (method === 'delete') store.delete(record.id)
+    else store[method](record)
     if (context) {
       bumpEpochInTransaction(
         transaction,
@@ -597,9 +603,9 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
     }
     return transactionComplete(transaction)
   }
-  async function compareAndPut(
+  async function compareAndWrite(
     expected: ActivityRecord,
-    next: ActivityRecord,
+    next: ActivityRecord | null,
     context?: ActivityInvalidationContext,
   ) {
     const transaction = begin(context)
@@ -615,7 +621,8 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
       transaction.abort()
       return false
     }
-    await write(transaction, 'put', next, context)
+    if (next === null) await write(transaction, 'delete', expected, context)
+    else await write(transaction, 'put', next, context)
     return true
   }
   return {
@@ -630,8 +637,10 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
     create: async (record) => write(begin(), 'add', record),
     createWithBalanceInvalidation: async (record, context) =>
       write(begin(context), 'add', record, context),
-    compareAndPut,
-    compareAndPutWithBalanceInvalidation: compareAndPut,
+    compareAndPut: (expected, next) => compareAndWrite(expected, next),
+    compareAndPutWithBalanceInvalidation: compareAndWrite,
+    compareAndDeleteWithBalanceInvalidation: (expected, context) =>
+      compareAndWrite(expected, null, context),
     put: activity.put,
     putWithBalanceInvalidation: async (record, context) =>
       write(begin(context), 'put', record, context),

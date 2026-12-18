@@ -1,4 +1,11 @@
+import type {
+  BROADCAST_PEER_CHECK_FAILED,
+  NO_BROADCAST_PEERS,
+} from '../shared/helm-broadcast.ts'
+
 export type GatewayErrorCode =
+  | typeof NO_BROADCAST_PEERS
+  | typeof BROADCAST_PEER_CHECK_FAILED
   | 'MISSING_NODE_URL'
   | 'INVALID_NODE_URL'
   | 'CROSS_ORIGIN_REQUEST'

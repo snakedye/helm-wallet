@@ -154,7 +154,7 @@ export function NodeSettings() {
   }
   return (
     <Card padding="none">
-      <div className="flex flex-wrap items-start justify-between gap-3 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-4 p-4 sm:p-6">
         <div>
           <div className="flex items-center gap-2.5">
             <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
@@ -221,26 +221,26 @@ export function NodeSettings() {
                 networkReview !== null && networkReview.profileId === profile.id
               const confirming = confirmingId === profile.id
               return (
-                <li key={profile.id} className="p-4 sm:p-5">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
-                    <div className="min-w-0 flex-1">
+                <li key={profile.id} className="p-4 sm:p-6">
+                  <div className="flex flex-wrap items-start gap-4">
+                    <div className="min-w-0 grow basis-72">
                       <label className="flex min-h-11 min-w-0 items-start gap-3">
                         <input
                           type="radio"
                           name="node-profile"
-                          className="mt-1 size-5 accent-[var(--accent)]"
+                          className="mt-1 size-5 shrink-0 accent-[var(--accent)]"
                           checked={profile.id === selectedProfileId}
                           aria-describedby={bindingId}
                           onChange={() => void handleSelect(profile.id)}
                         />
-                        <span className="min-w-0">
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
                           <span className="flex flex-wrap items-center gap-2 font-medium">
                             {profile.name}
                             <Badge tone={status[0]} dot>
                               {status[1]}
                             </Badge>
                           </span>
-                          <span className="mt-1 block font-mono text-xs break-all text-muted">
+                          <span className="mt-2 block font-mono text-[13px] leading-5 break-all text-muted">
                             {profile.baseUrl}
                           </span>
                           <span className="mt-1 block text-sm text-muted">
@@ -249,21 +249,6 @@ export function NodeSettings() {
                           </span>
                         </span>
                       </label>
-                      <div id={bindingId} className="mt-3 min-w-0 sm:ml-8">
-                        {bindingLabel !== null && binding !== undefined ? (
-                          <>
-                            <p className="text-xs font-medium text-muted">
-                              {bindingLabel}
-                            </p>
-                            <BindingDetails binding={binding} />
-                          </>
-                        ) : (
-                          <p className="text-sm leading-5 text-muted">
-                            Confirm this node's reported network before balances
-                            and payments use the profile.
-                          </p>
-                        )}
-                      </div>
                     </div>
                     {builtIn ? null : (
                       <div className="flex flex-wrap gap-2 sm:ml-auto sm:justify-end">
@@ -306,6 +291,21 @@ export function NodeSettings() {
                       </div>
                     )}
                   </div>
+                  <div id={bindingId} className="mt-5 min-w-0 sm:ml-8">
+                    {bindingLabel !== null && binding !== undefined ? (
+                      <>
+                        <p className="text-sm font-medium">
+                          {bindingLabel}
+                        </p>
+                        <BindingDetails binding={binding} />
+                      </>
+                    ) : (
+                      <p className="text-sm leading-5 text-muted">
+                        Confirm this node's reported network before balances
+                        and payments use the profile.
+                      </p>
+                    )}
+                  </div>
                   {reviewOpen ? (
                     <NetworkReviewCard
                       title="Review network binding"
@@ -345,7 +345,7 @@ export function NodeSettings() {
         )}
       </fieldset>
       {pendingDelete === null ? null : (
-        <div className="border-t border-line p-5">
+        <div className="border-t border-line p-4 sm:p-6">
           <InlineNotice tone="warning">
             <p>
               Delete the node profile “{pendingDelete.name}”? Cached data for
@@ -375,7 +375,7 @@ export function NodeSettings() {
         </div>
       )}
       {mode === 'none' ? null : (
-        <div className="border-t border-line p-5">
+        <div className="border-t border-line p-4 sm:p-6">
           <div className="rounded-[12px] border border-line bg-surface-muted/40 p-4">
             <h3 className="text-sm font-semibold">
               {mode === 'edit' ? 'Edit node profile' : 'Add node profile'}
@@ -396,7 +396,7 @@ export function NodeSettings() {
           </div>
         </div>
       )}
-      <div className="border-t border-line p-5">
+      <div className="border-t border-line p-4 sm:p-6">
         <div className="flex items-center gap-2">
           <Icon name="activity" size={15} className="text-muted" />
           <h3 className="text-sm font-semibold">Connection status</h3>

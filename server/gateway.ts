@@ -8,6 +8,11 @@ import {
 import { errorPayload, GatewayError } from './errors.ts'
 import type { GatewayErrorCode } from './errors.ts'
 import { isValidUtxoCursor } from '../shared/helm-cursor.ts'
+import {
+  BROADCAST_PEER_CHECK_FAILED,
+  BROADCAST_REJECTION_HEADER,
+  NO_BROADCAST_PEERS,
+} from '../shared/helm-broadcast.ts'
 
 export { MAX_NODE_URL_LENGTH }
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024
@@ -121,6 +126,16 @@ const ERROR_SPECS = {
     'UPSTREAM_ERROR',
     502,
     'The Helm node response could not be read.',
+  ],
+  noBroadcastPeers: [
+    NO_BROADCAST_PEERS,
+    503,
+    'Your Helm node has no connected peers. Wait for it to connect, then try again.',
+  ],
+  broadcastPeerCheckFailed: [
+    BROADCAST_PEER_CHECK_FAILED,
+    503,
+    'The wallet could not check for connected peers. Check your node connection, then try again.',
   ],
   notFound: ['NOT_FOUND', 404, 'Unknown Helm gateway route.'],
   methodNotAllowed: [
@@ -458,6 +473,44 @@ function forwardedResponseHeaders(response: Response): Record<string, string> {
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) return {}
   return { 'retry-after': String(seconds) }
 }
+
+async function requireBroadcastPeers(
+  deps: GatewayDependencies,
+  baseUrl: string,
+  signal: AbortSignal,
+): Promise<void> {
+  let peers: unknown
+  try {
+    const response = await deps.fetch(`${baseUrl}/info`, {
+      method: 'GET',
+      redirect: 'manual',
+      signal,
+    })
+    if (!response.ok) {
+      cancelResponseBody(response)
+      fail('broadcastPeerCheckFailed')
+    }
+    const body = await readBoundedResponse(
+      response,
+      deps.maxResponseBodyBytes ?? MAX_RESPONSE_BODY_BYTES,
+    )
+    const info: unknown = JSON.parse(body.toString('utf8'))
+    if (info !== null && typeof info === 'object' && 'peers' in info)
+      peers = info.peers
+  } catch {
+    fail('broadcastPeerCheckFailed')
+  }
+  if (
+    signal.aborted ||
+    !Array.isArray(peers) ||
+    !peers.every(
+      (peer: unknown) => typeof peer === 'string' && peer.trim() !== '',
+    )
+  )
+    fail('broadcastPeerCheckFailed')
+  if (peers.length === 0) fail('noBroadcastPeers')
+}
+
 async function forwardRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -478,6 +531,9 @@ async function forwardRequest(
   }, deps.timeoutMs ?? UPSTREAM_TIMEOUT_MS)
 
   try {
+    if (method === 'POST') {
+      await requireBroadcastPeers(deps, baseUrl, controller.signal)
+    }
     const init: RequestInit = {
       method,
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
@@ -580,6 +636,11 @@ export async function handleGatewayRequest(
       error instanceof GatewayError ? error : makeError('internal')
     if (!req.readableEnded) req.resume()
     const body = Buffer.from(JSON.stringify(errorPayload(gatewayError)), 'utf8')
-    sendJsonBuffer(res, gatewayError.status, body)
+    const extraHeaders: Record<string, string> =
+      gatewayError.code === NO_BROADCAST_PEERS ||
+      gatewayError.code === BROADCAST_PEER_CHECK_FAILED
+        ? { [BROADCAST_REJECTION_HEADER]: gatewayError.code }
+        : {}
+    sendJsonBuffer(res, gatewayError.status, body, extraHeaders)
   }
 }

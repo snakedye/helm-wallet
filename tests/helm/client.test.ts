@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  BROADCAST_PEER_CHECK_FAILED,
+  BROADCAST_REJECTION_HEADER,
+  NO_BROADCAST_PEERS,
+} from '../../shared/helm-broadcast'
+import {
   HelmAbortError,
   HelmHttpError,
   HelmIncompatibleResponseError,
@@ -380,6 +385,22 @@ describe('HelmClient read routes', () => {
 })
 
 describe('HelmClient.broadcastTransaction', () => {
+  it.each([NO_BROADCAST_PEERS, BROADCAST_PEER_CHECK_FAILED])(
+    'treats a gateway-issued %s response as rejected',
+    async (code) => {
+      const message = 'The wallet stopped the payment before sending.'
+      const body = JSON.stringify({ error: { code, message } })
+      const { client } = clientWith(
+        json(body, 503, { [BROADCAST_REJECTION_HEADER]: code }),
+      )
+      const error = await rejection(
+        client.broadcastTransaction(TRANSACTION, EXPECTED_HASH),
+        HelmNodeRejectedError,
+      )
+      expect(error).toMatchObject({ apiCode: code, message })
+      await expectUnknownBroadcast(json(body, 503))
+    },
+  )
   it('posts a canonical transaction and returns created on a matching 201', async () => {
     const { fetchMock, client } = clientWith(json(JSON.stringify(HASH), 201))
     await expect(

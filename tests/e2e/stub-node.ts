@@ -6,6 +6,8 @@ type Mode =
   | 'success'
   | 'unknown'
   | 'rejected'
+  | 'no-peers'
+  | 'missing-transaction'
   | 'mismatch'
   | 'hang'
   | 'incompatible'
@@ -135,7 +137,7 @@ function revisedNodeInfo(state: StubState): Record<string, unknown> {
     outside_pool: '0',
     historical_available_supply: '0',
     public_key: PUBLIC_KEY,
-    peers: ['127.0.0.1:9000'],
+    peers: state.mode === 'no-peers' ? [] : ['127.0.0.1:9000'],
   }
 }
 function legacyNodeInfo(status: 'ok' | 'quarantined'): Record<string, unknown> {
@@ -399,6 +401,16 @@ const server = createServer(async (req, res) => {
       const hash = statusMatch[1] ?? ZERO_32
       state.statusHashes.push(hash)
       const orphaned = state.mode === 'orphaned'
+      if (state.mode === 'missing-transaction')
+        return sendJson(res, 200, {
+          tx_hash: hash,
+          status: 'unknown',
+          confirmations: 0,
+          block_hash: null,
+          height: null,
+          fee: null,
+          vsize: null,
+        })
       const confirmed = !orphaned && state.confirmations > 0
       return sendJson(res, 200, {
         tx_hash: hash,

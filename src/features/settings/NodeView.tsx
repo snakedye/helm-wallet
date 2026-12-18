@@ -10,17 +10,21 @@ import { NodeSettings } from './NodeSettings'
 
 function Detail({
   label,
+  inline = false,
   className,
   children,
 }: {
   label: string
+  inline?: boolean
   className?: string
   children: ReactNode
 }) {
   return (
-    <div className="min-w-0">
+    <div
+      className={`min-w-0 [overflow-wrap:anywhere] ${inline ? 'flex flex-wrap justify-between gap-x-4 gap-y-1' : 'grid gap-1'}`}
+    >
       <dt className="text-muted">{label}</dt>
-      <dd className={`mt-0.5 ${className ?? ''}`}>{children}</dd>
+      <dd className={className}>{children}</dd>
     </div>
   )
 }
@@ -49,14 +53,20 @@ export function NodeView() {
       <h2 className="page-title">
         Node connection
       </h2>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start">
         <NodeSettings />
         <aside className="grid min-w-0 gap-4">
-          <Card role="region" aria-labelledby="node-technical-details-heading">
+          <Card
+            role="region"
+            aria-labelledby="node-technical-details-heading"
+            aria-busy={nodeConnection === 'checking'}
+            padding="none"
+            className="p-4 sm:p-6"
+          >
             <div className="relative flex items-center justify-between">
               <h3
                 id="node-technical-details-heading"
-                className="text-[15px] font-semibold"
+                className="text-lg font-semibold tracking-[-0.01em]"
               >
                 Node details
               </h3>
@@ -68,11 +78,8 @@ export function NodeView() {
                 are for display.
               </HelpTip>
             </div>
-            <dl
-              aria-busy={nodeConnection === 'checking'}
-              className="mt-3 grid gap-3 text-[13px]"
-            >
-              <Detail label="Profile" className="font-medium break-words">
+            <dl className="mt-4 grid gap-4 text-sm">
+              <Detail inline label="Profile" className="font-medium break-words">
                 {selectedProfile?.name ?? 'None selected'}
               </Detail>
               <Detail
@@ -85,9 +92,11 @@ export function NodeView() {
               >
                 {selectedProfile?.networkLabel ?? 'Not set'}
               </Detail>
-              <Detail label="Connection">
+              <Detail inline label="Connection">
                 {CONNECTION_STATE_LABEL[nodeConnection]}
               </Detail>
+            </dl>
+            <dl className="mt-5 grid gap-5 border-t border-line pt-5 text-sm">
               <Detail label="Gossip namespace" className={mono}>
                 {nodeInfo
                   ? nodeInfo.network_name || 'Not configured'
@@ -99,21 +108,25 @@ export function NodeView() {
               <Detail label="Genesis hash" className={mono}>
                 {nodeInfo?.genesis_hash ?? 'Not loaded'}
               </Detail>
+            </dl>
+            <dl className="mt-5 grid gap-5 border-t border-line pt-5 text-sm">
               <Detail label="Cumulative work" className={mono}>
                 {nodeInfo?.cumulative_work.toString() ?? 'Not loaded'}
               </Detail>
-              <Detail label="Tip solved difficulty" className="tabular-nums">
+              <Detail inline label="Tip solved difficulty" className="tabular-nums">
                 {numeric(nodeInfo?.tip_solved_difficulty)}
               </Detail>
-              <Detail label="Tip announced difficulty" className="tabular-nums">
+              <Detail inline label="Tip announced difficulty" className="tabular-nums">
                 {numeric(nodeInfo?.tip_announced_difficulty)}
               </Detail>
-              <Detail label="Tip height" className="tabular-nums">
+              <Detail inline label="Tip height" className="tabular-nums">
                 {numeric(nodeInfo?.tip_height)}
               </Detail>
               <Detail label="Tip hash" className={mono}>
                 {nodeInfo?.tip_hash ?? 'Not loaded'}
               </Detail>
+            </dl>
+            <dl className="mt-5 grid gap-5 border-t border-line pt-5 text-sm">
               <Detail label="Peers">
                 {nodeInfo === null ? (
                   'Not loaded'

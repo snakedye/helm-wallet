@@ -1,0 +1,14 @@
+services:
+  integration-peer:
+    image: helm-wallet-node:local
+    network_mode: host
+    depends_on:
+      helm-node:
+        condition: service_healthy
+    environment:
+      HELM_GOSSIP_NAMESPACE: ${HELM_GOSSIP_NAMESPACE:?}
+      HELM_BOOTSTRAP_MULTIADDR: /ip4/127.0.0.1/tcp/${HELM_P2P_PORT:?}
+      HELM_API_BIND: "127.0.0.1"
+      HELM_API_PORT: "0"
+      HELM_P2P_PORT: "0"
+      HELM_MINING_ENABLED: "false"

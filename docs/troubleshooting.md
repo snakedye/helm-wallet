@@ -78,6 +78,10 @@ Another transaction changed the account's UTXO set between review and signing. T
 
 A profile, binding, or selected-profile change reached the wallet after signing but before the broadcast request. The wallet persisted a local **Rejected** outcome with reason `profile_changed_before_broadcast` and sent nothing. Reconnect to the intended profile, review again, and submit explicitly if needed.
 
+## “Your Helm node has no connected peers.”
+
+The wallet stopped the send before posting the transaction to the node. Activity records the attempt as **Rejected**. Once the node reconnects to a peer, you can review the payment and send it again. If a previously accepted payment is still **Pending**, use **Refresh activity** to discard it when the original node reports it is absent from both the mempool and the chain.
+
 ## Submission outcome is unknown
 
 The node did not return a definitive HTTP 201 with the matching local hash. The wallet never retries that signed payload automatically.
@@ -92,7 +96,7 @@ A record with the same plan fingerprint is already `submitting`, `submitted`, `c
 
 ## Confirmations show zero
 
-“No confirmations reported” is deliberate. The node cannot distinguish pending from unknown transactions. A new payment may still be mined later; the wallet does not guess.
+Zero confirmations alone gives no indication of whether a payment is in the mempool. **Refresh activity** checks transaction status to distinguish pending payments from missing ones.
 
 ## Confirmation count decreased
 

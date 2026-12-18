@@ -102,7 +102,9 @@ Open **Settings → Base unit** to choose **Helm** or **Micro-helm** for balance
 - **Micro-helm** shows whole micro-helm (µɛ). One helm is 1,000,000 micro-helm.
 - Both units spend the same funds. Micro-helm accepts whole numbers only; switch to helm to enter decimals.
 
-Only one broadcast is made for a reviewed payment. A matching 201, or a matching duplicate while the payment is still pending, is shown as **Payment sent**. A conflict, `422 invalid_transaction`, or invalid request is shown as **Payment not sent** with the node's reason. If the selected profile or its binding changes before dispatch, the wallet records a local **Rejected** outcome saying “The connection changed before sending.” and sends nothing. A timeout, network failure, rate limit, 5xx, or malformed success is shown as **Outcome unknown** and is never retried automatically. A rebroadcast after confirmation is a definitive rejection; the wallet does not offer it.
+The wallet checks for connected peers at send time. If the node has no peers or the check fails, the wallet shows **Payment not sent** and records the reason in Activity. Once the node is connected, you can review the payment and send it again.
+
+The wallet makes at most one broadcast for a reviewed payment. A matching 201, or a matching duplicate while the payment is still pending, is shown as **Payment sent**. A conflict, `422 invalid_transaction`, or invalid request is shown as **Payment not sent** with the node's reason. If the selected profile or its binding changes before dispatch, the wallet records a local **Rejected** outcome saying “The connection changed before sending.” and sends nothing. A broadcast timeout, network failure, rate limit, 5xx, or malformed success is shown as **Outcome unknown** and is never retried automatically. A rebroadcast after confirmation is a definitive rejection; the wallet does not offer it.
 
 If the browser reloads after the submission record was saved but before a definitive result, startup marks the record unknown. Check Activity for confirmations; if it never confirms, prepare a new payment explicitly.
 
@@ -118,6 +120,7 @@ A mempool entry is a transaction the node has accepted but not yet mined. The wa
 - **Legacy network**: an older record or observation without network provenance. It remains readable as local history, but it does not contribute to live balance or pending status and its details have no live settlement controls.
 - **Submitting**: the persisted attempt has not reached a final result.
 - **Submitted**: the node returned a matching acceptance (created or pending duplicate).
+  **Refresh activity** discards a pending send if its original node reports it is absent from both the mempool and the chain.
 - **Confirmed**: the canonical status route reports the transaction in a block.
 - **Orphaned**: the transaction was in a block but is no longer on the canonical chain. Treat it as a warning; do not resend blindly.
 - **Outcome unknown**: no definitive acceptance was observed. Do not retry the signed payload. Confirmation lookup remains available.

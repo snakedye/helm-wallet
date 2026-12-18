@@ -612,6 +612,43 @@ describe('network and profile polling scope', () => {
 })
 
 describe('canonical status mapping', () => {
+  it('discards only missing pending payments on explicit refresh', async () => {
+    const opened = await seeded(
+      {},
+      { id: 'confirmed', status: 'confirmed', confirmations: '1' },
+      { id: 'uncertain', status: 'submission_unknown' },
+      { id: 'sending', status: 'submitting' },
+    )
+    const missing = client(['unknown', 0n])
+    const onDiscard = vi.fn()
+    await refresh(opened, missing, { onDiscard })
+    await expect(saved(opened)).resolves.toMatchObject({ status: 'submitted' })
+    expect(onDiscard).not.toHaveBeenCalled()
+
+    await refresh(opened, missing, { discardMissing: true, onDiscard })
+    await expect(saved(opened)).resolves.toBeUndefined()
+    await expect(saved(opened, 'confirmed')).resolves.toMatchObject({
+      status: 'confirmed',
+    })
+    await expect(saved(opened, 'uncertain')).resolves.toMatchObject({
+      status: 'submission_unknown',
+    })
+    await expect(saved(opened, 'sending')).resolves.toMatchObject({
+      status: 'submitting',
+    })
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 1, reason: 'confirmation' })
+    expect(onDiscard).toHaveBeenCalledTimes(1)
+  })
+  it('preserves a pending payment when the node reporting it missing is syncing', async () => {
+    const missing = client(['unknown', 0n])
+    missing.getInfo.mockResolvedValue({ ...INFO, syncing: true })
+    const { opened } = await refreshSeeded({}, missing, {
+      discardMissing: true,
+    })
+    await expect(saved(opened)).resolves.toMatchObject({ status: 'submitted' })
+  })
   it.each([
     [
       'maps confirmed to orphaned with zero confirmations and a reorg warning',

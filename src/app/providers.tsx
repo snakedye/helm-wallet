@@ -496,7 +496,7 @@ export function AppProviders({
     if (poller === null) return
     try {
       // An explicit refresh must always read, not wait for the slow tier.
-      await poller.pollOnce({ force: true })
+      await poller.pollOnce({ force: true, discardMissing: true })
     } catch {
       setActivityError(POLL_ERROR)
     }
@@ -858,6 +858,12 @@ export function AppProviders({
       !online
     )
       return
+    const notifyActivityChange = () => {
+      setActivityVersion((version) => version + 1)
+      setBalanceVersion((version) => version + 1)
+      setActivityError(null)
+      services.sync.post({ type: 'sync', at: Date.now() })
+    }
     const poller = new ActivityPoller({
       activity: services.repos.activity,
       client: fallbackActivityClient,
@@ -870,11 +876,9 @@ export function AppProviders({
           ? null
           : new HelmClient({ nodeUrl: profile.baseUrl })
       },
+      onDiscard: notifyActivityChange,
       onUpdate: (update) => {
-        setActivityVersion((version) => version + 1)
-        setBalanceVersion((version) => version + 1)
-        setActivityError(null)
-        services.sync.post({ type: 'sync', at: Date.now() })
+        notifyActivityChange()
         if (update.chainReorgWarning)
           setReorgWarningIds((ids) =>
             ids.includes(update.id) ? ids : [...ids, update.id],

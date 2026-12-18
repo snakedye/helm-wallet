@@ -26,7 +26,11 @@ export const HELM_03_WORK_PER_BLOCK = 1n << BigInt(HELM_03_BOOTSTRAP_DIFFICULTY)
 export const INTERNAL_NODE_URL = 'http://127.0.0.1:3333'
 export const MINER_SECRET = '01'.repeat(32)
 export const RECIPIENT_SECRET = '02'.repeat(32)
-export const COMPOSE_FILES = ['compose.yaml', 'compose.dev.yaml'] as const
+export const COMPOSE_FILES = [
+  'compose.yaml',
+  'compose.dev.yaml',
+  'tests/integration/compose.peer.yaml',
+] as const
 export const NODE_IMAGE = 'helm-wallet-node:local'
 export const WALLET_IMAGE = 'helm-wallet-frontend:local'
 

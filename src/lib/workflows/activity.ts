@@ -49,6 +49,8 @@ export interface RefreshConfirmationsOptions {
   signal?: AbortSignal
   /** When present, only these records issue status reads. */
   dueRecordIds?: ReadonlySet<string>
+  discardMissing?: boolean
+  onDiscard?: () => void
   onUpdate?: (update: ConfirmationUpdate) => void
 }
 export interface RefreshConfirmationsResult {
@@ -111,7 +113,7 @@ function storedCount(value: string): bigint {
   const parsed = BigInt(value)
   return parsed > MAX_U64 ? 0n : parsed
 }
-/** Applies one canonical status read per record; unknown never regresses history. */
+/** Applies one canonical status read per record and optionally discards missing pending sends. */
 export async function refreshConfirmations(
   options: RefreshConfirmationsOptions,
 ): Promise<RefreshConfirmationsResult> {
@@ -130,11 +132,14 @@ export async function refreshConfirmations(
       retryAfterMs = retryAfterMs ?? CONFIRMATION_POLL_SLOW_MS
   }
   // One fresh `/info` binding check per profile per cycle, reused for due records.
-  const profileChecks = new Map<string, Promise<WalletWorkflowError | null>>()
+  const profileChecks = new Map<
+    string,
+    Promise<RevisedNodeInfo | WalletWorkflowError>
+  >()
   const checkProfile = (
     profile: BoundNodeProfile,
     client: ConfirmationClient,
-  ): Promise<WalletWorkflowError | null> => {
+  ): Promise<RevisedNodeInfo | WalletWorkflowError> => {
     const key = `${profile.id}|${profile.baseUrl}|${profile.network.networkId}|${profile.network.genesisHash}`
     const existing = profileChecks.get(key)
     if (existing !== undefined) return existing
@@ -142,7 +147,7 @@ export async function refreshConfirmations(
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       allowSyncing: true,
     }).then(
-      () => null,
+      ({ info }) => info,
       (error: unknown) =>
         error instanceof WalletWorkflowError
           ? error
@@ -201,11 +206,11 @@ export async function refreshConfirmations(
               ),
       })
     }
-    const probeError = await checkProfile(profile, client)
+    const probe = await checkProfile(profile, client)
     if (isAborted(options.signal)) break
-    if (probeError !== null) {
-      noteFailure(probeError.cause)
-      failedLookup(probeError)
+    if (probe instanceof WalletWorkflowError) {
+      noteFailure(probe.cause)
+      failedLookup(probe)
       continue
     }
     let response: TransactionStatus
@@ -231,6 +236,24 @@ export async function refreshConfirmations(
       continue
     }
     const previousCount = storedCount(previousConfirmations)
+    // Helm checks its chain and mempool together for this status response.
+    if (
+      options.discardMissing === true &&
+      !probe.syncing &&
+      record.status === 'submitted' &&
+      previousConfirmations === '0' &&
+      response.tx_hash === record.transactionHash &&
+      response.status === 'unknown' &&
+      count === 0n
+    ) {
+      const discarded =
+        await options.activity.compareAndDeleteWithBalanceInvalidation(record, {
+          reason: 'confirmation',
+          now,
+        })
+      if (discarded) options.onDiscard?.()
+      continue
+    }
     let confirmations = count.toString()
     let status = record.status
     switch (response.status) {
@@ -407,6 +430,7 @@ export interface ActivityPollerOptions {
   visibility?: VisibilityAdapter
   isLocked?: () => boolean
   onUpdate?: (update: ConfirmationUpdate) => void
+  onDiscard?: () => void
   onError?: (error: unknown) => void
 }
 function defaultScheduler(): PollScheduler {
@@ -504,7 +528,7 @@ export class ActivityPoller {
     if (this.running && this.canPoll()) this.schedule(CONFIRMATION_POLL_FAST_MS)
   }
   async pollOnce(
-    options: { force?: boolean } = {},
+    options: { force?: boolean; discardMissing?: boolean } = {},
   ): Promise<RefreshConfirmationsResult> {
     if (!this.canPoll()) return { updates: [], retryAfterMs: null }
     const controller = new AbortController()
@@ -548,6 +572,13 @@ export class ActivityPoller {
           .slice(0, MAX_READS_PER_TICK)
           .map((entry) => entry.recordId),
       )
+      // The explicit cleanup covers every submitted payment, even beyond the
+      // ordinary polling batch limit.
+      if (options.discardMissing === true) {
+        for (const record of records) {
+          if (record.status === 'submitted') dueIds.add(record.id)
+        }
+      }
       // Remember every attempted read so a failing read still backs off.
       for (const id of dueIds) this.lastChecked.set(id, now)
       return await refreshConfirmations({
@@ -558,6 +589,8 @@ export class ActivityPoller {
         now: this.options.now,
         signal: controller.signal,
         dueRecordIds: dueIds,
+        discardMissing: options.discardMissing,
+        onDiscard: this.options.onDiscard,
         onUpdate: this.options.onUpdate,
       })
     } finally {
@@ -587,6 +620,10 @@ export class ActivityPoller {
   }
   private async tick(): Promise<void> {
     if (!this.running || !this.canPoll() || this.ticking) return
+    if (this.inFlight !== null) {
+      this.schedule(CONFIRMATION_POLL_FAST_MS)
+      return
+    }
     this.ticking = true
     try {
       const result = await this.pollOnce()

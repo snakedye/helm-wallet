@@ -87,6 +87,7 @@ Start Helm 0.3 with fresh storage.
 
 - The signed payload is held in memory only and is never persisted.
 - A `submitting` record is committed under a fingerprint-scoped cross-tab Web Lock before the single broadcast.
+- Before forwarding the signed transaction, the gateway checks the selected node's current peer list. No connected peers or a failed peer check produces a definitive rejection with no upstream transaction POST. The peer check cannot prove that a peer receives the transaction.
 - A matching 201, or a matching `409 duplicate_transaction` while pending, is accepted.
 - `409 conflict`, `422 invalid_transaction`, and `400 invalid_request`/`invalid_path` are definitive rejections with a persisted reason.
 - A profile or binding change detected before dispatch produces a local `rejected` outcome with zero broadcasts. Once dispatch begins, the outcome reconciles against the original record.
