@@ -11,6 +11,7 @@ const frontend = read('docker/frontend/Dockerfile')
 const node = read('docker/helm-node/Dockerfile')
 const entrypoint = read('docker/helm-node/entrypoint.sh')
 const dockerignore = read('.dockerignore')
+const gitattributes = read('.gitattributes')
 function check(text, { match = [], absent = [], has = [], lacks = [] }) {
   for (const pattern of match) assert.match(text, pattern)
   for (const pattern of absent) assert.doesNotMatch(text, pattern)
@@ -119,6 +120,7 @@ describe('helm node image', () => {
         match: [
           /ENTRYPOINT \["\/usr\/local\/bin\/helm-entrypoint"\]/u,
           /COPY(?: --chmod=\d+)? entrypoint\.sh \/usr\/local\/bin\/helm-entrypoint/u,
+          /sed -i 's\/\\r\$\/\/'.*helm-entrypoint/u,
           /EXPOSE 3333 9000/u,
           /healthcheck/iu,
         ],
@@ -195,7 +197,15 @@ describe('node entrypoint', () => {
     ],
   ])
 })
-describe('docker build context', () => {
+describe('docker build context and line endings', () => {
+  it('normalizes shell scripts and text files to LF on Windows checkouts', () => {
+    for (const line of ['* text=auto eol=lf', '*.sh text eol=lf'])
+      assert.ok(
+        gitattributes.split(/\r?\n/u).includes(line),
+        `.gitattributes must contain ${line}`,
+      )
+    assert.ok(!entrypoint.includes('\r'), 'entrypoint must stay LF')
+  })
   it('excludes local state, dependencies, and secrets', () => {
     for (const pattern of [
       '.git',

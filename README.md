@@ -59,12 +59,23 @@ It encrypts keys with your password and never sends keys or the password to the 
 
 ## Quick start with Docker
 
+Use Docker Desktop with Linux containers on Windows.
+
+macOS or Linux:
+
 ```bash
 test -f .env || cp .env.example .env
 docker compose up --build
 ```
 
-Open `http://127.0.0.1:8080`. The `test -f` guard keeps an existing `.env` unchanged.
+Windows PowerShell:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up --build
+```
+
+Both commands keep an existing `.env` unchanged. Open `http://127.0.0.1:8080`.
 
 ### What the stack runs
 
@@ -89,6 +100,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build
 Both services switch to host networking, with mDNS local discovery on (`HELM_MDNS=true`, `HELM_PEER_DISCOVERY=mdns`). The bundled node can then find, and be found by, another compatible Helm 0.3 node on the same host or LAN. The node API binds to `127.0.0.1:3333` on the host, the wallet binds to `127.0.0.1:${WALLET_PORT:-8080}`, and the wallet reaches the node over loopback.
 
 The first start builds the image and installs dependencies. After that, code changes apply automatically. Re-run with `--build` only when `package.json` or `package-lock.json` changes.
+
+On Windows, the development override uses host networking for mDNS local discovery. Enable host networking in Docker Desktop (**Settings → Resources → Network → Enable host networking**) or use the default Compose stack without the development override. Both services still run as Linux containers on Windows.
 
 ## Local development
 

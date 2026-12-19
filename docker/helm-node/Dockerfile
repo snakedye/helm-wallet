@@ -32,7 +32,9 @@ RUN apt-get update \
 
 COPY --from=builder /usr/src/helm/target/release/helm /usr/local/bin/helm
 COPY entrypoint.sh /usr/local/bin/helm-entrypoint
-RUN chmod 0755 /usr/local/bin/helm /usr/local/bin/helm-entrypoint
+# Normalize a CRLF checkout so the Linux shebang still runs on Windows hosts.
+RUN sed -i 's/\r$//' /usr/local/bin/helm-entrypoint \
+    && chmod 0755 /usr/local/bin/helm /usr/local/bin/helm-entrypoint
 
 LABEL org.opencontainers.image.title="Helm Node" \
       org.opencontainers.image.description="Pinned Helm node with persistent key and ledger" \

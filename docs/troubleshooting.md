@@ -137,6 +137,7 @@ The Clipboard API may be unavailable outside a secure context. Select the addres
 ## Docker wallet is unreachable
 
 - Check `WALLET_PORT` and open `http://127.0.0.1:<port>`.
+- On Windows, confirm Docker Desktop is set to Linux containers and that the checkout was made with the repository's `.gitattributes` line-ending rules. If an older checkout produced CRLF shell scripts, rebuild the node image with `docker compose build --no-cache helm-node`.
 - Confirm `docker compose ps` reports healthy services; the node healthcheck requires a successful `/info` response.
 - Check `docker compose logs wallet helm-node`.
 - If the node log shows `storage_profile_mismatch`, follow the fresh-storage steps above and review the existing `.env`.
@@ -154,6 +155,7 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build
 - Confirm both nodes use Helm 0.3 with compatible network identity and mDNS enabled (`HELM_MDNS=true`, `HELM_PEER_DISCOVERY=mdns` or `auto`).
 - Set a distinct `HELM_P2P_PORT` if another local node already uses `9000`.
 - The development override keeps the node API bound to `127.0.0.1:3333` and the wallet bound to `127.0.0.1:${WALLET_PORT:-8080}` on the host.
+- On Windows, enable host networking in Docker Desktop (**Settings → Resources → Network → Enable host networking**) or use the default Compose stack, which uses bridge networking and works on all platforms.
 
 ## Port 8080 is already in use
 
