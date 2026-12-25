@@ -76,15 +76,26 @@ describe('settings view', () => {
   it('lets the person choose helm or micro-helm as the base unit', async () => {
     const user = userEvent.setup(),
       app = renderSettings({ unit: 'helm' })
-    expect(screen.getByRole('button', { name: 'Helm (ɛ)' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Helm' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
     expect(
-      screen.getByRole('button', { name: 'Micro-helm (µɛ)' }),
+      screen.getByRole('button', { name: 'Micro-helm' }),
     ).toHaveAttribute('aria-pressed', 'false')
-    await user.click(screen.getByRole('button', { name: 'Micro-helm (µɛ)' }))
+    await user.click(screen.getByRole('button', { name: 'Micro-helm' }))
     expect(app.setUnit).toHaveBeenCalledWith('micro')
+  })
+  it('uses both unit marks in the conversion example', async () => {
+    renderSettings()
+    const help = screen.getByRole('button', { name: 'About base units' })
+    await userEvent.setup().click(help)
+    expect(help).toHaveAccessibleDescription(/1 helm equals 1,000,000 micro-helm/)
+    const example = screen.getByText(/equals 1,000,000/)
+    const marks = Array.from(example.querySelectorAll('use'), (use) =>
+      use.getAttribute('href'),
+    )
+    expect(marks).toEqual(['/helm-unit.svg#mark', '/micro-helm-unit.svg#mark'])
   })
   it('offers the existing theme preference in appearance', async () => {
     const user = userEvent.setup(),

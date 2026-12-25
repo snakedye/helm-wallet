@@ -32,6 +32,7 @@ Open **Accounts**.
 - The radio control selects the active account for Receive and Send.
 - **New address** derives another receiving address from the same key. The vault stores a per-account address seed and the one-based index of each derived address; the 32-byte data tag is regenerated from the seed and index. The key and secret do not change.
 - **Rename** changes only the local display name.
+- **Show public key** reveals the account's public key in the management panel; it is not secret.
 - **Reveal** asks for the vault password and shows the raw secret only after an explicit warning. Close the dialog when finished.
 - **Delete** removes the account after inline confirmation. Without a backup that key is unrecoverable.
 
@@ -98,8 +99,8 @@ UTXOs changed, review the payment again.
 
 Open **Settings → Base unit** to choose **Helm** or **Micro-helm** for balances, activity, and payment entry. The choice is stored on this device.
 
-- **Helm** shows ɛ with up to six decimals. One helm is 1 ɛ.
-- **Micro-helm** shows whole micro-helm (µɛ). One helm is 1,000,000 micro-helm.
+- **Helm** displays amounts with up to six decimals followed by the wallet’s unit mark, written as ɛ in plain text.
+- **Micro-helm** adds a µ prefix to the mark (µɛ in plain text). One helm is 1,000,000 micro-helm.
 - Both units spend the same funds. Micro-helm accepts whole numbers only; switch to helm to enter decimals.
 
 The wallet checks for connected peers at send time. If the node has no peers or the check fails, the wallet shows **Payment not sent** and records the reason in Activity. Once the node is connected, you can review the payment and send it again.

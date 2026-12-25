@@ -1,7 +1,7 @@
 import { useApp } from '../../app/appContext'
+import { UnitMark, UnitText } from '../../app/UnitMark'
 import { HelpTip } from '../../app/HelpTip'
 import { Button, Card } from '../../app/ui'
-import { amountUnitSymbol } from '../../lib/helm/units'
 import { DangerZoneSettings, RecoverySettings } from '../vault/VaultSettings'
 
 const ROW =
@@ -37,8 +37,9 @@ function UnitSettings() {
       <div className="flex items-center">
         <h2 className="text-base font-semibold">Base unit</h2>
         <HelpTip label="About base units">
-          This sets the unit for balances and payment entry. Helm supports up to
-          six decimals. Micro-helm uses whole numbers. 1 ɛ equals 1,000,000 µɛ.
+          Sets the unit for balances and payment entry. Helm allows up to six
+          decimals; micro-helm uses whole numbers.{' '}
+          <UnitText>1 ɛ equals 1,000,000 µɛ.</UnitText>
         </HelpTip>
       </div>
       <div role="group" aria-label="Base unit" className={OPTION_BUTTONS}>
@@ -47,11 +48,13 @@ function UnitSettings() {
             key={value}
             size="compact"
             variant={unit === value ? 'secondary' : 'ghost'}
+            aria-label={value === 'helm' ? 'Helm' : 'Micro-helm'}
             aria-pressed={unit === value}
             onClick={() => setUnit(value)}
           >
-            {value === 'helm' ? 'Helm' : 'Micro-helm'} (
-            {amountUnitSymbol(value)})
+            <span>
+              {value === 'helm' ? 'Helm' : 'Micro-helm'} (<UnitMark unit={value} />)
+            </span>
           </Button>
         ))}
       </div>

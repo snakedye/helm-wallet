@@ -120,8 +120,8 @@ export function BackupView({ inSettings = false }: { inSettings?: boolean }) {
               Encrypted backup
             </Heading>
             <HelpTip label="About encrypted backups">
-              The file contains your encrypted vault. There is no recovery key
-              or way to recover a forgotten password from the file.
+              The file holds your encrypted vault. There is no recovery key, and
+              a forgotten password cannot be recovered.
             </HelpTip>
           </div>
           <p className="-mt-1 text-sm text-muted">

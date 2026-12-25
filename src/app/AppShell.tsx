@@ -1,3 +1,4 @@
+import { UnitText } from './UnitMark'
 import { useEffect, useRef, useState, type ComponentType } from 'react'
 
 import { useAccountBalance } from '../features/accounts/useAccountBalance'
@@ -45,6 +46,15 @@ const VIEW_COMPONENTS: Record<ViewId, ComponentType> = {
   accounts: AccountsView,
   settings: SettingsView,
   node: NodeView,
+}
+const TAB_COLUMNS: Record<number, string> = {
+  4: 'grid-cols-4',
+  5: 'grid-cols-5',
+  6: 'grid-cols-6',
+}
+const COLUMN_WIDTH: Partial<Record<ViewId, string>> = {
+  accounts: 'max-w-[760px]',
+  node: 'max-w-[1100px]',
 }
 const CONNECTION_FAILURE: Partial<
   Record<AppContextValue['nodeConnection'], string>
@@ -189,7 +199,7 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
             <div className="px-2 py-3">
               <p className="text-[14px] font-medium">No accounts yet</p>
               <p className="mt-1 text-[13px] leading-5 text-muted">
-                Create an account to receive and send ɛ.
+                <UnitText>Create an account to receive and send ɛ.</UnitText>
               </p>
             </div>
           ) : (
@@ -325,12 +335,7 @@ function Tabs({
   const tabs: ViewId[] = advanced
     ? [...PRIMARY_TABS, 'node']
     : [...PRIMARY_TABS]
-  const columns =
-    tabs.length === 6
-      ? 'grid-cols-6'
-      : tabs.length === 5
-        ? 'grid-cols-5'
-        : 'grid-cols-4'
+  const columns = TAB_COLUMNS[tabs.length] ?? 'grid-cols-4'
   return (
     <nav
       aria-label="Primary"
@@ -391,8 +396,7 @@ function ShellBody({ app }: { app: AppContextValue }) {
     const fallback = 'The wallet storage could not be opened in this browser.'
     return <StartupFailure message={app.startupError ?? fallback} />
   }
-  const wide = effectiveView === 'node'
-  const medium = effectiveView === 'accounts'
+  const columnClass = COLUMN_WIDTH[effectiveView] ?? 'max-w-[540px]'
   const View = VIEW_COMPONENTS[effectiveView]
 
   return (
@@ -401,7 +405,9 @@ function ShellBody({ app }: { app: AppContextValue }) {
         Skip to content
       </a>
       <header className="sticky top-0 z-30 border-b border-line bg-surface">
-        <div className="mx-auto flex w-full max-w-[1100px] items-center gap-2 px-4 py-2 sm:px-6">
+        <div
+          className={`mx-auto flex w-full ${columnClass} items-center gap-2 px-4 py-2 sm:px-6`}
+        >
           <a
             href="#/"
             aria-label="Helm Wallet home"
@@ -411,7 +417,9 @@ function ShellBody({ app }: { app: AppContextValue }) {
               size={20}
               className={unlocked ? 'text-muted' : 'text-accent'}
             />
-            {unlocked ? null : <span>Helm Wallet</span>}
+            {unlocked ? null : (
+              <span className="whitespace-nowrap">Helm Wallet</span>
+            )}
           </a>
           {unlocked ? <AccountSwitcher app={app} /> : null}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -454,7 +462,9 @@ function ShellBody({ app }: { app: AppContextValue }) {
         </main>
       ) : (
         <>
-          <div className="mx-auto hidden w-full max-w-[540px] px-4 pt-2 sm:px-6 md:block short:block">
+          <div
+            className={`mx-auto hidden w-full ${columnClass} px-4 pt-2 sm:px-6 md:block short:block`}
+          >
             <Tabs view={effectiveView} advanced={advanced} />
           </div>
           <main
@@ -462,11 +472,7 @@ function ShellBody({ app }: { app: AppContextValue }) {
             tabIndex={-1}
             className={cx(
               'mx-auto w-full flex-1 px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-12 short:pb-12',
-              wide
-                ? 'max-w-[1100px]'
-                : medium
-                  ? 'max-w-[760px]'
-                  : 'max-w-[540px]',
+              columnClass,
             )}
           >
             <h1 ref={headingRef} tabIndex={-1} className="sr-only outline-none">

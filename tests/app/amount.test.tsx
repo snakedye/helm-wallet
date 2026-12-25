@@ -20,13 +20,19 @@ describe('amount rendering', () => {
   it('shows helm by default', () => {
     renderAmount('helm')
     expect(screen.getByRole('img', { name: '1.50 helm' })).toBeInTheDocument()
-    expect(screen.getByText('ɛ')).toBeInTheDocument()
+    expect(screen.getByRole('img').querySelector('use')).toHaveAttribute(
+      'href',
+      '/helm-unit.svg#mark',
+    )
   })
   it('shows whole micro-helm when selected', () => {
     renderAmount('micro')
     expect(
       screen.getByRole('img', { name: '1,500,000 micro-helm' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('µɛ')).toBeInTheDocument()
+    expect(screen.getByRole('img').querySelector('use')).toHaveAttribute(
+      'href',
+      '/micro-helm-unit.svg#mark',
+    )
   })
 })

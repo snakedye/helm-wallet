@@ -4,14 +4,12 @@ import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Icon } from '../../app/icons'
 import { Button, Card, INPUT_CLASS, InlineNotice } from '../../app/ui'
-import { formatPaymentAddress } from '../../lib/helm/address'
 import {
   clearAccountSecret,
   importAccountRecord,
   newAccountRecord,
 } from '../../lib/vault/accounts'
 import type { VaultService } from '../../lib/vault/service'
-import { accountAddresses } from '../../lib/storage/db'
 import { vaultErrorMessage } from '../vault/vaultErrorMessage'
 import { AccountForm } from './AccountForm'
 import type { AccountFormInput } from './AccountForm'
@@ -32,6 +30,7 @@ export function AccountsView() {
   const [renameValue, setRenameValue] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
   const [managementId, setManagementId] = useState<string | null>(null)
+  const [publicKeyId, setPublicKeyId] = useState<string | null>(null)
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [revealId, setRevealId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -224,11 +223,11 @@ export function AccountsView() {
               return (
                 <li key={account.id} className="p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
-                    <label className="flex min-h-11 min-w-0 flex-1 items-start gap-3">
+                    <label className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
                       <input
                         type="radio"
                         name="selected-account"
-                        className="mt-3 size-5 accent-[var(--accent)]"
+                        className="size-5 accent-[var(--accent)]"
                         checked={selected}
                         onChange={() => selectAccount(account.id)}
                       />
@@ -236,19 +235,6 @@ export function AccountsView() {
                       <span className="min-w-0">
                         <span className="block break-all font-medium">
                           {account.name}
-                        </span>
-                        <span className="mt-1 block font-mono text-xs break-all text-muted">
-                          {accountAddresses(account).map((address, index) => (
-                            <span key={address.id} className="block">
-                              <span className="text-muted">
-                                {index === 0
-                                  ? 'Primary'
-                                  : `Address ${index + 1}`}
-                                :{' '}
-                              </span>
-                              {formatPaymentAddress(address)}
-                            </span>
-                          ))}
                         </span>
                       </span>
                     </label>
@@ -281,6 +267,7 @@ export function AccountsView() {
                         aria-label={`Manage account ${account.name}`}
                         onClick={() => {
                           setManagementId(managementOpen ? null : account.id)
+                          setPublicKeyId(null)
                           setDeleteId(null)
                           setActionError(null)
                         }}
@@ -301,11 +288,12 @@ export function AccountsView() {
                       balance. These actions are separate from everyday
                       selection and renaming.
                     </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
+                    <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap sm:gap-1.5 sm:overflow-x-auto sm:pb-1">
                       <Button
                         type="button"
                         size="sm"
                         variant="secondary"
+                        className="sm:shrink-0 sm:whitespace-nowrap"
                         disabled={busy}
                         onClick={() => {
                           void run(
@@ -322,6 +310,25 @@ export function AccountsView() {
                         type="button"
                         size="sm"
                         variant="secondary"
+                        className="sm:shrink-0 sm:whitespace-nowrap"
+                        aria-expanded={publicKeyId === account.id}
+                        aria-controls={`account-public-key-${account.id}`}
+                        onClick={() =>
+                          setPublicKeyId((current) =>
+                            current === account.id ? null : account.id,
+                          )
+                        }
+                      >
+                        <Icon name="key" size={14} />
+                        {publicKeyId === account.id
+                          ? 'Hide public key'
+                          : 'Show public key'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="sm:shrink-0 sm:whitespace-nowrap"
                         onClick={() => {
                           setRevealId(account.id)
                           setActionError(null)
@@ -334,6 +341,7 @@ export function AccountsView() {
                         type="button"
                         size="sm"
                         variant="danger"
+                        className="sm:shrink-0 sm:whitespace-nowrap"
                         onClick={() => {
                           setDeleteId(account.id)
                           setActionError(null)
@@ -343,6 +351,19 @@ export function AccountsView() {
                         Remove account
                       </Button>
                     </div>
+                    {publicKeyId === account.id ? (
+                      <div
+                        id={`account-public-key-${account.id}`}
+                        className="mt-3 rounded-[10px] border border-line bg-surface p-3"
+                      >
+                        <p className="text-xs font-medium text-muted">
+                          Public key
+                        </p>
+                        <p className="mt-1 font-mono text-xs break-all text-ink">
+                          {account.publicKeyHex}
+                        </p>
+                      </div>
+                    ) : null}
                     {deleteId === account.id ? (
                       <InlineNotice tone="warning" className="mt-3" live>
                         <p>

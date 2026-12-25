@@ -71,11 +71,9 @@ export function NodeView() {
                 Node details
               </h3>
               <HelpTip label="Node trust limits">
-                A connection check verifies that the node returned a compatible
-                response. The node can misreport balances, confirmations, and
-                network identity. It sees queried addresses and submitted
-                payments. Signing stays in this browser. Custom network labels
-                are for display.
+                The node can misreport balances, confirmations, and network
+                identity. It sees queried addresses and submitted payments.
+                Signing stays in this browser. Custom labels are display only.
               </HelpTip>
             </div>
             <dl className="mt-4 grid gap-4 text-sm">

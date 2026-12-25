@@ -7,13 +7,14 @@ import {
   type ReactNode,
 } from 'react'
 import { useApp } from '../../app/appContext'
+import { UnitMark, UnitText } from '../../app/UnitMark'
 import { Amount } from '../../app/Amount'
 import { Icon, type IconName } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
 import { useViewRefresh } from '../../app/refresh'
 import { InlineNotice } from '../../app/ui'
 import {
-  amountUnitSymbol,
+  amountUnitName,
   formatAmount,
   formatAmountInput,
 } from '../../lib/helm/units'
@@ -51,7 +52,7 @@ function FieldError({ id, children }: { id: string; children: string }) {
       className="error-in flex items-start gap-1.5 pt-1.5 text-[13px] leading-[18px] font-medium text-danger"
     >
       <Icon name="alert" size={14} className="mt-0.5 shrink-0" />
-      <span>{children}</span>
+      <UnitText>{children}</UnitText>
     </p>
   )
 }
@@ -110,8 +111,10 @@ const SetupPage = ({
   title: string
   children: ReactNode
 }) => (
-  <div className="py-6">
-    <h2 className="page-title">{title}</h2>
+  <div>
+    <h2 className="page-title">
+      <UnitText>{title}</UnitText>
+    </h2>
     {children}
   </div>
 )
@@ -342,7 +345,7 @@ export function SendView() {
   const feeValueText =
     selectedFeeTier === null || selectedFeeTier.rate === 0
       ? 'No fee'
-      : `${selectedFeeTier.label}, ${formatAmount(selectedFeeTier.micro, unit)} ${amountUnitSymbol(unit)} at ${selectedFeeTier.rate} per vB`
+      : `${selectedFeeTier.label}, ${formatAmount(selectedFeeTier.micro, unit)} ${amountUnitName(unit)} at ${selectedFeeTier.rate} per vB`
   const showBlockedNotice =
     draft.blockedReason !== null &&
     (connectionBlocked ||
@@ -379,7 +382,7 @@ export function SendView() {
   return (
     <div className={focusAfterReset > 0 ? 'view-in-back' : undefined}>
       <h2 className="page-title">
-        Send ɛ
+        <UnitText>Send ɛ</UnitText>
       </h2>
       <form
         className="mt-4 grid gap-3 sm:gap-5"
@@ -503,7 +506,7 @@ export function SendView() {
             />
             <div className="absolute inset-y-0 right-2 flex items-center gap-2">
               <span aria-hidden="true" className="text-[16px] text-muted">
-                {amountUnitSymbol(unit)}
+                <UnitMark unit={unit} />
               </span>
               <button
                 type="button"
@@ -583,7 +586,7 @@ export function SendView() {
               {feeRateLabel}
             </span>
           </div>
-          <div className="mt-1.5 flex items-center gap-4">
+          <div className="mt-1.5 flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <input
                 ref={feeRef}
@@ -614,7 +617,10 @@ export function SendView() {
                 </span>
               </div>
             </div>
-            <div className="shrink-0 text-right" data-testid="send-fee-amount">
+            <div
+              className="flex h-11 shrink-0 items-center"
+              data-testid="send-fee-amount"
+            >
               <Amount micro={selectedFeeMicro} size="fee" />
             </div>
           </div>

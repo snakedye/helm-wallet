@@ -1,3 +1,4 @@
+import { UnitText } from '../../app/UnitMark'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useApp } from '../../app/appContext'
@@ -7,6 +8,7 @@ import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
 import { useViewRefresh } from '../../app/refresh'
 import { formatExactTime, useNow } from '../../app/time'
+import { useDelayedFlag } from '../../app/useDelayedFlag'
 import { shortAddress } from '../../lib/helm/units'
 import { useAccountBalance } from '../accounts/useAccountBalance'
 import {
@@ -14,6 +16,7 @@ import {
   isLegacyActivityRecord,
 } from '../activity/status'
 import { TransactionDetailDialog } from '../activity/TransactionDetailDialog'
+import { ActivitySkeleton } from '../activity/ActivityUi'
 import { useWalletActivity } from '../activity/useWalletActivity'
 import type { WalletActivityItem } from '../activity/useWalletActivity'
 import { copyAddress } from '../receive/copyAddress'
@@ -31,16 +34,6 @@ const PRIMARY_ACTION =
   'inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-[15px] font-semibold text-accent-ink transition-colors hover:bg-accent/90'
 const SECONDARY_ACTION =
   'inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] border border-control-line bg-surface px-4 text-[15px] font-semibold text-ink transition-colors hover:bg-surface-muted'
-/** Keeps fast reads from flashing a skeleton; slow reads show one after 200ms. */
-function useDelayedFlag(value: boolean, delayMs = 200): boolean {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    if (!value) return
-    const timer = window.setTimeout(() => setShown(true), delayMs)
-    return () => window.clearTimeout(timer)
-  }, [delayMs, value])
-  return value && shown
-}
 const STATUS_LABELS: Record<string, { text: string; tone: string }> = {
   submitted: { text: 'Pending', tone: 'pending' },
   submitting: { text: 'Pending', tone: 'pending' },
@@ -122,7 +115,7 @@ function ActivityRow({
             ) : sent ? (
               <RelativeTime value={item.at} />
             ) : (
-              <span title="First seen by this wallet. Not the original payment time.">
+              <span title="First seen by this wallet, not payment time.">
                 First seen <RelativeTime value={item.at} />
               </span>
             )}
@@ -163,25 +156,6 @@ function BalanceSkeleton() {
     <div aria-hidden="true" className="skeleton-fade grid gap-3">
       <span className="skeleton block h-[52px] w-[240px] max-w-full rounded-[8px]" />
       <span className="skeleton block h-4 w-32 rounded" />
-    </div>
-  )
-}
-function ActivitySkeleton() {
-  return (
-    <div className="skeleton-fade mt-2" aria-hidden="true">
-      {[0, 1, 2].map((index) => (
-        <div
-          key={index}
-          className="flex items-center gap-3 border-b border-line py-3"
-        >
-          <span className="skeleton size-[34px] rounded-[9px]" />
-          <span className="grid flex-1 gap-1.5">
-            <span className="skeleton h-3.5 w-36 rounded" />
-            <span className="skeleton h-3 w-24 rounded" />
-          </span>
-          <span className="skeleton h-4 w-16 rounded" />
-        </div>
-      ))}
     </div>
   )
 }
@@ -238,6 +212,7 @@ export function HomeView() {
     nodeError,
     checkConnection,
     online,
+    reconciliationReady,
     reconciliationError,
     retryReconciliation,
     advancedMode,
@@ -342,7 +317,10 @@ export function HomeView() {
   const spendableKnown =
     balance.componentsKnown === true && balance.spendableAmount !== null
   const balanceKnown = balance.balanceAmount !== null
-  const showBalanceSkeleton = useDelayedFlag(loading && !balanceKnown)
+  const initialBalancePending =
+    !spendableKnown &&
+    (loading || (!reconciliationReady && reconciliationError === null))
+  const showBalanceSkeleton = useDelayedFlag(initialBalancePending)
   const showActivitySkeleton = useDelayedFlag(walletActivity.loading)
   const recentActivity = walletActivity.items.slice(0, RECENT_LIMIT)
   // Home shows the balance and the connection behind it, so the header
@@ -370,12 +348,10 @@ export function HomeView() {
   )
   if (selectedAccount === null) {
     return (
-      <div className="py-8">
-        <h2 className="page-title">
-          Your wallet is ready
-        </h2>
+      <div>
+        <h2 className="page-title">Your wallet is ready</h2>
         <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
-          Add an account to see a balance and receive ɛ.
+          <UnitText>Add an account to see a balance and receive ɛ.</UnitText>
         </p>
         <a
           href="#/accounts"
@@ -402,10 +378,11 @@ export function HomeView() {
     balance.unsupportedAmount !== null && BigInt(balance.unsupportedAmount) > 0n
   const spendableUnavailable =
     balanceKnown && !spendableKnown && balance.freshness !== 'loading'
+  const staleForDisplay =
+    balance.freshness === 'stale' &&
+    (nodeConnection !== 'checking' || balance.cacheStale)
   const balanceTone =
-    showError || balance.freshness === 'stale' || !spendableKnown
-      ? 'warning'
-      : 'accent'
+    showError || staleForDisplay ? 'warning' : 'accent'
   const errorMessage = !online
     ? 'You’re offline. Showing the last known balance.'
     : nodeConnection === 'unreachable'
@@ -423,6 +400,44 @@ export function HomeView() {
     } catch {
       setCopyMessage('The address could not be copied.')
     }
+  }
+  let balanceContent: ReactNode
+  if (initialBalancePending) {
+    balanceContent = showBalanceSkeleton ? <BalanceSkeleton /> : null
+  } else if (spendableKnown) {
+    balanceContent = (
+      <div key={balance.spendableAmount ?? 'none'} className="balance-swap">
+        <Amount
+          micro={balance.spendableAmount}
+          size="hero"
+          tone={balanceTone}
+        />
+      </div>
+    )
+  } else {
+    balanceContent = (
+      <div className="balance-in">
+        <p
+          className="text-[28px] leading-9 font-semibold tracking-[-0.02em] text-warning"
+          aria-label={
+            spendableUnavailable
+              ? 'Spendable balance unavailable'
+              : 'Balance unavailable'
+          }
+        >
+          {spendableUnavailable
+            ? 'Spendable unavailable'
+            : 'Balance unavailable'}
+        </p>
+        <p className="mt-1 text-[13px] leading-5 text-muted">
+          {spendableUnavailable
+            ? 'Refresh at the top of the screen to verify this balance after the wallet update.'
+            : balance.freshness === 'unknown'
+              ? 'Refresh at the top of the screen to load your balance.'
+              : 'Reading the balance…'}
+        </p>
+      </div>
+    )
   }
   return (
     <div className="grid gap-7">
@@ -474,7 +489,7 @@ export function HomeView() {
         <div className="flex items-center justify-between gap-3">
           <h2
             id="home-balance-heading"
-            className="text-[13px] font-medium text-muted"
+            className="text-base font-semibold text-ink"
           >
             Spendable balance
           </h2>
@@ -492,45 +507,10 @@ export function HomeView() {
         </div>
         <div
           data-testid="home-balance-amount"
-          className="mt-2 min-h-[56px] balance-in"
-          aria-busy={loading}
+          className="mt-2 min-h-[60px] balance-in"
+          aria-busy={loading || initialBalancePending}
         >
-          {showBalanceSkeleton ? (
-            <BalanceSkeleton />
-          ) : spendableKnown ? (
-            <div
-              key={balance.spendableAmount ?? 'none'}
-              className="balance-swap"
-            >
-              <Amount
-                micro={balance.spendableAmount}
-                size="hero"
-                tone={balanceTone}
-              />
-            </div>
-          ) : (
-            <div className="balance-in">
-              <p
-                className="text-[28px] leading-9 font-semibold tracking-[-0.02em] text-warning"
-                aria-label={
-                  spendableUnavailable
-                    ? 'Spendable balance unavailable'
-                    : 'Balance unavailable'
-                }
-              >
-                {spendableUnavailable
-                  ? 'Spendable unavailable'
-                  : 'Balance unavailable'}
-              </p>
-              <p className="mt-1 text-[13px] leading-5 text-muted">
-                {spendableUnavailable
-                  ? 'Refresh at the top of the screen to verify this balance after the wallet update.'
-                  : balance.freshness === 'unknown'
-                    ? 'Refresh at the top of the screen to load your balance.'
-                    : 'Reading the balance…'}
-              </p>
-            </div>
-          )}
+          {balanceContent}
         </div>
         {balanceKnown ? (
           <dl
@@ -559,7 +539,12 @@ export function HomeView() {
               </div>
             )}
           </dl>
-        ) : null}
+        ) : (
+          <div className="mt-4 flex items-baseline justify-between gap-3 border-t border-line pt-3 text-[13px] leading-5">
+            <span className="text-muted">Balance</span>
+            <span className="text-muted">—</span>
+          </div>
+        )}
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
           {fetchedAt === null ? (
             <span>Not updated yet</span>
@@ -612,8 +597,10 @@ export function HomeView() {
             View all
           </a>
         </div>
-        {showActivitySkeleton ? (
-          <ActivitySkeleton />
+        {recentActivity.length === 0 && walletActivity.loading ? (
+          showActivitySkeleton ? (
+            <ActivitySkeleton />
+          ) : null
         ) : walletActivity.error !== null ? (
           <div className="mt-2 border-b border-line py-3">
             <p className="text-[13px] text-muted">
@@ -630,7 +617,11 @@ export function HomeView() {
               />
             </span>
             <p className="mt-3 text-[14px] font-medium">
-              {hasFunds ? 'No activity yet' : 'Receive your first ɛ'}
+              {hasFunds ? (
+                'No activity yet'
+              ) : (
+                <UnitText>Receive your first ɛ</UnitText>
+              )}
             </p>
             <p className="mx-auto mt-1 max-w-xs text-[12px] leading-5 text-muted">
               {hasFunds

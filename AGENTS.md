@@ -2,7 +2,6 @@
 
 ## Required workflow
 
-- Every UI/UX task MUST use the `ui-craft` skill. Load it before designing or changing UI code and follow its discovery and validation workflow.
 - Run the checks relevant to the change. Do not skip failing tests or add lint/type suppressions to force a pass.
 
 ## Setup and verification

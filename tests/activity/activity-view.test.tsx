@@ -665,10 +665,32 @@ describe('activity view', () => {
     expect(
       screen.getByText(/Send a payment or share your receive address/i),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Send ɛ' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Send helm' })).toHaveAttribute(
       'href',
       '#/send',
     )
+  })
+
+  it('does not show the empty state while the first read is pending', () => {
+    const list = vi.fn(() => new Promise<ActivityRecord[]>(() => undefined))
+    renderActivity(makeListApp(list, { activityVersion: 1 }))
+    expect(screen.queryByText('No activity yet')).not.toBeInTheDocument()
+  })
+
+  it('shows previously loaded activity immediately when reopened', async () => {
+    const app = makeActivityApp([activityRecord()])
+    const first = renderActivity(app)
+    await screen.findByText('To cccccc…cccccc')
+    first.unmount()
+
+    const services = app.services
+    if (services === null) throw new Error('missing services')
+    const pending = new Promise<ActivityRecord[]>(() => undefined)
+    vi.spyOn(services.repos.activity, 'list').mockReturnValue(pending)
+    renderActivity(app)
+
+    expect(screen.getByText('To cccccc…cccccc')).toBeInTheDocument()
+    expect(screen.queryByText('No activity yet')).not.toBeInTheDocument()
   })
 
   it('leads with amount, recipient, relative date, and status', async () => {

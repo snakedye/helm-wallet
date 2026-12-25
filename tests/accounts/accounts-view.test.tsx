@@ -164,17 +164,41 @@ describe('accounts view', () => {
     expect(app.refreshAccounts).toHaveBeenCalled()
   })
 
-  it('shows every address that belongs to an account', () => {
+  it('reveals the public key from the management panel', async () => {
+    const user = userEvent.setup()
+    scenario.renderAccounts()
+    await user.click(
+      screen.getByRole('button', { name: 'Manage account Primary' }),
+    )
+    expect(
+      screen.queryByText(scenario.ACCOUNT_A.publicKeyHex),
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show public key' }))
+    expect(screen.getByText(scenario.ACCOUNT_A.publicKeyHex)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Hide public key' }))
+    expect(
+      screen.queryByText(scenario.ACCOUNT_A.publicKeyHex),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows only the account name, not keys or derived addresses', () => {
     scenario.renderAccounts({
       accounts: [scenario.ACCOUNT_A_WITH_ADDRESS],
       selectedAccount: scenario.ACCOUNT_A_WITH_ADDRESS,
     })
+    expect(screen.getByText(scenario.ACCOUNT_A.name)).toBeInTheDocument()
     expect(
-      screen.getByText(new RegExp(scenario.ACCOUNT_A.address)),
-    ).toBeInTheDocument()
+      screen.queryByText(new RegExp(scenario.ACCOUNT_A.publicKeyHex)),
+    ).not.toBeInTheDocument()
     expect(
-      screen.getByText(new RegExp(`${'01'.repeat(32)}${'33'.repeat(32)}`)),
-    ).toBeInTheDocument()
+      screen.queryByText(new RegExp(scenario.ACCOUNT_A.publicKeyHex.slice(0, 8))),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(new RegExp(`${'01'.repeat(32)}${'33'.repeat(32)}`)),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(new RegExp(scenario.ACCOUNT_A.address)),
+    ).not.toBeInTheDocument()
   })
 
   it('shows a private key only after the vault password and clears it on close', async () => {

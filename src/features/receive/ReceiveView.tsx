@@ -1,3 +1,4 @@
+import { UnitText } from '../../app/UnitMark'
 import { useState } from 'react'
 
 import { AddressMark } from '../../app/AddressMark'
@@ -25,9 +26,9 @@ export function ReceiveView() {
   } | null>(null)
   if (selectedAccount === null) {
     return (
-      <div className="py-6">
+      <div>
         <h2 className="page-title">
-          Add an account to receive ɛ
+          <UnitText>Add an account to receive ɛ</UnitText>
         </h2>
         <p className="mt-2 text-[14px] leading-6 text-muted">
           Accounts are free and stay in this browser.
@@ -82,7 +83,9 @@ export function ReceiveView() {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="page-title">Receive ɛ</h2>
+        <h2 className="page-title">
+          <UnitText>Receive ɛ</UnitText>
+        </h2>
         <AddressMark address={selectedAddress.address} size={32} tone="ink" />
       </div>
       <div className="mt-4 grid place-items-center rounded-[14px] border border-line bg-white p-3">
@@ -136,7 +139,11 @@ export function ReceiveView() {
       <DialogShell
         open={addressDialogOpen}
         title="Change address"
-        description="Choose the address to receive ɛ. Every address shares the same balance."
+        description={
+          <UnitText>
+            Choose the address to receive ɛ. Every address shares the same balance.
+          </UnitText>
+        }
         onClose={() => setAddressDialogOpen(false)}
       >
         <div

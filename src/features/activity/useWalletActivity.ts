@@ -9,6 +9,7 @@ import type {
   ActivityRecord,
   CachedBalance,
   SettingsRepository,
+  WalletRepositories,
 } from '../../lib/storage/db'
 import {
   INCOMING_ACTIVITY_KEY,
@@ -423,6 +424,70 @@ function receivedItems(
     ...Object.entries(legacyObservations).map(toItem(true)),
   ].filter((item): item is ReceivedActivityItem => item !== null)
 }
+const activitySnapshots = new WeakMap<
+  WalletRepositories,
+  Map<string, WalletActivityItem[]>
+>()
+const MAX_ACTIVITY_SNAPSHOTS = 8
+function activitySnapshotKey(
+  scope: 'selected' | 'all',
+  selectedAccountId: string | null,
+  accounts: readonly AccountRecord[],
+  profiles: readonly NodeProfile[],
+): string {
+  return JSON.stringify([
+    scope,
+    selectedAccountId,
+    accounts.map((account) => [
+      account.id,
+      account.name,
+      account.address,
+      account.publicKeyHex,
+    ]),
+    profiles.map((profile) => {
+      const bound = boundProfileScope(profile)
+      return [
+        profile.id,
+        profile.baseUrl,
+        bound?.network.networkId ?? null,
+        bound?.network.genesisHash ?? null,
+      ]
+    }),
+  ])
+}
+function snapshotStore(
+  repos: WalletRepositories,
+): Map<string, WalletActivityItem[]> {
+  let store = activitySnapshots.get(repos)
+  if (store === undefined) {
+    store = new Map()
+    activitySnapshots.set(repos, store)
+  }
+  return store
+}
+function readActivitySnapshot(
+  repos: WalletRepositories,
+  key: string,
+): WalletActivityItem[] | undefined {
+  return activitySnapshots.get(repos)?.get(key)
+}
+function writeActivitySnapshot(
+  repos: WalletRepositories,
+  key: string,
+  items: WalletActivityItem[],
+): void {
+  const store = snapshotStore(repos)
+  store.delete(key)
+  store.set(key, items)
+  while (store.size > MAX_ACTIVITY_SNAPSHOTS) {
+    const oldest = store.keys().next().value
+    if (oldest === undefined) break
+    store.delete(oldest)
+  }
+}
+function clearActivitySnapshots(repos: WalletRepositories): void {
+  activitySnapshots.delete(repos)
+}
 export function useWalletActivity(
   app: AppContextValue,
   scope: 'selected' | 'all' = 'all',
@@ -438,14 +503,30 @@ export function useWalletActivity(
     profiles,
     online,
   } = app
-  const [items, setItems] = useState<WalletActivityItem[]>([])
+  const active = services !== null && vaultStatus?.locked !== true
+  const snapshotKey =
+    services === null
+      ? ''
+      : activitySnapshotKey(
+          scope,
+          selectedAccount?.id ?? null,
+          accounts,
+          profiles,
+        )
+  const [items, setItems] = useState<WalletActivityItem[]>(() =>
+    services === null
+      ? []
+      : (readActivitySnapshot(services.repos, snapshotKey) ?? []),
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [pendingError, setPendingError] = useState<string | null>(null)
   const [retryToken, setRetryToken] = useState(0)
   const scopeTokenRef = useRef(0)
   const retry = useCallback(() => setRetryToken((value) => value + 1), [])
-  const active = services !== null && vaultStatus?.locked !== true
+  useEffect(() => {
+    if (!active && services !== null) clearActivitySnapshots(services.repos)
+  }, [active, services])
   useEffect(() => {
     if (!active || services === null) return
     let cancelled = false
@@ -534,24 +615,23 @@ export function useWalletActivity(
           scope === 'all'
             ? pending
             : pending.filter((item) => item.accountId === selectedId)
-        setItems(
-          [
-            ...sentItems(records, scope, selectedId),
-            ...receivedItems(
-              observations,
-              legacyStored,
-              currentKeys,
-              accounts,
-              scope,
-              selectedId,
-            ),
-            ...scopedPending,
-          ].sort(
-            (left, right) =>
-              right.at.localeCompare(left.at) ||
-              left.id.localeCompare(right.id),
+        const nextItems = [
+          ...sentItems(records, scope, selectedId),
+          ...receivedItems(
+            observations,
+            legacyStored,
+            currentKeys,
+            accounts,
+            scope,
+            selectedId,
           ),
+          ...scopedPending,
+        ].sort(
+          (left, right) =>
+            right.at.localeCompare(left.at) || left.id.localeCompare(right.id),
         )
+        writeActivitySnapshot(services.repos, snapshotKey, nextItems)
+        setItems(nextItems)
         setError(null)
         setPendingError(pendingWarning)
       } catch {
@@ -578,6 +658,7 @@ export function useWalletActivity(
     scope,
     selectedAccount?.id,
     services,
+    snapshotKey,
     retryToken,
   ])
   return {

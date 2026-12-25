@@ -56,7 +56,7 @@ describe('receive view', () => {
       screen.getByRole('img', { name: new RegExp(ADDRESS) }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'Receive ɛ' }),
+      screen.getByRole('heading', { name: 'Receive helm' }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/helm-testnet/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Copy address' }))
@@ -111,7 +111,7 @@ describe('receive view', () => {
   it('keeps QR, address, and copy together with the caution after the action', () => {
     renderWithApp(<ReceiveView />, selectedApp().app)
     expect(
-      screen.getByRole('heading', { name: 'Receive ɛ' }),
+      screen.getByRole('heading', { name: 'Receive helm' }),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('img', { name: new RegExp(ADDRESS) }),
@@ -138,7 +138,7 @@ describe('receive view', () => {
   it('prompts for account selection when none exists', () => {
     renderWithApp(<ReceiveView />, makeAppContext().app)
     expect(
-      screen.getByRole('heading', { name: 'Add an account to receive ɛ' }),
+      screen.getByRole('heading', { name: 'Add an account to receive helm' }),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: 'Add an account' }),

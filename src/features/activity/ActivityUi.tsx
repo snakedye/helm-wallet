@@ -1,4 +1,23 @@
 import type { ReactNode } from 'react'
+export function ActivitySkeleton() {
+  return (
+    <div className="skeleton-fade mt-2" aria-hidden="true">
+      {[0, 1, 2].map((index) => (
+        <div
+          key={index}
+          className="flex items-center gap-3 border-b border-line py-3"
+        >
+          <span className="skeleton size-[34px] rounded-[9px]" />
+          <span className="grid flex-1 gap-1.5">
+            <span className="skeleton h-3.5 w-36 rounded" />
+            <span className="skeleton h-3 w-24 rounded" />
+          </span>
+          <span className="skeleton h-4 w-16 rounded" />
+        </div>
+      ))}
+    </div>
+  )
+}
 export function Dot({ className = '' }: { className?: string }) {
   return (
     <span aria-hidden="true" className={className}>

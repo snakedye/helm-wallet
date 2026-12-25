@@ -1,11 +1,8 @@
 import { memo } from 'react'
 
-import {
-  amountUnitName,
-  amountUnitSymbol,
-  formatAmount,
-} from '../lib/helm/units'
+import { amountUnitName, formatAmount } from '../lib/helm/units'
 import { useAppSession } from './appContext'
+import { UnitMark } from './UnitMark'
 import { cx } from './cx'
 
 const SIZE_CLASS = {
@@ -101,7 +98,7 @@ const AmountBase = function Amount({
           unitClassName,
         )}
       >
-        {amountUnitSymbol(unit)}
+        <UnitMark unit={unit} />
       </span>
     </span>
   )

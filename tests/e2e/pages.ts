@@ -92,7 +92,7 @@ export async function fillAndUnlock(page: Page): Promise<void> {
 }
 export async function gotoSend(page: Page): Promise<void> {
   await navLink(page, 'Send').click()
-  await expect(heading(page, 'Send ɛ', 2)).toBeVisible()
+  await expect(heading(page, 'Send helm', 2)).toBeVisible()
 }
 export async function gotoSettings(page: Page): Promise<void> {
   await navLink(page, 'Settings').click()
@@ -119,7 +119,7 @@ export async function confirmPayment(page: Page): Promise<void> {
 }
 export async function gotoReceive(page: Page): Promise<void> {
   await navLink(page, 'Receive').click()
-  await expect(heading(page, 'Receive ɛ', 2)).toBeVisible()
+  await expect(heading(page, 'Receive helm', 2)).toBeVisible()
 }
 export async function receiveAddress(page: Page): Promise<string> {
   await gotoReceive(page)

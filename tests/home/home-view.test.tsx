@@ -212,6 +212,27 @@ describe('home view', () => {
       ),
     )
     expect(screen.getByText('Spendable balance')).toBeInTheDocument()
+    expect(screen.queryByText('Balance unavailable')).toBeNull()
+    expect(
+      screen.getByTestId('home-balance-amount').querySelector('.text-warning'),
+    ).toBeNull()
+  })
+  it('keeps a fresh cached balance green while the connection check is in progress', async () => {
+    await withCache({ amount: '150' }, { nodeConnection: 'checking' })
+    await expectAmount('0.00015')
+    expect(
+      screen.getByTestId('home-balance-amount').querySelector('.text-warning'),
+    ).toBeNull()
+  })
+  it('keeps a stale cache amber while the connection check is in progress', async () => {
+    await withCache(
+      { amount: '150', stale: true },
+      { nodeConnection: 'checking' },
+    )
+    await expectAmount('0.00015')
+    expect(
+      screen.getByTestId('home-balance-amount').querySelector('.text-warning'),
+    ).not.toBeNull()
   })
   it('shows unknown rather than zero when no successful read exists', async () => {
     const opened = await storage()

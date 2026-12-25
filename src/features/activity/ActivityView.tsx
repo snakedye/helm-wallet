@@ -1,3 +1,4 @@
+import { UnitText } from '../../app/UnitMark'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useApp } from '../../app/appContext'
@@ -9,10 +10,11 @@ import { RelativeTime } from '../../app/RelativeTime'
 import { useViewRefresh } from '../../app/refresh'
 import { formatExactTime, useNow } from '../../app/time'
 import { Button } from '../../app/ui'
+import { useDelayedFlag } from '../../app/useDelayedFlag'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityStatus } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
-import { Dot, Notice, PendingPill } from './ActivityUi'
+import { ActivitySkeleton, Dot, Notice, PendingPill } from './ActivityUi'
 import {
   LEGACY_NETWORK_LABEL,
   STATUS_CLASS,
@@ -102,7 +104,7 @@ function ActivityRow({
     )
     meta = (
       <>
-        <span title="First seen by this wallet. Not the original payment time.">
+        <span title="First seen by this wallet, not payment time.">
           First seen <RelativeTime value={item.at} now={now} />
         </span>
         <Dot />
@@ -329,17 +331,21 @@ export function ActivityView() {
     busy: walletActivity.loading || polling || balance.refreshing,
   })
   const items = walletActivity.items
+  const showSkeleton = useDelayedFlag(
+    walletActivity.loading && items.length === 0,
+  )
   return (
     <div>
-      <div className="relative -mt-1.5 -mb-0.5 flex items-center">
+      <div className="relative flex items-center gap-1">
         <h2 className="page-title">Activity</h2>
-        <HelpTip label="About wallet activity">
-          Activity shows payments sent from this browser, incoming funds this
-          wallet has seen, and pending payments reported by the node. Received
-          entries show when this wallet first saw the funds.
-        </HelpTip>
+        <span className="-my-1.5">
+          <HelpTip label="About wallet activity">
+            Payments sent here, incoming funds seen by this wallet, and pending
+            node payments. Times are when this wallet first saw funds.
+          </HelpTip>
+        </span>
       </div>
-      <p className="text-[13px] leading-5 text-muted">
+      <p className="mt-1 text-[13px] leading-5 text-muted">
         This wallet shows a partial transaction history.
       </p>
       <p role="status" aria-live="polite" className="sr-only">
@@ -375,7 +381,10 @@ export function ActivityView() {
           {walletActivity.pendingError}
         </p>
       )}
-      {items.length === 0 && walletActivity.error === null ? (
+      {showSkeleton ? <ActivitySkeleton /> : null}
+      {!walletActivity.loading &&
+      items.length === 0 &&
+      walletActivity.error === null ? (
         <div className="mt-8 rounded-[14px] border border-dashed border-line px-5 py-10 text-center">
           <span className="mx-auto grid size-11 place-items-center rounded-full bg-surface-muted text-muted">
             <Icon name="activity" size={20} />
@@ -389,7 +398,7 @@ export function ActivityView() {
               href="#/send"
               className="inline-flex min-h-11 items-center rounded-[9px] bg-accent px-3.5 text-[13px] font-semibold text-accent-ink"
             >
-              Send ɛ
+              <UnitText>Send ɛ</UnitText>
             </a>
             <a
               href="#/receive"
@@ -402,7 +411,7 @@ export function ActivityView() {
       ) : null}
       {items.length === 0 ? null : (
         <>
-          <p className="mt-5 text-[12px] text-muted">
+          <p className="mt-5 text-[12px] text-muted tabular-nums">
             {receivedCount} received · {sentCount} sent
             {pendingCount > 0 ? ` · ${pendingCount} pending` : ''}
           </p>
@@ -433,7 +442,7 @@ export function ActivityView() {
                 Show {Math.min(ACTIVITY_PAGE_SIZE, items.length - visibleCount)}{' '}
                 more
               </Button>
-              <p className="text-[12px] text-muted" aria-live="polite">
+              <p className="text-[12px] tabular-nums text-muted" aria-live="polite">
                 Showing {Math.min(visibleCount, items.length)} of {items.length}
               </p>
             </div>

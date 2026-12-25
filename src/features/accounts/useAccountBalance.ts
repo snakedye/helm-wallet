@@ -36,6 +36,8 @@ export interface AccountBalance {
   unsupportedAmount: string | null
   componentsKnown: boolean | null
   fetchedAt: string | null
+  /** True when the cached row itself is stale or from another epoch. */
+  cacheStale: boolean
   cachedBalance: CachedBalance | undefined
   pending: PendingPaymentCaveat[]
   error: string | null
@@ -268,16 +270,14 @@ export function useAccountBalance(
   const connectionBlocksFreshness =
     nodeSyncing === true ||
     (nodeConnection !== 'ready' && nodeConnection !== 'idle')
+  const cacheStale =
+    matchingCache !== undefined &&
+    (matchingCache.stale !== false || matchingCache.epoch !== current.epoch)
   let freshness: BalanceFreshness
   if (!reconciliationReady) freshness = 'unknown'
   else if (matchingCache === undefined)
     freshness = loading || snapshot.key !== key ? 'loading' : 'unknown'
-  else if (
-    connectionBlocksFreshness ||
-    matchingCache.stale !== false ||
-    matchingCache.epoch !== current.epoch
-  )
-    freshness = 'stale'
+  else if (connectionBlocksFreshness || cacheStale) freshness = 'stale'
   else freshness = 'fresh'
   const refresh = useCallback(async (): Promise<BalanceRefreshResult> => {
     if (services === null || account === null || profile === null) {
@@ -401,6 +401,7 @@ export function useAccountBalance(
     unsupportedAmount: componentAmount(shownCache?.unsupportedAmount),
     componentsKnown,
     fetchedAt: shownCache?.fetchedAt ?? null,
+    cacheStale,
     cachedBalance: shownCache,
     pending: current.pending,
     error: current.error,

@@ -17,7 +17,7 @@ export interface ViewMeta {
 }
 const descriptions: Record<ViewId, string> = {
   home: 'Your balance and recent activity.',
-  send: 'Send ɛ to an address.',
+  send: 'Send helm to an address.',
   receive: 'Share the selected account address.',
   activity: 'Payments sent and incoming funds seen by this wallet.',
   accounts: 'Independent keys held in the encrypted vault.',
